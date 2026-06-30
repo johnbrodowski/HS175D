@@ -1,0 +1,445 @@
+{
+  "app/CameraFactoryTestServer": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "4bf562db7718264772ed9c52e1afc54ccebc8356",
+    "verNum": "4"
+  },
+  "app/QFacialGate": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "87f2c3643b41ed70e9551e0039edc8369dbe626a",
+    "verNum": "44"
+  },
+  "app/aiserver": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "a233aea81c7edf56bfbeb49759e4a39633d76a53",
+    "verNum": "33"
+  },
+  "app/camera": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "44a961358dcf912504a951e7caf60c7d55ed999a",
+    "verNum": "37"
+  },
+  "app/dbserver": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "d83be008ff925d9872dbc7af0dc78184275e001f",
+    "verNum": "114"
+  },
+  "app/dbtool": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "2485967d7374392d9440fba18b242450536a396a",
+    "verNum": "21"
+  },
+  "app/eptz_demo": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "eefc46ba96e15e52d191b0db310cfb16ecfd7f40",
+    "verNum": "6"
+  },
+  "app/eventhub": {
+    "branch": "(no",
+    "upStream": "4e65bfb",
+    "revision": "4e65bfb1e024f2ee6a277bc929d425a8476fdc3e",
+    "verNum": "1"
+  },
+  "app/img_trans_app": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "b67afda7df94222b95244ddb378a16a0d3ec7e8c",
+    "verNum": "255"
+  },
+  "app/ipc-daemon": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "30b8dc6f23c4623324bcd051659ef8b45018a8c2",
+    "verNum": "11"
+  },
+  "app/ipcweb-backend": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "87cb118f590bc821f52fb17bfd8d5c69689448fe",
+    "verNum": "175"
+  },
+  "app/ipcweb-ng": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "4d93549b87a5dac2e683e3d85fc592ed4f0dab03",
+    "verNum": "119"
+  },
+  "app/libIPCProtocol": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "5dba1dae2bb2c7a9e1fd2c9e1500219e8c2e3321",
+    "verNum": "107"
+  },
+  "app/libgdbus": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "79370be32dde657abf1128c90c72b93e75d814ed",
+    "verNum": "5"
+  },
+  "app/librkdb": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "72fd398899e791dcf0a02b484a9be404063ed94e",
+    "verNum": "7"
+  },
+  "app/mediaserver": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "25baf65b97a4e9715c896e18edfc28dee31174e1",
+    "verNum": "377"
+  },
+  "app/minigui_demo": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "4e0eaf998640e0538792619e0d2f8641c5896f69",
+    "verNum": "2"
+  },
+  "app/netserver": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "8369686bdea4b2f037c76e674f22b3a26ecd00ad",
+    "verNum": "43"
+  },
+  "app/smart_display_service": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "4dbf0071b20f1f3c95595a5e2a550505da94ed11",
+    "verNum": "53"
+  },
+  "app/storage_manager": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "d729725c0f6b055e537cfd451ecd8fde202f12b4",
+    "verNum": "36"
+  },
+  "app/testApp": {
+    "branch": "(no",
+    "upStream": "8810177",
+    "revision": "88101773e3bab95fc8e6fa14c70cf32906392bad",
+    "verNum": "12"
+  },
+  "app/video": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "b81dab76a6ebccba5b43738092bd88e9073acbdb",
+    "verNum": "60"
+  },
+  "buildroot": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/rockchip/2018.02-rc3]",
+    "revision": "eae70678ae3245aa31451fc4874874dc7e0c4b72",
+    "verNum": "42347"
+  },
+  "buildroot/dl": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "3015a2fffedbfdba708316e1ea7af78f920b351a",
+    "verNum": "45"
+  },
+  "device/rockchip": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "0be239a729fd87168cf649f40ba191e0d5286710",
+    "verNum": "1159"
+  },
+  "docs": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/rv1126]",
+    "revision": "ae5a5e379270c4165d68607cacfa2b21aa608d47",
+    "verNum": "425"
+  },
+  "docs/.Socs": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "0d8970ec95c4c8ca79ec5dab447d8bb5536250ee",
+    "verNum": "92"
+  },
+  "external/CallFunIpc": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "b23fcde9739d9bdcc3c477caa0a845355825711f",
+    "verNum": "6"
+  },
+  "external/alsa-config": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "2f464eefd27973142bda49c952172695a161fbc3",
+    "verNum": "15"
+  },
+  "external/app": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "3a06ebb791eb8bc6d2b41876f895d121be987f41",
+    "verNum": "12"
+  },
+  "external/avb": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "64b5ea0130d7440084796f6a23d7cd91fac988b8",
+    "verNum": "4"
+  },
+  "external/ble_wificonfig": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "3b56e0e268634216df1f992d944bb30158e86786",
+    "verNum": "13"
+  },
+  "external/bluetooth_bsa": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "ebea134dbaf0b6fe09fe1f50cc3eedffacd99a52",
+    "verNum": "49"
+  },
+  "external/bluez-alsa": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "e383251a22fef7213b7e5a804e4c7a7ca621c80d",
+    "verNum": "260"
+  },
+  "external/broadcom_bsa": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "d7855e9dc601d69b00aa5e52ab03e68f35ac5aa5",
+    "verNum": "66"
+  },
+  "external/camera_engine_rkaiq": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "fb771ecf36aaef3092d59d16309d9713ee37705c",
+    "verNum": "153"
+  },
+  "external/common_algorithm": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "c0c83efbe884358ed2345953328e4dcfb962c1fe",
+    "verNum": "38"
+  },
+  "external/deviceio_release": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "f1c13ffd07e3b3ea7ef8a1249b1c690415b6fcfd",
+    "verNum": "29"
+  },
+  "external/eq_drc_process": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "0baa2fff6a51a773ad9fe001d3eef3c46a7dcb2e",
+    "verNum": "24"
+  },
+  "external/isp2-ipc": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "94916f1719489ecf51d21400960f035b98d89162",
+    "verNum": "74"
+  },
+  "external/linux-rga": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/im2d]",
+    "revision": "2fbd7c4adcdedd1ce65db1f781572e5add395d51",
+    "verNum": "334"
+  },
+  "external/minigui": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "e3517a5b2979be47752b687bfea63e3113a2895f",
+    "verNum": "215"
+  },
+  "external/minigui_desktop": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "9fa64dabb6bae25c07c2fc6ed40de6123f71f493",
+    "verNum": "79"
+  },
+  "external/minilogger": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "5f0fa4698d5305d8653c2352bfcf1d9aa57064a4",
+    "verNum": "13"
+  },
+  "external/mpp": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/develop]",
+    "revision": "1c36d9b0afd553a7958b41090d11971edb74b657",
+    "verNum": "2461"
+  },
+  "external/pcba_adb_test": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "0a1ca61f27007e8374d21f3af167ee5e02923f19",
+    "verNum": "4"
+  },
+  "external/recovery": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/develop]",
+    "revision": "fb2f3fc1a5b217fc10738a861e183d3098c7b24d",
+    "verNum": "322"
+  },
+  "external/rk_pcba_test": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "b2b303139665d4e256adda2b64211edd53dd45e4",
+    "verNum": "26"
+  },
+  "external/rkfacial": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "1f24c840d02792f5f5fd08d98459b27eb7dc34a2",
+    "verNum": "87"
+  },
+  "external/rkmedia": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "c39d0ead257ab7b504c0e2705ae5f13eab321141",
+    "verNum": "967"
+  },
+  "external/rknn-toolkit": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "4b8425805418e05faed5cafedb8ab7768a48c8dc",
+    "verNum": "13"
+  },
+  "external/rknpu": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "b010399b7595945381ddd63853ecf1218a130427",
+    "verNum": "118"
+  },
+  "external/rkscript": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "e7b8b302b3126446dda7a921803547cd6b61209b",
+    "verNum": "59"
+  },
+  "external/rkssd": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "1c50d336e770a8ce09ae33b3e09d2783d5b4c2d9",
+    "verNum": "2"
+  },
+  "external/rktoolkit": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "77fb41f99185a6f9dc2c9c69e099f417d8ae905d",
+    "verNum": "12"
+  },
+  "external/rkupdate": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "1e014c0295f960a23b5b351c0bb3e1c6903d0bf6",
+    "verNum": "23"
+  },
+  "external/rkwifibt": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "fe4f0fe31e0715eff40ec908bb65d78e80752a25",
+    "verNum": "110"
+  },
+  "external/rockface": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "c15e36566c5bf07e1f8449e9087d73533b4ff420",
+    "verNum": "55"
+  },
+  "external/rockit": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "4e3a18970e1e602a0abca5f43cd541dd142b358d",
+    "verNum": "23"
+  },
+  "external/rockx": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "a72ab4785626e693fcdddb602f9aec4acf639433",
+    "verNum": "29"
+  },
+  "external/rtc_demo": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "01ea9377beae66a544191ff5dbd920f19ba4614c",
+    "verNum": "5"
+  },
+  "external/security/bin": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "f59085ce658bd69678b68fd4840fb86937678125",
+    "verNum": "16"
+  },
+  "external/security/rk_tee_user": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/develop-next]",
+    "revision": "fb8d1b867822903291c9a5de9289844df2f8f598",
+    "verNum": "18"
+  },
+  "external/tensorflow": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "e1877bb157a775d76ec8c0b68467aef6d053bbb2",
+    "verNum": "34229"
+  },
+  "external/uac_app": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "98521baa8d82b29629c5ff8fd22ea580feb54163",
+    "verNum": "17"
+  },
+  "external/uvc_app": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/develop-4.19]",
+    "revision": "9179447176d4347ea8a14e53c21473530cc182d6",
+    "verNum": "165"
+  },
+  "external/wifiAutoSetup": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "872e84394896e12989c1745f4af536b567d02de7",
+    "verNum": "4"
+  },
+  "kernel": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/stable-4.19-rv1126]",
+    "revision": "04123e57b6f83224b67fb57db79d9bb75e36dc72",
+    "verNum": "855438"
+  },
+  "prebuilts/gcc/linux-x86/arm/gcc-arm-8.3-2019.03-x86_64-arm-linux-gnueabihf": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "27edb819ca803f5da253ccbd4134d6337a7310d1",
+    "verNum": "4"
+  },
+  "prebuilts/gcc/linux-x86/arm/gcc-linaro-6.3.1-2017.05-x86_64_arm-linux-gnueabihf": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "dd4df7dff4f1df65d78939a958b760a79e3650a1",
+    "verNum": "1"
+  },
+  "rkbin": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "ec00d7278cca8f4a746f3aa4207c53fdd119a51e",
+    "verNum": "1131"
+  },
+  "tools": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/master]",
+    "revision": "3c72f7e48f62a3df5c030e4ba530a5b98a778f35",
+    "verNum": "221"
+  },
+  "u-boot": {
+    "branch": "loacl_dev",
+    "upStream": "[rk/next-dev]",
+    "revision": "0f9dc7efe7e5a03b73d57dbbca262e39735a4ec4",
+    "verNum": "51401"
+  },
+  "git_commit_h": {
+    "appVerMin": "127",
+    "commit": "b67afda7df94222b95244ddb378a16a0d3ec7e8c",
+    "buildInfo": "gcs_233@huawei01_2021-12-15 18:34:41"
+  }
+}

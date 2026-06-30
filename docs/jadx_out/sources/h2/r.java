@@ -1,0 +1,29 @@
+package h2;
+
+import android.os.Parcel;
+import android.os.Parcelable;
+import com.google.android.gms.maps.model.StreetViewSource;
+
+/* JADX INFO: loaded from: classes.dex */
+public final class r implements Parcelable.Creator {
+    @Override // android.os.Parcelable.Creator
+    public final /* synthetic */ Object createFromParcel(Parcel parcel) {
+        int I = v1.a.I(parcel);
+        int iC = 0;
+        while (parcel.dataPosition() < I) {
+            int iA = v1.a.A(parcel);
+            if (v1.a.u(iA) != 2) {
+                v1.a.H(parcel, iA);
+            } else {
+                iC = v1.a.C(parcel, iA);
+            }
+        }
+        v1.a.t(parcel, I);
+        return new StreetViewSource(iC);
+    }
+
+    @Override // android.os.Parcelable.Creator
+    public final /* synthetic */ Object[] newArray(int i7) {
+        return new StreetViewSource[i7];
+    }
+}

@@ -1,0 +1,84 @@
+package com.hy.syma;
+
+/* JADX INFO: loaded from: classes.dex */
+public final class R$color {
+    public static final int aac_bg = 2131099648;
+    public static final int b_transparent = 2131099678;
+    public static final int base_bgm = 2131099683;
+    public static final int base_bgm_1 = 2131099684;
+    public static final int base_head = 2131099685;
+    public static final int base_main_line = 2131099686;
+    public static final int base_main_text = 2131099687;
+    public static final int base_main_text_red = 2131099688;
+    public static final int base_text_select = 2131099689;
+    public static final int base_text_user = 2131099690;
+    public static final int bg_hold_layout = 2131099698;
+    public static final int black = 2131099699;
+    public static final int blue_text = 2131099700;
+    public static final int blue_text_pre = 2131099701;
+    public static final int colorAccent = 2131099715;
+    public static final int colorPrimary = 2131099716;
+    public static final int colorPrimaryDark = 2131099717;
+    public static final int fold_bottom = 2131099773;
+    public static final int fold_bottom_1 = 2131099774;
+    public static final int fold_center = 2131099775;
+    public static final int fold_content = 2131099776;
+    public static final int fold_content_view = 2131099777;
+    public static final int fold_top = 2131099778;
+    public static final int fold_tx = 2131099779;
+    public static final int folder_item_bg = 2131099780;
+    public static final int gray = 2131099783;
+    public static final int gray2 = 2131099784;
+    public static final int gray4 = 2131099785;
+    public static final int gray5 = 2131099786;
+    public static final int gray66 = 2131099787;
+    public static final int gray70 = 2131099788;
+    public static final int grayD4 = 2131099789;
+    public static final int gray_text = 2131099790;
+    public static final int green = 2131099791;
+    public static final int head_read = 2131099792;
+    public static final int low_black = 2131099795;
+    public static final int low_black1 = 2131099796;
+    public static final int low_blue = 2131099797;
+    public static final int low_blue1 = 2131099798;
+    public static final int low_gray = 2131099799;
+    public static final int low_gray2 = 2131099800;
+    public static final int low_orange = 2131099801;
+    public static final int main_color = 2131099802;
+    public static final int main_text_pre = 2131099803;
+    public static final int music_filter = 2131099889;
+    public static final int mv_bottom_color = 2131099890;
+    public static final int mv_bottom_tv_color = 2131099891;
+    public static final int mv_tv_color = 2131099892;
+    public static final int orange = 2131099896;
+    public static final int p_transparent = 2131099897;
+    public static final int preview_no_pass = 2131099898;
+    public static final int preview_normal = 2131099899;
+    public static final int preview_touch = 2131099900;
+    public static final int red = 2131099910;
+    public static final int share_transparent = 2131099924;
+    public static final int submit = 2131099925;
+    public static final int tips_bg = 2131099934;
+    public static final int white = 2131099937;
+    public static final int white_5 = 2131099938;
+    public static final int wifi_divider = 2131099939;
+    public static final int wifi_touch_no = 2131099940;
+    public static final int wifi_touched = 2131099941;
+    public static final int yellow = 2131099942;
+    public static final int zz_green_alpha = 2131100039;
+    public static final int zz_red = 2131100040;
+    public static final int zz_red_a10 = 2131100041;
+    public static final int zz_red_alpha = 2131100042;
+    public static final int zz_while_a20 = 2131100043;
+    public static final int zz_while_a24 = 2131100044;
+    public static final int zz_while_a30 = 2131100045;
+    public static final int zz_while_a40 = 2131100046;
+    public static final int zz_while_a50 = 2131100047;
+    public static final int zz_while_a60 = 2131100048;
+    public static final int zz_while_a80 = 2131100049;
+    public static final int zz_while_a90 = 2131100050;
+    public static final int zz_yellow_alpha = 2131100051;
+
+    private R$color() {
+    }
+}

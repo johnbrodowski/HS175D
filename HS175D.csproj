@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.17" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" /> <!-- pin SQLite >=3.50.2, clears CVE-2025-6965/NU1903 -->
+    <PackageReference Include="LibVLCSharp.WinForms" Version="3.8.2" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.20" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- browser cockpit assets served by StudioWeb; copied next to the exe -->
+    <None Update="webroot\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- optional: drop mediamtx.exe in the project root to bundle the WebRTC video bridge -->
+    <None Update="mediamtx.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('mediamtx.exe')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="docs\**" />
+    <Compile Remove="drone_protocol\**" />
+    <Compile Remove="WiFiClientBasic\**" />
+    <Compile Remove="archive\**" />
+    <EmbeddedResource Remove="docs\**" />
+    <EmbeddedResource Remove="drone_protocol\**" />
+    <EmbeddedResource Remove="WiFiClientBasic\**" />
+    <EmbeddedResource Remove="archive\**" />
+    <None Remove="docs\**" />
+    <None Remove="drone_protocol\**" />
+    <None Remove="WiFiClientBasic\**" />
+    <None Remove="archive\**" />
+  </ItemGroup>
+
+</Project>
