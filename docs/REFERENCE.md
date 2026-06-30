@@ -141,7 +141,8 @@ phone-tilt, not signed. The drone's `img_trans_app` relays any well-formed stick
 
 ### Discrete flight actions (one-shot)
 `AutoTakeoff`, `AutoLand`, `GoHome` (RTH), `Goaway`, `Stop` (emergency), `LockUnlock` (arm/disarm —
-**arm itself is RC-only**, see [PROTOCOL.md §4](PROTOCOL.md)), `Fastup` (fast ascend), `Turnaround`
+**arm itself is RC-only over Wi-Fi, but the wall was breached via forced SRAM state 2026-06-28**, see
+[PROTOCOL.md §4](PROTOCOL.md)), `Fastup` (fast ascend), `Turnaround`
 (180° / flip-around), `Cruise` (cruise-fly toggle).
 
 ### Flight modes
@@ -269,6 +270,8 @@ replay works), RTSP creds, the full command/telemetry/settings field inventories
 values (takeoff/land/RTH), the waypoint and orbit frame byte layouts (§8), the `CMD 89 BIND_APP_UDP`
 telemetry-enable PARAM.
 
-**RC-only (not Wi-Fi reachable):** motor **arming** (the RF link). Once armed, Wi-Fi controls fully.
+**RC-only over Wi-Fi (but reachable via SWD):** motor **arming**. Not on the Wi-Fi command surface, but
+a continuous SWD `mwb` flag-hold loop spins the motors with GPS unplugged and RC off (2026-06-28, see
+[PROTOCOL.md §4](PROTOCOL.md)). Once armed by the RC, Wi-Fi controls fully.
 
 See the per-topic docs for the wire-level specifics behind each item.

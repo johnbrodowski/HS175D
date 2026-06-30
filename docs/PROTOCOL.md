@@ -174,7 +174,30 @@ present. Implemented as `Session23333Loop` (10 Hz, counter advancing) in `Form1.
 
 ---
 
-## 4. Arming — RC-only (decisive constraint) — HOLDS (bench re-test 2026-06-25)
+## 4. Arming — RC-only wall BREACHED via forced SRAM state (2026-06-28)
+
+> **2026-06-28 CONFIRMED — the "RC-only" wall is not absolute; it falls to SWD.** With the GPS module
+> physically **unplugged** and the **RC off**, the software-only baseline (Wi-Fi throttle + button, no
+> SWD) is **dead** — consistent with the old model below. But a **continuous SWD `mwb` flag-hold loop**
+> (writes land on the running Cortex-M3; the firmware reverts one-shot writes, so the mode flags must be
+> *held*, not pulsed) **plus** the Wi-Fi throttle stream **spins the motors** — no GPS, no RC. So the FC
+> arm/mode state is reachable; it just lives in SRAM behind flash-resident logic, not on the Wi-Fi
+> command surface. Endgame = an ESP32 wireless-DAP that holds the complete mode set for permanent
+> RC-free control. **Caveat:** holding only a *subset* of the flags yields a hybrid mode (control
+> accepts throttle but the takeoff-sequencer stays GPS-style — no clean throttle-takeoff); the firmware
+> does **not** cascade one flag to the rest, so the *complete* mode set must be held. The Wi-Fi
+> `lockUnlock` bit (§6a bit 18) was never shown to flip this state by itself. **Net: "fully-RC-free
+> flight is off the table" (below) is now FALSE** — it's on the table via forced SRAM state; the open
+> work is capturing the full optical-mode flag set to hold. See memory `optical-mode-gate`.
+>
+> **⚠ The 2026-06-25 negative below is also suspect per the `three-confounds` finding** (SWD watch
+> halting the core, wrong throttle/neutral pre-128-fix, non-incrementing packet sequence → dedup). The
+> "RC-only wall stands" conclusion was reached under those confounds. Original pre-bypass model retained
+> below for history.
+
+---
+
+### 4a. (Historical, pre-bypass) Arming — RC-only — model as of 2026-06-25 bench re-test
 
 > **2026-06-25 re-test: the earlier "Wi-Fi unlock" is now attributed to the RC, not Wi-Fi.** The
 > operator could **not** reproduce the unlock from any Wi-Fi command; it unlocks **only when the RC
