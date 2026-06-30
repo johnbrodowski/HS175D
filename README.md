@@ -1,243 +1,381 @@
-# HS175D — Wi-Fi Ground Station & Protocol Reverse-Engineering
+# HS175D — Reverse-Engineering a Consumer GPS Drone for RC-Free Control
 
-A reverse-engineering project for the **Holy Stone HS175D** GPS drone (a rebadged
-**SYMA X30 Pro**, firmware `SMX30PRO`). The goal is to **command the drone over Wi-Fi**
-— from a Windows app today and an **ESP32** eventually — with the stock 2.4 GHz RC
-transmitter powered off, by driving the software-reachable control path instead of the
-RF link.
+A complete, replicable reverse-engineering study of the **Holy Stone HS175D** GPS
+drone (a rebadged **SYMA X30 Pro**, firmware identity `SMX30PRO`). The end goal:
+**fly the aircraft with the stock 2.4 GHz RC transmitter switched off**, by driving
+the software- and debug-reachable control paths instead of the RF link.
 
-> ⚠️ **Safety.** Generating flight frames can spin the motors and cause uncommanded
-> thrust, flyaway, or injury. **All testing is done props-off, drone physically clamped,
-> battery within reach.** The app boots **disarmed** and streams neutral sticks +
-> zero-throttle until you explicitly tick "Enable flight commands."
+This README is written as a **method guide**, not a manual for any one tool. Every
+result below was obtained with commodity equipment (a USB SWD probe, OpenOCD, `adb`,
+and a way to emit UDP/TCP packets). Where this repo happens to include a custom
+Windows app, that is incidental — everything here can be reproduced from a shell.
 
----
+> ⚠️ **Safety.** Driving the control path spins motors and can cause uncommanded
+> thrust, flyaway, or injury. **All testing is done props-off, the airframe physically
+> clamped, battery within reach.** Never send throttle without first confirming the
+> aircraft is restrained.
 
-## What this is
-
-The drone runs embedded Linux (Buildroot, kernel 4.19) on a **Rockchip RV1109** camera
-SoC, with a **separate flight-control MCU** (`PT-GPS-SYMA`, called *"YT"* in the firmware)
-on UART `/dev/ttyS1`. A bridge daemon, `img_trans_app`, translates Wi-Fi packets to the
-MCU's serial protocol. The stock RC transmitter talks to the MCU over its **own RF link**,
-which is invisible to Wi-Fi and not replicable — so we drive the Wi-Fi control path that
-the phone app uses.
-
-**Key finding:** *full* RC-free flight is off the table — **arming is RC-only** (the
-transmitter unlocks the motors over RF). But **once the RC has armed the drone, the Wi-Fi
-side (phone, this app, or an ESP32) can take off and control it.** That is the achievable
-target.
+> 🔐 **Scope.** This documents interoperability and security research on a drone you
+> physically own. Credentials shown are the manufacturer's own factory defaults,
+> identical on every unit.
 
 ---
 
-## Repository layout
+## 1. The one idea that explains everything: two brains
+
+The HS175D is **two independent computers** wired together by a single serial cable.
+Almost every confusing behavior comes from forgetting that, and that they sit at two
+different trust levels.
+
+| | **Application SoC** | **Flight Controller (FC)** |
+|---|---|---|
+| Chip | **Rockchip RV1109** (vision/AI SoC) | **MM32F103CBT6** (MindMotion, STM32F103 clone) |
+| Core | Dual Cortex-A7 + RISC-V + NPU + ISP | single Cortex-M3, ~72 MHz |
+| Memory | 16 MiB SPI NOR (external) | 128 KB flash + 20 KB SRAM (internal) |
+| OS | **Embedded Linux** (Buildroot, kernel 4.19.111) | bare-metal / tiny RTOS, one control loop |
+| Runs | camera, H.264/265 video, WiFi AP, `img_trans_app` | IMU fusion, PID, motor PWM, **arm authority** |
+| You reach it via | **root shell** (adb 5555 / FTP 21) over WiFi | **SWD** + a TX-only boot-log UART |
+| Trust level | open to you | locked: flash read-protected, **armed only by the RC** |
+
+The two talk over **one UART, `/dev/ttyS1`**. The SoC's `img_trans_app` daemon
+translates WiFi packets into the FC's serial protocol and relays telemetry back. The
+RC transmitter talks to the **FC directly over its own RF link**, invisible to the SoC.
+
+A deeper chip-by-chip breakdown (NPU, power, boot, sensor buses) is in
+[`DRONE_ARCHITECTURE.md`](DRONE_ARCHITECTURE.md).
 
 ```
-HS175D/
-├── Form1.cs / Form1.Designer.cs   — the Windows ground-station app (WinForms, .NET 10)
-├── Program.cs                     — entry point
-├── HS175D.csproj                  — build (excludes docs/, drone_protocol/, WiFiClientBasic/, archive/)
-│
-├── WiFiClientBasic/
-│   └── WiFiClientBasic.ino        — ESP32 ground-station sketch (Wi-Fi join, UDP stick stream, TCP CMD client)
-│
-├── drone_protocol/                — binary RE workbench (see docs/ for decoded protocol)
-│   ├── PROTOCOL.md                — binary-analysis notes (points to docs/PROTOCOL.md)
-│   ├── img_trans_app.bin          — the on-drone bridge binary (stripped ARM32)
-│   ├── img_trans_strings.txt      — full string table
-│   ├── armdis.py                  — capstone disassembler (func / callers / xref / cmdptrs)
-│   ├── cmd_table.txt              — decoded TCP-4646 CMD dispatch table
-│   ├── ProtocolDesc.json          — pulled firmware protocol descriptor
-│   ├── DroneID.json               — pulled hardware identity
-│   └── repoStatus.json
-│
-├── docs/                          — decoded protocol, captures & analysis (authoritative)
-│   ├── REFERENCE.md               — complete device reference (everything, inside & out) ← start here
-│   ├── PROTOCOL.md                — Wi-Fi wire protocol (ports, frames, checksums) ← authoritative
-│   ├── COMMANDS.md                — TCP-4646 CMD table (166 entries) + RTSP creds
-│   ├── TIMINGS.md                 — every protocol cadence in one place
-│   ├── SENSORS.md                 — cameras, optical flow, GPS/IMU, onboard hardware
-│   ├── DEVICE_ACCESS.md           — root shell, filesystem map, Wi-Fi channel how-to
-│   ├── RESEARCH.md                — OEM lineage / protocol-family placement
-│   ├── PCAPdroid_*.pcap           — phone↔drone packet captures (ground truth)
-│   ├── pcap_*.py / extract_cmds.py — capture analysis scripts
-│   └── jadx_out/                  — decompiled stock Android APK
-│
-└── archive/                       — APK, firmware duplicate, recon scripts, old tooling (not built)
+   [ Phone app / your packet source ]
+        │  WiFi 2.4/5 GHz   (AP = 192.168.100.1)
+        ▼
+ ┌──────────────────────────┐
+ │   RV1109  (Linux)        │  ← root: adb :5555, FTP :21
+ │   camera · video · WiFi  │
+ │   img_trans_app          │
+ └───────────┬──────────────┘
+             │  ttyS1 (UART) — the ONE internal bridge
+             ▼
+ ┌──────────────────────────┐
+ │   MM32F103  Flight MCU    │  ← SWD (DAT/CLK/RST) + boot-UART
+ │   IMU · PID · motors      │
+ └─┬───┬───┬───┬────────────┘
+   │   │   │   └── 2.4 GHz RC receiver  → ARM authority
+   │   │   └────── GPS module (UART)
+   │   └────────── gyro/compass/baro (I²C: SDA/SCL/INT)
+   └────────────── optical-flow camera (down-facing) + 4× ESC/motor (PWM)
 ```
 
 ---
 
-## Build & run (Windows app)
+## 2. Board access — pads and chips
 
-Requires **.NET 10 SDK** with the Windows Desktop workload.
+The FC board carries the MM32 on one side (next to the SWD pads) and a screw-down
+gyro/IMU on the reverse (on the I²C bus). Silkscreen on the FC board: `X3C` /
+`LGS79011RX7` / `REV:07` / `2021.07.21`.
 
-```powershell
-dotnet build HS175D.csproj
-dotnet run --project HS175D.csproj
-```
+**Test pads broken out at the FC (5 wires + shared ground):**
 
-Connect the PC to the drone's Wi-Fi AP (`192.168.100.1`), launch the app, **Connect**,
-then arm only when ready to test.
+| Pad(s) | Bus | Reaches |
+|---|---|---|
+| `DAT` (SWDIO/PA13), `CLK` (SWCLK/PA14), `RST` (NRST), `GND`, `VDD` | **SWD** | FC core debug — SRAM read/write, our main lever |
+| `TX` (+ `RX`) | **UART** | the FC's serial link = the SoC-side `ttyS1` |
+| `SDA`, `SCL`, `INT` | **I²C** | the gyro/IMU/compass (sensor inputs) |
+
+So there are **three independent buses into the flight controller** at one corner of
+the board. SWD is the one that produced results; UART and I²C are open avenues.
+
+> **BOOT0 note:** there is no broken-out BOOT0 pad, so the MM32's ROM UART-bootloader
+> cannot be requested in software — entering it would need a hardware tack to BOOT0 +
+> reset. Relevant if you ever attempt a UART reflash of the FC.
 
 ---
 
-## Wi-Fi protocol summary
+## 3. Getting into the OS (the RV1109 Linux side)
 
-For the complete inside-and-out picture (hardware, OS, radio, every flight function/mode, telemetry,
-camera and app settings) start at [`docs/REFERENCE.md`](docs/REFERENCE.md). Wire-level detail lives in
-[`docs/PROTOCOL.md`](docs/PROTOCOL.md) (with [`docs/TIMINGS.md`](docs/TIMINGS.md),
-[`docs/COMMANDS.md`](docs/COMMANDS.md), [`docs/SENSORS.md`](docs/SENSORS.md), and
-[`docs/DEVICE_ACCESS.md`](docs/DEVICE_ACCESS.md)); the below is the working subset the app implements.
+The drone is its own WiFi access point at **`192.168.100.1`**. Join it, then:
+
+- **ADB — port 5555:** `adb connect 192.168.100.1:5555` → **root shell** (uid 0).
+  This is the silent, undocumented door and the most useful one.
+- **FTP — port 21:** user `HY819` / password `1663819` (*stupid-ftpd*, serverroot `/`,
+  full read/write). Hardcoded in the stock Android app; identical on every unit.
+
+> The drone **idle-powers-off in ~1–2 min** without an active control stream, which
+> kills adb/FTP mid-task. Keep a control/keepalive stream running, or work quickly.
+
+### Flash map (`cat /proc/mtd`) — this is the **SoC's** flash, not the FC's
+
+| Partition | Size | Contents |
+|---|---|---|
+| mtd0 | 192 KB | IDBlock |
+| mtd1 | 320 KB | u-boot |
+| mtd2 | 128 KB | vnvm |
+| mtd3 | 3 MB | boot (kernel) |
+| **mtd4** | **11 MB** | **rootfs — read-only squashfs** (`/etc/*` cannot be edited in place) |
+| mtd5 | 1.3 MB | userdata → **`/netPrivate`** (vfat rw, the only persistent writable area) |
+
+Total ≈ 16 MiB = the external **XT25F128F-W** SPI NOR. Because you have root, you can
+dump the entire SoC image with `dd if=/dev/mtdblockN` over adb — **no programmer
+needed.** (An external CH341A + SOP8 clip reads the same chip in-circuit if you lack
+root; see §8.)
+
+> ⚠️ **`/netPrivate` is vfat over `mtdblock`, which is NOT power-safe.** A bare `sync`
+> only reaches the block cache; an unclean power loss (battery yank) rolls it back to
+> the factory state. Force a real NAND commit with
+> `umount /netPrivate && mount -t vfat /dev/mtdblock5 /netPrivate`, then re-read to
+> confirm. Upside: this makes persistent edits provably non-bricking — a hard power
+> loss self-reverts to stock.
+
+### WiFi band / AP (so a 2.4 GHz-only ESP32 can join)
+
+- Live config = **`/tmp/hostapd.conf`** (RAM); `hostapd /tmp/hostapd.conf -B` runs it.
+- **`/etc/hostapd.conf`** = stock baseline (5 GHz on some firmwares); **`/netPrivate/hostapd.conf`**
+  = persistent override (boot copies it over `/tmp` via `/etc/wifi_switch.sh`).
+- Band is `hw_mode` + `channel` (`g`/ch1–14 = 2.4 GHz, `a`/ch36+ = 5 GHz). Multiple
+  stations that can talk to each other require **`ap_isolate=0`** (the default when the
+  line is absent) and a sufficient `max_num_sta`.
+- To apply: edit the conf, then `killall hostapd; hostapd /tmp/hostapd.conf -B` —
+  but **fire it detached** (`setsid sh -c '…' &`) because restarting hostapd drops the
+  very WiFi/adb link you're issuing the command over. On this busybox, `setsid -f` and
+  `start-stop-daemon -b` do **not** work; plain `setsid … &` gets reaped — use
+  `nohup setsid sh script </dev/null >/dev/null 2>&1 &`.
+- **Self-heal:** a boot watchdog (`/netPrivate/selfheal.sh`) reverts to the stock AP if
+  hostapd fails to start within ~120 s — your lockout net for band/config mistakes. It
+  does **not** catch a *valid* config with a password you then can't match, which is why
+  setting an AP password is the one change that can truly lock you out (no confirmed
+  SoC-side recovery console). Treat SSID/password changes as high-risk.
+
+Full filesystem/OS detail: [`docs/DEVICE_ACCESS.md`](docs/DEVICE_ACCESS.md).
+
+---
+
+## 4. How communication works
+
+### 4a. WiFi ⇄ SoC (the phone-app protocol)
 
 | Port | Proto | Role |
 |---|---|---|
-| `4646`  | TCP | `CMD_*` JSON channel `{"CMD":n,"PARAM":…}` — camera/video/files/system (no flight cmds) |
-| `19798` | UDP | flight control (sticks) out + telemetry back, app binds local port **9961** |
-| `23333` | UDP | sustained session/keepalive token (`52 00 1d…`, ~10 Hz) that **gates** Wi-Fi control |
-| `19200` | TCP | RTSP video (`rtsp://hy_syma:ls155633@192.168.100.1:19200/HYSymaH264VideoSMS`) |
+| `4646` | TCP | JSON `{"CMD":n,"PARAM":…}` — camera/video/files/system/firmware. **No flight commands** (they return "not supported" here). |
+| `19798` | UDP | binary **stick/control** packets out, **telemetry** back (client binds local port `9961`). |
+| `23333` | UDP | a sustained **session/keepalive token** (~10 Hz) that **gates** the control path. |
+| `19200` | TCP | RTSP video (`rtsp://hy_syma:ls155633@192.168.100.1:19200/HYSymaH264VideoSMS`). |
 
-**Stick frame** (UDP 9961 → 19798): wrapper `48 00 04 LL` + inner `68 01 0d <13-byte payload> XS`,
-where `XS = XOR(inner[1 .. len-1))`.
+**Stick frame** (UDP → 19798): wrapper `48 00 04 LL` + inner `68 01 0d <13-byte payload> XS`,
+where `XS = XOR(inner[1 .. end-1])`.
 
-- **Axes** = 4 bytes, each `0–255`, **center `0x80`**. Byte order **roll, pitch, throttle, yaw**;
-  **byte 2 = throttle (confirmed live)**. Neutral `0x80` = hover (altitude-hold), so throttle is
-  held at min `0x00` until deliberately raised.
-- **Discrete actions** (takeoff / land / …) = a bit pulsed for ~1 s into **payload[6]**
-  (observed `0x02`/`0x08`/`0x10`).
-- **Gimbal / cal flag** = the separate **payload[7]** (`0x40`/`0x80` gimbal tilt, `0x04` gyro-cal,
-  `0x08` mag-cal).
-- **Control gate:** the phone runs a `23333` session token alongside the stick stream. A *stale
-  replayed token* gave partial control — the drone doesn't hard-validate its contents.
+- **Four axes**, one byte each, `0–255`, **center `0x80`** (all axes self-center).
+  Byte order **roll, pitch, throttle, yaw**; **byte 2 = throttle** (confirmed live).
+  Throttle is a climb-*rate* request to an autonomous controller, not raw motor PWM —
+  `0x80` = hold altitude, `>0x80` = climb, `<0x80` = descend.
+- **Discrete actions** (takeoff/land/…) = a bit pulsed for ~1 s into **payload[6]**.
+- **Gimbal / calibration** = **payload[7]**.
+- **Sequence matters:** the control packets must advance their sequence/counter — a
+  static stream gets de-duplicated and ignored (see §7, corrections).
 
-### Code map (`Form1.cs`)
+Authoritative wire detail: [`docs/PROTOCOL.md`](docs/PROTOCOL.md),
+[`docs/COMMANDS.md`](docs/COMMANDS.md), [`docs/TIMINGS.md`](docs/TIMINGS.md).
 
-| Area | Where |
-|---|---|
-| Protocol constants (ports, neutral/min bytes, captured 23333 token) | top of `Form1` (`~L32`) |
-| Connect / disconnect, loop startup | `OnConnectClick`, `Disconnect` |
-| Control loop — sticks @ ~60 Hz, ping every 5th tick | `ControlLoop` |
-| Session keepalive replay @ ~10 Hz with advancing counter | `Session23333Loop` |
-| Frame builders (`BuildStick`, `BuildInner`, `WrapUdp`, `BuildGimbal`, `BuildPing`) | `~L426–463` |
-| Discrete-command pulses (Photo/Video/Takeoff/Land/GoHome/Stop) | `PulseCommand`, `Btn*_Click` |
-| TCP CMD channel (`SendJson`, sweep, loglevel) | `SendJson`, `BtnSweep_Click`, `SetLogLevel` |
-| **Safety gate** — `_flightArmed` mirrors the arm checkbox | `Form1()` ctor, `ControlLoop` |
+### 4b. SoC ⇄ FC (the internal `ttyS1` protocol)
 
----
+Decoded from `/img_trans/bin/ProtocolDesc.json` (the firmware's own descriptor):
 
-## Device access (for protocol work)
+- Frame format: `head = 0x58`, then `type`, `len`, payload, checksum.
+- **`0x8b` = FC→SoC status/telemetry.** Its payload byte 13 carries positioning mode
+  (`0x0e` = GPS, `0x02` = optical) — **read-only telemetry, not a control input.**
+- **`0x68` = optical-flow frame** the SoC feeds *to* the FC (`flowX/flowY/quality`, ~25 Hz).
+- Stick spec, photo/record flags, etc.
 
-### Hardware / OS
-
-Holy Stone **HS175D** = **SYMA X30 Pro** (model IDs seen: box `X52R`, telemetry `SMLGM401`,
-firmware/DroneID `SMX30PRO`, fw v1.0.127). Embedded **Linux** (Buildroot 2018.02, kernel
-**4.19.111**, armv7l) on a **Rockchip RV1109** camera-SoC, with a **separate flight-control
-MCU** = **PT-GPS-SYMA** (called *"YT"* in the binary) on UART **`/dev/ttyS1`** (`/dev/ttyS0`
-= the other UART). Wi-Fi chip = **MediaTek MT7663** (dual-band, iface `ap0`).
-
-The bridge daemon is **`/img_trans/bin/img_trans_app`** (542 KB stripped ARM ELF), data-driven
-by `/img_trans/bin/ProtocolDesc.json` (v17). It is the Wi-Fi ⇄ MCU translator. There is also a
-hardware crypto chip at `/dev/hy2001_enc` (`sw2001`).
-
-### Two ways into the OS
-
-The drone AP is `192.168.100.1`. Both of these are **factory defaults baked into the shipped
-firmware/app** (the FTP credentials are hardcoded in the stock Android app's `FtpManager`):
-
-- **FTP — port 21**, user **`HY819`** / password **`1663819`**. Server is *stupid-ftpd*,
-  serverroot `/`, full read/write over the entire filesystem. Anonymous login is disabled.
-- **ADB — port 5555**, `adb connect 192.168.100.1:5555` → **root shell** (uid=0). This was the
-  silent/undocumented port. (platform-tools at `C:\Users\johnb\Desktop\platform-tools`.)
-
-> Reference only — these are the manufacturer's own factory credentials, identical on every unit;
-> they grant access to a drone you physically own for interoperability research.
-
-### Command channels
-
-| Channel | Role |
-|---|---|
-| **TCP 4646** | JSON `CMD_*` (camera / video / files / network / config / firmware). **No flight cmds** — flight actions are native and return "not supported" here. |
-| **UDP 19798** | Binary stick packet + flag bytes, translated to the MCU's PT-GPS-SYMA serial protocol. Telemetry returns here. |
-| **TCP 19200** | RTSP video. |
-
-**Takeoff is a Wi-Fi bit** (stick payload[6]); **ARM is RC-only over RF and not reachable from
-Wi-Fi.** See the [Wi-Fi protocol summary](#wi-fi-protocol-summary) above and
-[`docs/PROTOCOL.md`](docs/PROTOCOL.md). Full device-access how-to (filesystem, Wi-Fi channel) in
-[`docs/DEVICE_ACCESS.md`](docs/DEVICE_ACCESS.md).
-
-### Flash layout (`/proc/mtd`)
-
-| Partition | Contents | Notes |
-|---|---|---|
-| mtd0 | IDBlock | |
-| **mtd1** | **uboot** (verNum 51401) | boot chain; needs UART to read, never entered |
-| mtd2 | vnvm | |
-| mtd3 | boot | |
-| **mtd4** | **rootfs = read-only squashfs** | never written — `/etc/*` can't be edited in place |
-| **mtd5** | **userdata → `/netPrivate` (vfat rw)** | the **only** persistent writable partition; holds `/netPrivate/DroneID.json` |
-
-So persistent edits go to **`/netPrivate`** (mtd5); rootfs/uboot/boot are untouched → a bad
-`/netPrivate` write is non-fatal (not a brick).
-
-> ⚠️ **`/netPrivate` is vfat over `mtdblock`, which is NOT power-safe.** Writes + `sync` only reach
-> the mtdblock RAM cache, not NAND; an unclean power loss (battery yank — common on a drone) discards
-> it and rolls back to the last durable factory state. **Force a NAND commit with
-> `umount /netPrivate && mount -t vfat /dev/mtdblock5 /netPrivate`** (a bare `sync` is insufficient),
-> then read files back *after* the umount to prove they stuck. Silver lining: this makes the whole
-> approach provably non-destructive — any hard power loss self-reverts to stock.
-
-### Wi-Fi band switch (5 GHz ↔ 2.4 GHz)
-
-The AP ships as **5 GHz ch36** (`hw_mode=a`), so 2.4 GHz-only radios (ESP32-S3) can't see it as
-shipped — but the band is switchable:
-
-- **Live config** is `/tmp/hostapd.conf` (RAM/tmpfs). To switch: copy it, `sed` `hw_mode=g` +
-  `channel=6`, comment out `ht_capab=`, `killall hostapd`, restart with `hostapd <conf> -B`.
-  **Runtime change is RAM-only** — reboot/battery pull restores stock 5 GHz.
-- **Persistent** switch: edit **`/netPrivate/hostapd.conf`** — the boot scripts
-  (`/etc/wifi_switch.sh`) copy it over the live conf if present (subject to the NAND-commit caveat
-  above). Boot-exec hook: `/netPrivate/A17Startup.sh` is sourced *instead of* `/oem/A17Startup.sh`
-  if it exists.
-- **Detached launch gotcha:** to run a switch script that survives the AP dropping (which kills the
-  adb-over-wifi shell), use `nohup setsid sh /tmp/script.sh </dev/null >/dev/null 2>&1 &`. On this
-  busybox, `setsid -f`, `start-stop-daemon -b`, and plain `setsid … &` all fail.
-- **Windows/Git-Bash `adb push` gotcha:** prefix with
-  `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'` and pass `"$(cygpath -w …)"` for the source, or the
-  remote dest gets mangled into a Windows path.
-
-### Operational notes
-
-- The drone **idle-auto-powers-off in ~1–2 min** without a control stream, which kills FTP/adb
-  mid-task. adb (5555) is independent of the app channel, so the stock app can hold a keepalive
-  while adb works.
-- **Logging:** set loglevel via `{"CMD":137,"PARAM":{"loglevel":5}}` on TCP 4646 (frame dumps gate
-  on `loglevel & 4`). Logs land in `/tmp/messages` but are flooded by inittab `::respawn` spam —
-  filter with `grep -vE "bin/sh|Scheduling for restart|starting pid"`. No tcpdump/strace/socat on
-  device; capture at the wire (pcap) instead.
+**Critical:** there is **no arm or mode-set command anywhere in this protocol.** The
+SoC can request camera/telemetry actions, but **flight mode and arming are decided
+inside the FC from the RC link** — `CMD_VEHICLE_MODE_SET` exists on the SoC side with a
+**NULL handler**. That is *why* WiFi-only control can't arm: the lever simply isn't
+wired on the SoC side.
 
 ---
 
-## Status
+## 5. The control problem, stated precisely
 
-- [x] Device root access (ADB / FTP), filesystem & flash map understood
-- [x] `img_trans_app` disassembled; TCP-4646 CMD table decoded
-- [x] Wi-Fi socket map resolved from pcaps (control = 19798, gate = 23333)
-- [x] Stick frame format + XOR checksum solved; **throttle = byte 2** confirmed live
-- [x] `23333` keepalive replay implemented — yields partial post-arm control
-- [x] Windows ground-station app + ESP32 sketch written
-- [ ] **Takeoff/land/RTH flag values** (payload[6]) — partially observed, not fully mapped
-- [x] **Stock HS175D app has no on-screen joysticks** — they're gated to the `HS790` model; the HS175D
-      uses the legacy screen and sends neutral sticks only. Stick *encoding* verified (linear 0–255,
-      centre 128, 0.6 expo); manual control = inject from our app/ESP32 post-RC-arm, not the phone
-- [ ] **Waypoint / follow-me coordinate frame** — the *autonomous* movement primitive (GPS degrees×1e7,
-      confirmed); native byte packing needs a tap-to-fly / orbit capture to decode
-- [ ] Arm sequence (RC-only today) — confirm whether any Wi-Fi path can influence it
+Two nested gates, both driven by the RC, block a pure-software takeoff:
+
+1. **Arm gate** — motors won't spin until the RC sends the unlock gesture. RC-only over RF.
+2. **Mode gate** — GPS vs optical positioning is chosen by the RC mode button, and only
+   *after* arming.
+
+In **GPS mode** the FC also refuses to fly without a GPS fix (indoors = no fix =
+refusal). In **optical mode** there is no GPS dependency. So the path to RC-free flight
+is: get the FC into **optical mode** and convince it it's armed — *without the RC.*
+
+A pure-WiFi attack cannot do this (the levers aren't on the SoC side). The hardware
+debug vector can.
 
 ---
 
-## Change log
+## 6. The breakthrough: RC-free control via SWD
 
-Track app/protocol changes here as development proceeds.
+The FC's **internal flash is read-protected**, but its **SRAM (`0x20000000`, 20 KB) is
+fully readable *and writable* over SWD while the core runs.** The mode/arm state the
+firmware computes lives in that SRAM. By overwriting the optical-mode state faster than
+the firmware recomputes it, you can hold the FC in optical mode with **no RC and no GPS**
+— and the WiFi control path then accepts throttle and flies the aircraft.
 
-- **2026-06-24** — README added; repo reorganized (APK, firmware duplicate, recon scripts moved to
-  `archive/`). Control loop raised to ~60 Hz to match the phone's cadence. `23333` session replay,
-  arm safety gate, gimbal hold, and discrete-command pulse buttons in place.
+**Equipment:** any CMSIS-DAP or ST-Link SWD probe (we used a Raspberry Pi Pico flashed
+with `debugprobe`), wired `GP→CLK`, `GP→DAT`, `GND→GND` to the FC SWD pads; the FC on
+its own battery; props off. Driver: **OpenOCD**.
+
+**Confirm the link and read SRAM:**
+```
+openocd -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg \
+        -c init -c "dump_image sram.bin 0x20000000 0x5000" -c shutdown
+```
+You should see `DPIDR 0x2ba01477`, `Cortex-M3 r2p1`. (Note: the clone returns
+`device id = 0` to the stm32f1x flash driver, so use raw `mdw`/`mwb`/`dump_image`, not
+the flash driver.)
+
+**Find the mode flags (method, since absolute values drift per boot):** capture SRAM in
+three states with the RC on — *locked-GPS*, *unlocked-GPS*, *unlocked-optical* — using
+`dump_image` for each, then diff them with a within-state noise filter (drop any byte
+that differs between two dumps of the *same* state). The bytes that are stable in each
+state but change *unlocked-GPS → optical* are the mode set. Float/exponent runs
+(e.g. ascending `3f→40`, `c1→c2`) are live control math — **exclude them**; freezing
+them triggers an alarm state. The load-bearing discrete flag is **`0x20000230`
+(`00`=GPS → `01`=optical)**, consistent across boots.
+
+**Hold the mode (the actual technique):** the firmware reverts a one-shot write within
+~0.3–1 s, so you must **re-write the whole set continuously (~every 20 ms) on the
+running target — no halt.** An OpenOCD Tcl loop of `mwb` writes does this:
+```
+proc hold_optical {} {
+  while {1} {
+    mwb 0x20000230 0x01   ;# mode enum → optical  (load-bearing)
+    mwb 0x2000010d 0x00 ; mwb 0x2000010e 0x00 ; mwb 0x2000010f 0x00
+    mwb 0x2000011f 0x00 ; mwb 0x200006c2 0x05 ; mwb 0x200006cb 0x05
+    mwb 0x20000730 0x00 ; mwb 0x20000731 0x00 ; mwb 0x20000bad 0x02
+    sleep 20
+  }
+}
+```
+With this loop running (RC off, GPS unplugged), sending WiFi throttle spins the motors,
+and a **pure throttle-up takes off** — genuine optical-mode behavior, no RC, no GPS, no
+takeoff command required. This is the achievable RC-free flight target, demonstrated
+props-off.
+
+**What it is and isn't:** this is a continuous *overpower* of firmware **outputs**, not
+a clean switch. We confirmed (by forcing every discrete candidate one at a time and
+watching for a cascade) that **no single SRAM byte is a usable *input* lever** — the
+nested RC-gated state machine cannot be tripped by one write; it must be held. The
+endgame is therefore an **ESP32 acting as a wireless SWD probe (CMSIS-DAP over WiFi)**
+that holds the set untethered, joined to the drone's own AP.
+
+---
+
+## 7. What we got wrong (corrected)
+
+This project ran for days on top of three undiagnosed bugs that poisoned most of the
+early **negative** results. If you replicate, avoid these:
+
+1. **A second debug session steals the SWD probe.** Opening a separate "watch"
+   (a 2nd OpenOCD/gdb/telnet) against the same target pulls the probe away from the
+   holding session, killing the hold — which we misread as the *firmware* gating us.
+   **Run one OpenOCD session only.** Use the in-session readback for live values.
+2. **Throttle/neutral must be centered at `0x80`.** Early frames sent throttle from 0;
+   inputs that "did nothing" were malformed, not refused.
+3. **Control packets must increment their sequence.** A static stream is de-duplicated
+   and dropped — again read as a refusal.
+
+Other corrections to earlier assumptions:
+
+- **"Arming is RC-only / RC-free flight is impossible"** — *wrong with hardware access.*
+  It's true for a pure-WiFi/software attack, but the SWD SRAM hold achieves RC-free,
+  GPS-free flight (§6).
+- **The `0x8b` byte-13 mode value is telemetry, not the gate** — forcing it does nothing.
+- **GPS is not the gate** — the optical hold works with the GPS module physically
+  unplugged.
+- **SWD-forced SRAM bytes are outputs, not inputs** — the firmware recomputes them from
+  real RC/sensor inputs, so they revert unless held continuously.
+- **The 16 MiB flash is the camera SoC's, not the FC's** (§8).
+
+---
+
+## 8. Firmware acquisition (state of play)
+
+- **SoC (RV1109) firmware: fully obtainable.** It's the 16 MiB XT25F128F image —
+  u-boot, a `tee.bin`, an ARM kernel, and an **xz SquashFS rootfs**, all **unencrypted,
+  unsigned, no secure boot.** Dump it via root over `/dev/mtdblock*`, or externally with
+  a CH341A + SOP8 clip + `flashrom`. (An academic study by Florida Tech —
+  *More, Sudhakaran, Carvalho, arXiv:2605.11040* — independently extracted and validated
+  this exact image; it's a useful cross-reference for the SoC side.)
+- **FC (MM32) firmware: not obtainable on our unit.** The internal flash is clone
+  read-protected: debug reads *and* a CPU-executed copy-stub both return scrambled/lossy
+  data while instruction-fetch stays clean — a die-internal protection, not a wiring
+  fault. The same paper read an MM32 cleanly on *their* unit, so **RDP state varies per
+  unit/revision** — worth one clean attempt, but expect it locked.
+- **No FC firmware on the SoC.** We searched the rooted rootfs: there is no FC blob and
+  no SoC→MCU reflash path (`img_trans_app`'s update code flashes only the SoC's own
+  mtd3/mtd4). The flight controller is a **sealed island**: its firmware is reachable
+  only by SWD (locked here) or its UART bootloader (no BOOT0 pad).
+
+So firmware-level RE of the *flight logic* is currently blocked on our unit; the SRAM
+behavioral approach (§6) is what works. The SoC side is wide open.
+
+---
+
+## 9. Replication walkthrough (equipment-agnostic)
+
+**You need:** the drone + its RC (for capturing armed/optical states); a WiFi-capable
+host; `adb` (any platform-tools); a USB SWD probe + OpenOCD; optionally a USB-UART
+adapter (FC boot console) and a CH341A + SOP8 clip (external SoC flash read). No special
+software beyond these.
+
+1. **Open the OS.** Join `192.168.100.1`; `adb connect 192.168.100.1:5555`; explore.
+   Dump the SoC flash (`dd`/`nanddump` the mtd partitions) for offline analysis.
+2. **Map the WiFi protocol.** Capture the phone↔drone traffic (pcap at the wire — the
+   device has no tcpdump). Confirm ports 4646/19798/23333/19200 and the stick frame
+   (§4a). Reproduce the control stream from any UDP client: 23333 keepalive + advancing,
+   `0x80`-centered, sequence-incrementing stick frames to 19798.
+3. **Wire SWD to the FC.** Identify the `DAT/CLK/RST/GND` pads by the MM32; attach the
+   probe; confirm `DPIDR` and a clean SRAM read with OpenOCD (§6).
+4. **Capture the mode states.** With the RC on, `dump_image` SRAM in locked-GPS,
+   unlocked-GPS, and unlocked-optical; diff with a noise filter to isolate the mode set;
+   identify `0x20000230` and the discrete cluster.
+5. **Hold optical, RC off.** Run the continuous `mwb` hold loop (one OpenOCD session,
+   no watchpoints, no second session), then drive throttle over WiFi. Motors spin;
+   throttle-up takes off. Props **off**.
+6. **(Endgame) Untether.** Port the hold loop onto an ESP32 wireless SWD probe joined to
+   the drone's AP, so no PC/cable is required.
+
+Pitfalls that will waste your time if ignored: the idle-off timer (§3), the three
+confounds (§7), per-boot SRAM value drift (capture fresh each boot), and the
+not-power-safe `/netPrivate` (§3).
+
+---
+
+## 10. Status
+
+- [x] Root OS access (adb/FTP); SoC flash fully dumpable; filesystem & flash map mapped
+- [x] WiFi protocol decoded (control 19798, gate 23333, CMD 4646, RTSP 19200); stick
+      frame + XOR checksum solved; throttle = byte 2; sequence-increment requirement found
+- [x] `img_trans_app` / `ProtocolDesc.json` decoded; **no SoC-side arm/mode lever** confirmed
+- [x] SWD into the MM32; SRAM read/write on the running core
+- [x] **RC-free, GPS-free optical flight demonstrated** via the continuous SRAM hold (props off)
+- [x] Single-byte "clean latch" ruled out (cascade tests negative) — hold is inherent
+- [x] Three measurement confounds identified and corrected (probe-theft, throttle, sequence)
+- [ ] FC (MM32) firmware — RDP-locked on this unit; no SoC-side copy; blocked
+- [ ] Untethered ESP32 wireless-SWD hold — design stage
+- [ ] Waypoint/follow-me coordinate frame (autonomous GPS primitive) — partially decoded
+
+---
+
+## 11. Companion documents
+
+- [`DRONE_ARCHITECTURE.md`](DRONE_ARCHITECTURE.md) — chip-by-chip hardware breakdown
+- [`docs/REFERENCE.md`](docs/REFERENCE.md) — full inside-and-out device reference
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — WiFi wire protocol (ports, frames, checksums)
+- [`docs/COMMANDS.md`](docs/COMMANDS.md) — TCP-4646 CMD table
+- [`docs/SENSORS.md`](docs/SENSORS.md) — cameras, optical flow, GPS/IMU
+- [`docs/DEVICE_ACCESS.md`](docs/DEVICE_ACCESS.md) — root shell, filesystem, WiFi how-to
+- [`docs/TIMINGS.md`](docs/TIMINGS.md) — protocol cadences
+- [`docs/RESEARCH.md`](docs/RESEARCH.md) — OEM lineage / protocol-family placement
+- [`drone_protocol/`](drone_protocol/) — the `img_trans_app` binary, strings, disassembly tooling
+
+> This repo also contains a custom Windows automation app, but it is **not** required to
+> reproduce any result here — it only wraps the `adb` / OpenOCD / packet operations
+> described above.

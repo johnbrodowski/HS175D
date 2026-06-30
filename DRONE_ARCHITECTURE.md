@@ -2,6 +2,13 @@
 
 _A semantic map of how the whole quadcopter is put together: the chips, how they're programmed, how they talk, and what controls what. Confidence markers: ✅ confirmed by our own RE · 🔶 chip datasheet / typical design (verify on unit) · ❓ inference/hypothesis._
 
+> **⚠ Update (post-breakthrough):** several "RC is the blocker / WiFi can't take off /
+> clean bypass = emulate the RC link" statements below were written before we achieved
+> **RC-free, GPS-free flight via the SWD SRAM optical-mode hold** (see [`README.md`](README.md) §6).
+> That framing is correct only for a **pure-WiFi/software** attack. The actual bypass was
+> **hardware (SWD into the FC's SRAM)**, not RC emulation. The arm/mode gates are real but
+> can be overpowered by continuously holding the FC's mode-state bytes over SWD.
+
 ---
 
 ## 0. The one big idea: it has TWO brains
