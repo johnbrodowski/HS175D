@@ -1,6 +1,6 @@
 # HS175D — Project Status & Story
 
-_The narrative companion to `PLAN_TOMORROW.md` (the checklist) and `DRONE_ARCHITECTURE.md` (the hardware map). This is the "where we've been and where we're going" version. Updated 2026-06-29 evening._
+_The narrative companion to `PLAN_TOMORROW.md` (the checklist) and `DRONE_ARCHITECTURE.md` (the hardware map). This is the "where we've been and where we're going" version. Updated 2026-07-01 (added RC-link SPI-sniffing workstream — see `docs/RC_LINK_SNIFF.md`)._
 
 ---
 
@@ -21,6 +21,7 @@ We couldn't break *into* the flight firmware (it's read-protected and locked), s
 | 6 | **Co-injection (phone + probe together)** | ✅ breakthrough — drone accepts outside control; the phone supplies the missing gate |
 | 7 | **Held the COMPLETE mode set + WiFi throttle** (GPS unplugged, RC off) | ✅✅ THE WIN — motors spin, RC-free, GPS-free |
 | 8 | **Cracked the flight model** — all axes self-center at 128; throttle = climb-rate request | ✅ insight: engage flight-state FIRST, then throttle |
+| 9 | **Opened the RC-link vector** — Pico-as-logic-analyzer tapping the MM32⇄BK2425 SPI bus (the arm-authority channel) | ✅ tap works; SPI decoded; idle `2E 00` W_REGISTER poll captured; payload capture next |
 
 **Shape of the story:** the *access* battles were won early (root + permanent SWD/UART). The *walls* were the locked FC firmware (can't dump) and the authority gate (forcing arm or a partial mode gives nothing or a fault). The *turning points* were both about going **around** the locked firmware: co-injection (phone fills the gate) and the full-mode-set hold (motors actually spin). The model insight explained why earlier throttle pokes did nothing — throttle is a request to a controller that's asleep until the flight state is engaged.
 
@@ -42,6 +43,15 @@ We couldn't break *into* the flight firmware (it's read-protected and locked), s
 5. **Converge & deploy** — hold the complete set + throttle for coherent control; move it onto an **ESP32 implant** for permanent, laptop-free, RC-free flight.
 
 **Immediate next move:** Phase 0, then **Phase 1 (the `ttyS1` capture)** — if it reveals the engage flag, the later phases get much easier because we stop *guessing* the mode set from SRAM and start *reading* it directly.
+
+### Parallel track: the RC link (arm authority)
+A second, independent line of attack now runs alongside the SRAM/`ttyS1` work: **read the
+RC transmitter's own radio protocol** by tapping the SPI bus between its MCU and its
+**BK2425** (nRF24L01+ clone) radio, using a **Raspberry Pi Pico logic analyzer**. This
+targets the *actual* arm gate (RC-only) rather than overpowering firmware outputs. Tap is
+proven and decoding; next is catching the `0xA0` control payload while working the sticks,
+then impersonating the link with an **nRF24L01+ (endgame: ESP32 + nRF24)**. Full detail in
+[`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
 
 ---
 

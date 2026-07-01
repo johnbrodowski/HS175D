@@ -267,6 +267,33 @@ that holds the set untethered, joined to the drone's own AP.
 
 ---
 
+## 6b. The RC link — sniffing the arm authority directly
+
+The SWD hold (§6) *overpowers* firmware outputs; it never cleanly **arms**. Arm authority
+lives entirely on the **2.4 GHz RC link** (§5), and the newest workstream attacks that
+link head-on: **tap the SPI bus between the RC transmitter's MCU and its radio chip** to
+read — and ultimately impersonate — the arm/bind/channel protocol.
+
+- **Radio:** the RC243 link uses a **BK2425** (a Beken **nRF24L01+ clone**; same SPI
+  command set and air-protocol family) behind an AT2401C-class PA. Because it's nRF24-
+  compatible, an **nRF24L01+ module can impersonate it** once the protocol is known.
+- **Tool:** a **Raspberry Pi Pico flashed with `sigrok-pico`** used as a cheap SPI logic
+  analyzer (a *different* firmware role from the `debugprobe` SWD Pico in §6). Wires are
+  soldered to the module header and read with **sigrok-cli / PulseView** (nightly builds —
+  the `raspberrypi-pico` driver isn't in stable).
+- **Key gotcha:** probing **CE or CSN directly stops the RC from booting** (they're
+  level-sensitive; the Pico's input pull tugs them off their idle level). Fix: **drop CE**
+  and put a **1 kΩ series resistor in the CSN line** — the analyzer still reads it but no
+  longer loads the bus.
+- **Status:** tap chain proven; SPI clock + MOSI decoding cleanly. Captured the **idle
+  heartbeat** (`0x2E 0x00` = W_REGISTER polling). Next: capture **while working the
+  sticks** to catch the **`0xA0` (W_TX_PAYLOAD)** control frame = stick + arm data.
+
+Full method, wiring color-code, software/install notes, and the capture recipe:
+[`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
+
+---
+
 ## 7. What we got wrong (corrected)
 
 This project ran for days on top of three undiagnosed bugs that poisoned most of the
@@ -358,8 +385,12 @@ not-power-safe `/netPrivate` (§3).
 - [x] **RC-free, GPS-free optical flight demonstrated** via the continuous SRAM hold (props off)
 - [x] Single-byte "clean latch" ruled out (cascade tests negative) — hold is inherent
 - [x] Three measurement confounds identified and corrected (probe-theft, throttle, sequence)
+- [x] **RC-link SPI tap working** — Pico-as-logic-analyzer on the MM32⇄BK2425 bus; SPI
+      decoding cleanly; idle heartbeat (`2E 00` W_REGISTER poll) captured
+- [ ] RC control payload (`0xA0` W_TX_PAYLOAD) — capture during active sticks; pending
 - [ ] FC (MM32) firmware — RDP-locked on this unit; no SoC-side copy; blocked
 - [ ] Untethered ESP32 wireless-SWD hold — design stage
+- [ ] ESP32 + nRF24L01+ RC-link impersonator (arm authority, RC-free) — design stage
 - [ ] Waypoint/follow-me coordinate frame (autonomous GPS primitive) — partially decoded
 
 ---
@@ -367,6 +398,8 @@ not-power-safe `/netPrivate` (§3).
 ## 11. Companion documents
 
 - [`DRONE_ARCHITECTURE.md`](DRONE_ARCHITECTURE.md) — chip-by-chip hardware breakdown
+- [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md) — RC-link SPI tap (BK2425), Pico logic
+  analyzer, wiring color-code, 1 kΩ fix, sigrok software/install, capture recipe
 - [`docs/REFERENCE.md`](docs/REFERENCE.md) — full inside-and-out device reference
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — WiFi wire protocol (ports, frames, checksums)
 - [`docs/COMMANDS.md`](docs/COMMANDS.md) — TCP-4646 CMD table
