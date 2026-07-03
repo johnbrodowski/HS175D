@@ -28,7 +28,10 @@
 #define SDA_PIN 21
 #define SCL_PIN 22
 #define EE_SIZE 256                 // 24C02 = 2 Kbit = 256 bytes
-#define ENABLE_INTERNAL_PULLUPS 0   // set 1 only if reading a DESOLDERED chip (no board pull-ups)
+#define ENABLE_INTERNAL_PULLUPS 1   // ON: in-circuit board-OFF kills the board's pull-ups (tied to a
+                                    // dead 0V rail), so we must supply our own. External 4.7k-10k from
+                                    // SDA->3V3 and SCL->3V3 is stronger/more reliable than these weak
+                                    // internal ones if it still won't answer.
 
 uint8_t eeAddr = 0x50;              // updated by the scan if the chip answers elsewhere
 
@@ -75,8 +78,22 @@ void setup() {
   pinMode(SDA_PIN, INPUT_PULLUP);
   pinMode(SCL_PIN, INPUT_PULLUP);
 #endif
+  // --- BUS HEALTH: read SDA/SCL idle levels BEFORE taking the pins for I2C ---
+  // No internal pull-up here, so we see the TRUE external/board pull-up state.
+  //   both HIGH  -> bus healthy, pull-ups live, wires reach a real bus (good).
+  //   any LOW    -> line held low: miswired pin, a short, or the RC MCU holding it.
+  //   flickery   -> floating: that wire isn't actually on a pulled-up I2C line.
+  pinMode(SDA_PIN, INPUT);
+  pinMode(SCL_PIN, INPUT);
+  delay(5);
+  int sdaIdle = digitalRead(SDA_PIN), sclIdle = digitalRead(SCL_PIN);
+  Serial.printf("\nbus idle (no internal pullup): SDA=%s  SCL=%s\n",
+                sdaIdle ? "HIGH" : "LOW", sclIdle ? "HIGH" : "LOW");
+  if (!sdaIdle || !sclIdle)
+    Serial.println("  ^ a LOW line = miswired pin / short / MCU holding the bus. Fix before trusting a scan.");
+
   Wire.begin(SDA_PIN, SCL_PIN);
-  Wire.setClock(100000);                     // 100 kHz — gentle/reliable
+  Wire.setClock(50000);                      // 50 kHz — gentle, tolerant of weak/internal pull-ups
 
   Serial.println("\n=== 24C02 EEPROM dump ===");
   Serial.println("I2C scan:");
