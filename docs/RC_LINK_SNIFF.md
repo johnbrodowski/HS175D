@@ -210,28 +210,61 @@ sigrok-cli max samples = 1e9; the practical limit is the Pico's USB streaming ba
 
 ---
 
-## 8. Findings so far (2026-07-01)
+## 8. Findings so far
+
+### 8.1 SPI tap + decode (2026-07-01) — DONE
 
 - ✅ **Full tap chain works** end-to-end: probe → Pico (`sigrok-pico`) → `raspberrypi-pico`
-  driver → SPI decoder → decoded MOSI bytes. Confirmed identical in PulseView and
-  sigrok-cli.
-- ✅ **Clean SPI clock on D2**, real MOSI data on D3.
-- ✅ **Idle heartbeat decoded:** MOSI = repeating **`0x2E 0x00`** (with long `00` runs).
-  `0x2E = 0x20 | 0x0E` = **W_REGISTER** to reg `0x0E` — i.e. the RC MCU polling/refreshing
-  the radio while nothing is happening.
-- ⏳ **Not yet captured:** the **control payload**. Expect a break in the `2E/00` idle
-  into **`0xA0` (W_TX_PAYLOAD)** followed by a burst of changing bytes = stick positions +
-  arm bits. Requires capturing **while working the sticks** (and possibly with the drone
-  powered so the RC actually keys up its radio).
-- ⚠️ **Byte alignment is provisional** until CS# framing is added (free-running decode).
+  driver → SPI decoder → decoded MOSI bytes. Confirmed identical in PulseView and sigrok-cli.
+- ✅ **Live mapping = CLK on D2, MOSI on D5** (capture **contiguous** `D2,D3,D4,D5` — this
+  sigrok-pico build fails on a non-contiguous pick like `D2,D5` with "Cannot remove
+  non-existing event source"; decode D2/D5 out of the four). Needs **6 MHz** to lock.
+- ✅ **Steady-state frame decoded:** `25 <ch>  A0 <10-byte payload>`. Only two commands in
+  normal operation: `0x25` (W RF_CH, set hop channel) and `0xA0` (W_TX_PAYLOAD).
+- ✅ **Air payload (10 bytes):**
+  - GPS/idle: `7E 00 00 00 00 20 00 00 00 B3`
+  - OPTICAL : `7E 00 00 00 00 20 40 00 00 73`  — **byte 6 = 0x40 = optical-mode flag**
+    (HELD continuously while in optical, not momentary). byte0 bit0 (`7E→7F`) = a 2nd button.
+- ✅ **Hop pattern (from gps_base.sr, 8 MHz/6 s):** fixed rotation **19→29→39→49**, exactly
+  **2 packets/channel**, packet period **~4.4 ms** (~227 pkt/s), each channel revisited ~35 ms.
+- ✅ **Boot config burst captured** (controller power-ON — the radio is configured at
+  power-on, NOT at the arm gesture). Full recipe in [`dumps/rc_boot_config_2026-07-01.txt`]:
+  TX_ADDR=`AB AC AD AE AF`, AW=5, 1 Mbps, 2-byte CRC, EN_AA off, hop `09→19/29/39/49`.
+- ⚠️ **ALL of the above is from a FREE-RUNNING decode — no CS# framing.** Byte boundaries
+  are guessed. See §8.2: this is now the prime suspect.
 
-### nRF24 / BK2425 command bytes to look for (the acceptance test)
+### 8.2 Impersonation attempt (2026-07-02) — TX PROVEN, PARAMS SUSPECT
+
+Built [`esp32_nrf24_optical_tx`](../esp32_nrf24_optical_tx/) — an ESP32 + nRF24L01+ that
+emulates the RC's exact cadence/hop pattern and streams the mode frames (`o`=optical,
+`g`=GPS). `printDetails` confirms the config took (addr `0xafaeadacab`, 1 Mbps, CRC-16,
+RX_PW `0x0a`=10). Results:
+
+- ❌ **Drone: no effect.** Tried burst, continuous hold, and full RC-cadence emulation;
+  with the real RC off AND with the C# app connected + flight-controls enabled (co-inject).
+  No mode change in any configuration.
+- ✅ **TX pipeline is perfect.** `radio.write()` returns `ok=216 fail=0`/s — the chip is
+  keying packets out at the right rate.
+- ✅ **LOOPBACK PROVES THE TX IS CLEAN.** A 2nd ESP32+nRF24 running the sniffer, tuned to
+  our link (addr `AB AC AD AE AF`, ch25, 1 Mbps, CRC-16, AW5), receives our frames
+  **byte-perfect** (`7E 00 00 00 00 20 00 00 00 B3`). So our transmitter radiates correct,
+  receivable packets. The transmitter is **not** the problem.
+- ❗ **KEY: that same RX hears NOTHING from the real RC.** Parked on ch25 (which the RC
+  should revisit every 35 ms) with the real controller ON → silence. Our TX and RX agree
+  with each other but **disagree with the real controller.**
+
+**Conclusion:** the captured params (address and/or channels) do **not** match what the RC
+actually transmits — almost certainly because the free-running decode (no CS#) mis-aligned
+the address/channel bytes. We have been transmitting a correct-*looking* frame to the wrong
+target, which explains both failures at once (drone can't hear us; we can't hear the RC).
+
+### nRF24 / BK2425 command bytes (reference)
 
 | Byte | Command | Meaning |
 |------|---------|---------|
 | `0x00`–`0x1F` | R_REGISTER | read register |
-| `0x20`–`0x3F` | W_REGISTER (`0x20\|reg`) | write register (**boot config = RF ch, address, rate**) |
-| `0xA0` | W_TX_PAYLOAD | **outgoing air packet — the flight-control data** |
+| `0x20`–`0x3F` | W_REGISTER (`0x20\|reg`) | write register (boot config = RF ch, address, rate) |
+| `0xA0` | W_TX_PAYLOAD | outgoing air packet — the flight-control data |
 | `0x61` | R_RX_PAYLOAD | incoming payload |
 | `0xE1` / `0xE2` | FLUSH_TX / FLUSH_RX | flush FIFOs |
 | `0xFF` | NOP | status poll |
@@ -240,20 +273,28 @@ sigrok-cli max samples = 1e9; the practical limit is the Pico's USB streaming ba
 
 ## 9. Next steps
 
-1. **Active capture** — record while sweeping sticks + arming; find the `0xA0` payload
-   burst; decode the stick/arm frame structure.
-2. **Add CS# framing** — solder the **1 kΩ** into the CSN line, wire to a Pico channel,
-   set `cs=` in the decoder → trustworthy, aligned bytes.
-3. **Add MISO** (reserve wire → GP6/D6) — capture the radio's replies for the full
-   two-way conversation (STATUS, RX payloads).
-4. **Extract the boot config** — the `0x2x` W_REGISTER burst at RC power-on gives RF
-   channel, TX address, data rate, packet width — the parameters needed to impersonate.
-5. **Impersonate / inject** — reproduce the link on an **nRF24L01+** (host MCU); cross-
-   reference the **Multiprotocol-TX** Beken/Syma modules and `nrf24_multipro` as protocol
-   skeletons. Pull the **RC243 FCC** filing for channel/power specifics.
-6. **Endgame — ESP32 + nRF24L01+:** a WiFi-bridged impersonator that holds/sends the arm
-   sequence untethered, converging with the ESP32 wireless-SWD implant (README §6) into a
-   single onboard RC-free controller.
+1. **Channel scan (in progress).** Run the `testRPD` scanner (address-agnostic RF energy
+   detection) RC-off vs RC-on → find the RC's *real* channels independent of decode/address.
+   - Peaks at 19/29/39/49 → channels right, **address** is the wrong param.
+   - Peaks elsewhere → channels wrong too → whole free-run capture drifted.
+2. **CS#-framed re-capture (the real fix).** Solder the **1 kΩ** into the CSN line to a Pico
+   channel, set `cs=` in the SPI decoder → trustworthy, aligned bytes. Re-pull the boot
+   config (TX_ADDR, RF_CH set, RF_SETUP, SETUP_AW, CONFIG) with confidence. This is what
+   turns "correct-looking" into "correct."
+3. **Promiscuous confirm.** Once channels are known, promiscuous-sniff the RC on those
+   channels to read its true address + frames directly off the air; cross-check vs SPI.
+4. **Re-flash impersonator** with the corrected address/channels → re-run the loopback
+   (sniff the real RC to confirm we now match) → then the drone test.
+5. **If params match but drone still ignores us:** the remaining gate is **bind/phase-sync**
+   — capture the RC+drone power-on bind handshake (same method). Arm authority is RC-only
+   ([[optical-mode-gate]]); mode-impersonation may require a bind step we haven't captured.
+6. **Endgame — ESP32 + nRF24L01+:** WiFi-bridged impersonator that sends the mode/arm
+   sequence untethered, converging with the ESP32 wireless-SWD implant (README §6).
+
+### Cross-check references (for the "why can't nRF24 hear the BK2425" question)
+- **Multiprotocol-TX** Beken/Syma modules + `nrf24_multipro` — known-good nRF24→Beken-drone
+  code; the reference if it turns out to be a BK2425 PHY nuance rather than just address.
+- **RC243 FCC** filing — channel/power specifics.
 
 ---
 
@@ -263,3 +304,67 @@ sigrok-cli max samples = 1e9; the practical limit is the Pico's USB streaming ba
 - [`docs/RESEARCH.md`](RESEARCH.md) — OEM lineage / protocol-family placement.
 - Memory: `rc-link-radio-arm-path`, `rf-tooling-inventory`, `alt-app-wifi-commands`,
   `optical-mode-gate` — the intel that framed this workstream.
+
+---
+
+## 10. Session 2026-07-02 — WiFi arm gesture, GPS-lock lever, RC board topology
+
+### 10.1 WiFi arm = GESTURE, under GPS lock, no RC optical (BREAKTHROUGH)
+- The motor arm/idle trigger is a **stick gesture**, NOT the throttle ramp: drag throttle
+  **up past ~240–245**, then **snap back to 128** → motors spool to idle. This replicates
+  the physical remote (throttle to top, then center). "pre-gesture state" = RC before this.
+- Fired **over WiFi** (app slider + center-sticks) while the drone held a **GPS lock**, with
+  the **RC never flipped to optical**. ⇒ **GPS fix opens the WiFi arm path** — no BK2425
+  impersonation, no RC optical switch needed. This is the strongest RC-free lever yet.
+- Telemetry in that state (`/c/status`): `connected:true, armed:true, mode:null, sats:13,
+  lat 42.597 / lon -86.068 (real position lock), lastRaw 588B0E88FF5E01C404FF0028000034000E80`.
+  NOTE: decoder `fix:false` is a **bug** (13 sats + valid lat/lon = locked); the `fix` flag
+  reads the wrong bit of the 0x8b frame — fix later so it's trustworthy during the foil test.
+
+### 10.2 GPS-lock lever + the foil-diff plan
+- GPS lock is rare/slow indoors and connecting WiFi risks losing it; but it's far **easier to
+  DESTROY a lock (tinfoil over the GPS antenna) than to acquire one**. So invert the experiment:
+  observe locked state, foil the antenna to drop lock, diff. Candidate readouts: WiFi telemetry
+  (sats/pos) and/or FC SRAM over the SWD Pico. Delta = the flyable/GPS-lock flag(s) to force.
+- Spoofing "3D fix + N sats" (PT-GPS-SYMA MCU on ttyS1?) may arm the drone without the radio.
+
+### 10.3 Throttle model corrected: RATE stick, deadzone, HOLD (not idle)
+- Throttle is a **rate request centered at 128**: 128 = HOLD (keep current), **>~140 = climb**
+  (there is a **deadzone 128→~138–140** before spool-up), **<128 = descend** (only way down).
+  Release = snap to 128 = hold, drone KEEPS its speed; it does not wind down on its own.
+- App bug (was): `ReWorkbench.cs` `RunRamp`/`throttle.ramp` treated throttle as absolute and
+  "settled" back down to 128 — every value ≥128, so it read as reduce-climb-to-hover, **never
+  descends** (the observed lag). Headless ramp still has this; fix = send BELOW 128 to descend.
+- **FIX APPLIED (Form1.cs):** the 4 live flight sticks (`_tbThrottle/_tbYaw/_tbPitch/_tbRoll`)
+  now **self-center to 128 on MouseUp**, exactly like the remote (all axes, throttle included;
+  gimbal excluded). Builds clean. Requires app restart to load. Arm gesture now falls out
+  naturally: drag throttle up, release → auto-snaps to 128.
+
+### 10.4 RC controller board topology (photo, back side)
+- **USB port = POWER-ONLY** (confirmed under magnifier: no data lines). Dead end for firmware/
+  data. Killed the CH55x-USB-MCU theory. Windows enumeration test (RC off & on) = nothing new.
+- **20-pin SOIC = the RC main MCU**, markings **lasered off**. Chain: joystick pots → MCU ADC →
+  **BK2425** (`BK2425-PA1ST` RF module) over SPI (the bus we tap). Firmware = jackpot but needs a
+  debug port (USB out) — scan for a programming header / test pads near it; measure body length.
+- **8-pin SOIC = 24C02 I²C EEPROM (256 bytes)** — likely stores **bind/pairing address, channel/
+  hop set, stick calibration/trims**. **Reading it may give the ground-truth TX_ADDR + channels**
+  that the free-running (no-CS#) SPI decode got WRONG — a cleaner fix than the CS#-framed recapture.
+
+### 10.5 EEPROM read plan (NEXT — in progress when storm hit)
+- Tool: **spare ESP32 (3.3V-safe)** running `esp32_24c02_dump/esp32_24c02_dump.ino` (I²C scan +
+  256-byte hex/ASCII dump + raw hex line over serial @115200). Dedicated boards untouched.
+- Wiring (ESP32 DevKit v1 silkscreen): **D21→SDA (pin5), D22→SCL (pin6), 3V3→VCC (pin8)**, and
+  **GND borrowed from any RC board ground** (board ground = EEPROM pin4, same net). WP(pin7)→GND.
+- Procedure: **RC battery OUT (board off)** so the MCU is high-Z, clip on, dump, paste hex.
+  If NACK/garbage → MCU contends → desolder the 24C02, read standalone, enable internal pull-ups.
+- Parse targets: `AB AC AD AE AF` (TX_ADDR, incl. reversed/offset), channel bytes `09/19/29/39/49`,
+  stick cal (min/center/max 16-bit pairs), trims.
+
+### 10.6 Hardware inventory (operator bench)
+- Dedicated: Pico(SWD debugprobe), Pico(sigrok logic-analyzer probe), 2× ESP32(one per nRF24L01+),
+  1× TTL-UART converter. Spares: several ESP32, one extra Pico. Bench rebuilt this session:
+  pin-header + F-F Dupont (no clips), **1 kΩ resistors now PERMANENT inline on CSN**, shortened
+  2-ft quality data cables (+OTG pigtails — note OTG ID pin can force host mode), reduced RF noise
+  (killed ext WiFi adapter/ethernet), FireBeetle → ESP32 DevKit so both RF24 hosts are identical.
+- New test sketch: `esp32_nrf24_linktest/` — flash both RF24 ESP32s (flip `IS_PINGER`), verifies
+  SPI wiring seated + radios hear each other. Pico currently on COM14 (was COM8).

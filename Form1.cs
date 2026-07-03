@@ -174,7 +174,14 @@ namespace HS175D
             // A user touching a local slider stamps human activity so the AI/browser yields (Scroll fires
             // only on real user input, never on a programmatic .Value set from ApplyExternalSticks).
             foreach (var tb in new[] { _tbThrottle, _tbYaw, _tbPitch, _tbRoll })
+            {
                 tb.Scroll += (s, e) => ControlArbiter.Touch(StickSource.LocalUI);
+                // Self-centering rate sticks — exactly like the physical remote: release a stick and it
+                // snaps back to centre (128 = HOLD, zero rate). Throttle included (altitude-hold model:
+                // up=climb, release=hold, below-centre=descend). ValueChanged fires on this programmatic
+                // set, so _aN and the 50 Hz control loop follow. Gimbal (_tbGimbal) is excluded — it holds.
+                tb.MouseUp += (s, e) => { if (s is TrackBar t) t.Value = AxisNeutral; };
+            }
             DebugBus.Start(this, 8731, Log);
             DebugBus.Register("status", "connection + decoded telemetry snapshot", this, _ => Snapshot());
             DebugBus.Register("telemetry", "alias of status (latest decoded telemetry + last raw 0x58)", this, _ => Snapshot());
