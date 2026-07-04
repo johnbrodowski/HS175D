@@ -64,7 +64,8 @@ static const uint8_t BIND_ANN[10]= { 0xA1,0x58,0x23,0x6D,0x2F,0xAA,0xAA,0xBB,0xB
 static const uint8_t BIND_ALT[10]= { 0x0A,0x1A,0x2A,0x3A,0x12,0x22,0x32,0x42,0xB1,0x46 }; // interspersed
 
 bool opticalMode = false;         // false=neutral, true=optical (byte6=40)
-bool streaming   = true;
+bool streaming   = false;         // control stream on/off
+bool binding     = false;         // continuous cold-start bind on/off
 uint8_t hb       = 0;             // heartbeat toggle 0/1
 
 void configureRadio() {
@@ -109,6 +110,17 @@ void fireArmBurst() {
   }
 }
 
+// One pass of the bind sweep (ch 09/20/30/40). Called repeatedly while binding=true
+// so the announce is ALWAYS on-air — the drone's power-on listen window can't miss it.
+void bindSweepOnce() {
+  for (uint8_t h = 0; h < N_BIND; h++) {
+    radio.setChannel(BIND_HOP[h]);
+    radio.write(BIND_ALT, 10); delayMicroseconds(PKT_US);   // interspersed frame
+    radio.write(BIND_ANN, 10); delayMicroseconds(PKT_US);   // address announce
+    radio.write(BIND_ANN, 10); delayMicroseconds(PKT_US);
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   while (!Serial) {}
@@ -116,21 +128,28 @@ void setup() {
   if (!radio.begin()) { Serial.println("radio NOT responding - check 3V3/cap/GND/wiring"); while (1) {} }
   configureRadio();
   radio.printDetails();
-  Serial.println("\nHS175D impersonator (addr 2F 6D 23 58 A1). Streaming NEUTRAL.");
-  Serial.println("  n/g=neutral   o=optical(hold)   a=ARM burst   s=pause   ?=details");
+  Serial.println("\nHS175D impersonator (addr 2F 6D 23 58 A1).");
+  Serial.println("  COLD START (no RC): press 'b' (continuous bind), THEN power the drone on.");
+  Serial.println("  Watch for the drone to link, then press 'n' or 'o' to take control.");
+  Serial.println("  b=continuous BIND   n/g=neutral   o=optical(hold)   a=ARM burst   s=pause   ?=details");
   Serial.println("  >>> PROPS OFF before 'a' <<<");
 }
 
 void loop() {
-  if (streaming) streamHopCycle();
+  if (binding)        bindSweepOnce();     // continuous cold-start bind (drone can't miss it)
+  else if (streaming) streamHopCycle();    // control stream
 
   if (Serial.available()) {
     switch (Serial.read()) {
-      case 'o': opticalMode = true;  Serial.println("-> OPTICAL (byte6=40 held)"); break;
+      case 'b': binding = true;  streaming = false;
+                Serial.println("-> CONTINUOUS BIND (ch 09/20/30/40). Power drone on; when it links press n/o."); break;
+      case 'o': binding = false; streaming = true; opticalMode = true;
+                Serial.println("-> CONTROL / OPTICAL (byte6=40 held)"); break;
       case 'g':
-      case 'n': opticalMode = false; Serial.println("-> NEUTRAL"); break;
+      case 'n': binding = false; streaming = true; opticalMode = false;
+                Serial.println("-> CONTROL / NEUTRAL"); break;
       case 'a': fireArmBurst(); break;
-      case 's': streaming = !streaming; Serial.print("stream "); Serial.println(streaming?"ON":"OFF"); break;
+      case 's': streaming = !streaming; binding = false; Serial.print("stream "); Serial.println(streaming?"ON":"OFF"); break;
       case '?': radio.printDetails(); break;
       default: break;
     }
