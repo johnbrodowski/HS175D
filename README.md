@@ -204,8 +204,18 @@ In **GPS mode** the FC also refuses to fly without a GPS fix (indoors = no fix =
 refusal). In **optical mode** there is no GPS dependency. So the path to RC-free flight
 is: get the FC into **optical mode** and convince it it's armed — *without the RC.*
 
-A pure-WiFi attack cannot do this (the levers aren't on the SoC side). The hardware
-debug vector can.
+A pure-WiFi attack cannot do this **indoors / without a GPS fix** (the mode/arm levers
+aren't on the SoC side). The hardware debug vector can — and, importantly, so can WiFi
+**once the FC holds a real GPS lock** (see next paragraph).
+
+> **Exception found (2026-07-02): WiFi arm *does* work under a real GPS lock.** With the
+> drone holding a genuine GPS fix (≈13 sats, valid lat/lon) and the **RC never switched to
+> optical**, the motors arm from an **over-WiFi throttle gesture** — throttle dragged up
+> past ~240 then snapped back to `0x80`, mirroring the physical stick motion. So the arm
+> gate is really *"RC **or** a satisfied positioning gate"*; a real GPS fix satisfies it and
+> opens the WiFi arm path with no RC and no SWD. This makes **GPS-fix spoofing** a candidate
+> arm lever alongside the SWD hold (§6) and RC-link impersonation (§6b). Detail in
+> [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md) §11.1–11.2.
 
 ---
 
@@ -253,6 +263,12 @@ proc hold_optical {} {
   }
 }
 ```
+> **On `0x20000bad`:** later analysis (`RESUME.md`) found this byte is a **flight-state
+> sequence counter** (`00`=RC off → `02`=RC on → `04`=armed …) with **per-boot variance**,
+> **not** a clean GPS/optical flag. It is held here as part of the *set*, but don't read a
+> fixed meaning into the `0x02` — the load-bearing mode flag is `0x20000230`, and the
+> principle is to hold the whole set (see the "no single-byte input lever" note below).
+
 With this loop running (RC off, GPS unplugged), sending WiFi throttle spins the motors,
 and a **pure throttle-up takes off** — genuine optical-mode behavior, no RC, no GPS, no
 takeoff command required. This is the achievable RC-free flight target, demonstrated
@@ -285,12 +301,21 @@ read — and ultimately impersonate — the arm/bind/channel protocol.
   level-sensitive; the Pico's input pull tugs them off their idle level). Fix: **drop CE**
   and put a **1 kΩ series resistor in the CSN line** — the analyzer still reads it but no
   longer loads the bus.
-- **Status:** tap chain proven; SPI clock + MOSI decoding cleanly. Captured the **idle
-  heartbeat** (`0x2E 0x00` = W_REGISTER polling). Next: capture **while working the
-  sticks** to catch the **`0xA0` (W_TX_PAYLOAD)** control frame = stick + arm data.
+- **Status (2026-07-02):** the link protocol is **largely decoded**. Steady-state frame =
+  `25 <ch>  A0 <10-byte payload>` (only two commands: `0x25` = W RF_CH set hop channel,
+  `0xA0` = W_TX_PAYLOAD). The **optical-mode flag is payload byte 6 = `0x40`** (held, not
+  momentary). Hop rotation `19→29→39→49`, 2 packets/channel, ~4.4 ms period. Boot-config
+  burst captured (TX_ADDR `AB AC AD AE AF`, 1 Mbps, 2-byte CRC, EN_AA off).
+- **Caveat — params suspect:** all of the above came from a **free-running decode (no CS#
+  framing)**, so byte boundaries were guessed. An ESP32+nRF24 impersonator built from these
+  params transmits byte-perfect frames (loopback-verified) but **the real RC ignores them,
+  and a sniffer parked on the captured channels hears nothing from the real RC** — so the
+  captured address and/or channels are misaligned. The fix is a **CS#-framed re-capture**
+  (1 kΩ in the CSN line) or, better, **reading the RC's 24C02 EEPROM** for the ground-truth
+  address/hop set.
 
-Full method, wiring color-code, software/install notes, and the capture recipe:
-[`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
+Full method, wiring color-code, software/install notes, capture recipe, and the
+impersonation/EEPROM plan: [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
 
 ---
 
@@ -310,9 +335,10 @@ early **negative** results. If you replicate, avoid these:
 
 Other corrections to earlier assumptions:
 
-- **"Arming is RC-only / RC-free flight is impossible"** — *wrong with hardware access.*
-  It's true for a pure-WiFi/software attack, but the SWD SRAM hold achieves RC-free,
-  GPS-free flight (§6).
+- **"Arming is RC-only / RC-free flight is impossible"** — *wrong.* The SWD SRAM hold
+  achieves RC-free, GPS-free flight (§6); and a **pure-WiFi throttle gesture arms the drone
+  whenever it holds a real GPS lock** (§5, 2026-07-02) — no RC, no SWD. Pure-WiFi still
+  can't arm *indoors / without a fix*, which is the only case where the original claim held.
 - **The `0x8b` byte-13 mode value is telemetry, not the gate** — forcing it does nothing.
 - **GPS is not the gate** — the optical hold works with the GPS module physically
   unplugged.
@@ -386,11 +412,16 @@ not-power-safe `/netPrivate` (§3).
 - [x] Single-byte "clean latch" ruled out (cascade tests negative) — hold is inherent
 - [x] Three measurement confounds identified and corrected (probe-theft, throttle, sequence)
 - [x] **RC-link SPI tap working** — Pico-as-logic-analyzer on the MM32⇄BK2425 bus; SPI
-      decoding cleanly; idle heartbeat (`2E 00` W_REGISTER poll) captured
-- [ ] RC control payload (`0xA0` W_TX_PAYLOAD) — capture during active sticks; pending
+      decoding cleanly (CLK=D2, MOSI=D5)
+- [x] **RC-link protocol decoded** — frame `25<ch> A0<10B payload>`; optical flag = payload
+      byte 6 `0x40`; hop `19→29→39→49`; boot config captured (free-running decode)
+- [x] **WiFi arm via GPS lock demonstrated** (2026-07-02) — throttle gesture arms with a real
+      GPS fix, no RC, no SWD
+- [ ] RC-link params (TX_ADDR / channels) — captured set is **misaligned** (impersonator
+      ignored by drone); fix via CS#-framed re-capture or 24C02 EEPROM read
 - [ ] FC (MM32) firmware — RDP-locked on this unit; no SoC-side copy; blocked
 - [ ] Untethered ESP32 wireless-SWD hold — design stage
-- [ ] ESP32 + nRF24L01+ RC-link impersonator (arm authority, RC-free) — design stage
+- [ ] ESP32 + nRF24L01+ RC-link impersonator (arm authority, RC-free) — TX proven, params pending
 - [ ] Waypoint/follow-me coordinate frame (autonomous GPS primitive) — partially decoded
 
 ---

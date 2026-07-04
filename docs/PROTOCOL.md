@@ -56,7 +56,7 @@ shell / logging), [RESEARCH.md](RESEARCH.md) (OEM lineage).
 |:-:|:-:|:-:|---|:-:|---|
 | 0 | 3 | 7 | **roll** | `0x80` | axis |
 | 1 | 4 | 8 | **pitch** | `0x80` | axis |
-| **2** | 5 | 9 | **throttle** | `0x80`/`0x00` | **axis — confirmed live** |
+| **2** | 5 | 9 | **throttle** | `0x80` | **axis — confirmed live; self-centers to `0x80`** |
 | 3 | 6 | 10 | **yaw** | `0x80` | axis |
 | 4 | 7 | 11 | — | `0x20` | constant (trim/rate?) |
 | 5 | 8 | 12 | — | `0x18` | constant |
@@ -69,8 +69,14 @@ shell / logging), [RESEARCH.md](RESEARCH.md) (OEM lineage).
 earlier "byte 0" guess was wrong). All axes `0–255`, **center 128**, all polarities `+1`
 (`ProtocolDesc.json → PT-GPS-SYMA → GeneraData`).
 
-> **Neutral ≠ hover for throttle.** This is an altitude-hold airframe: 128 on roll/pitch/yaw = hold,
-> but **throttle is held at `0x00`** until deliberately commanded.
+> **Throttle is a rate stick that self-centers to `0x80` (corrected 2026-07-02).** This is an
+> altitude-hold airframe: `0x80` on **all four axes** (throttle included) = **HOLD** — the drone
+> keeps its current altitude/attitude and does *not* wind down on release. `>0x80` = climb (with a
+> **deadzone ~`0x80`→`0x8C` (~128→140)** before spool-up), `<0x80` = descend (the only way down).
+> Earlier docs describing throttle as "held at `0x00` until commanded" reflect the pre-correction
+> model and are wrong — the app was fixed to self-center throttle to `0x80` on release
+> (`Form1.cs`, see `docs/RC_LINK_SNIFF.md` §11.3). **Arm/idle is a *gesture*:** throttle up past
+> ~240 then snap back to `0x80`.
 
 #### Manual sticks — the stock HS175D app does NOT expose them (model-gated)
 This has been re-corrected twice; here is the precise picture. The HS GPS V5 app is **multi-model**, and
@@ -174,7 +180,16 @@ present. Implemented as `Session23333Loop` (10 Hz, counter advancing) in `Form1.
 
 ---
 
-## 4. Arming — RC-only wall BREACHED via forced SRAM state (2026-06-28)
+## 4. Arming — RC-only wall BREACHED (SWD 2026-06-28; Wi-Fi-under-GPS-lock 2026-07-02)
+
+> **2026-07-02 — Wi-Fi CAN arm, when the FC holds a real GPS lock.** With the drone holding a
+> genuine GPS fix (≈13 sats, valid lat/lon) and the **RC never switched to optical**, a **Wi-Fi
+> throttle *gesture*** — throttle dragged up past ~240 then snapped back to `0x80` (mirroring the
+> physical stick) — **arms the motors**, no RC and no SWD. So the arm gate is really *"RC **or** a
+> satisfied positioning gate"*: a real GPS fix satisfies it and opens the Wi-Fi arm path. This is why
+> the 06-28 note below found the software-only baseline "dead" — that was **indoors / without a fix**.
+> Consequence: **GPS-fix spoofing** (PT-GPS-SYMA on `ttyS1`) is now a candidate arm lever. See
+> `docs/RC_LINK_SNIFF.md` §11.1–11.2.
 
 > **2026-06-28 CONFIRMED — the "RC-only" wall is not absolute; it falls to SWD.** With the GPS module
 > physically **unplugged** and the **RC off**, the software-only baseline (Wi-Fi throttle + button, no

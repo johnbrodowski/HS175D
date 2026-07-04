@@ -88,6 +88,11 @@ via the bridge. Capability flag `GPS` is set; this is a GPS-stabilized airframe.
 Takeoff/land/RTH are gated on a GPS fix — flag-byte actions that "do nothing" indoors may simply be
 fix-gated, not wrong. Get an outdoor fix to unblock them and the `58 8c` GPS frames.
 
+> **The GPS fix is also an arm lever (2026-07-02).** With a real lock (≈13 sats), a **Wi-Fi throttle
+> gesture arms the motors with no RC and no SWD** — so a genuine fix *opens the Wi-Fi arm path*. This
+> makes **GPS-fix spoofing on the flight MCU's UART** a candidate way to arm without the radio. See
+> [PROTOCOL.md §4](PROTOCOL.md) and [RC_LINK_SNIFF.md §11.1–11.2](RC_LINK_SNIFF.md).
+
 ---
 
 ## 5. Other onboard hardware
@@ -96,9 +101,9 @@ fix-gated, not wrong. Get an outdoor fix to unblock them and the `58 8c` GPS fra
 |-----------|----------|---------------|
 | **Wi-Fi** | **MediaTek MT7663** (`wifi: M9`/id 6; SDIO id `0x7663`) | iface `ap0`, dual-band 2.4/5 GHz |
 | **Crypto chip** | **`sw2001`** (`cryptoChip`) | `/dev/hy2001_enc` — present but control path doesn't hard-validate it |
-| **Flash (SPI-NOR)** | **`T25S32`** (32 Mbit) | holds the MTD partitions — see [DEVICE_ACCESS.md](DEVICE_ACCESS.md) |
+| **Flash (SPI-NOR)** | **`XT25F128F-W`** (128 Mbit / **16 MiB**) | holds the MTD partitions — see [DEVICE_ACCESS.md](DEVICE_ACCESS.md). *(Earlier "T25S32/32 Mbit" was a misread — 16 MiB confirmed.)* |
 | **SoC** | Rockchip **RV1109** ("A17", armv7l) | Buildroot Linux, kernel 4.19.111 |
-| **Flight MCU** | **PT-GPS-SYMA** ("YT") | UART `/dev/ttyS1` |
+| **Flight MCU** | **MM32F103CBT6** (MindMotion; clone of STM32F103CBT6, 128 KB flash; firmware ID **PT-GPS-SYMA** / "YT") | UART `/dev/ttyS1` |
 | **SD card** | removable | `CARD_INFO_GET` (63), `FORMAT` (62) over TCP 4646 |
 
 ---

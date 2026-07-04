@@ -99,13 +99,15 @@ under magnifier + multimeter.)
 
 During a working capture the **decoder-verified** roles are:
 - **D2 = SCLK** (clean, even, continuous clock — the SPI clock signature)
-- **D3 = MOSI** (carries real data: boot config bytes, then idle)
-- **D4 / D5** flat (MOSI-blue and CE-orange either idle or intentionally dropped)
+- **D5 = MOSI** (carries real data: boot config bytes, then the live `25<ch> A0<payload>` stream)
+- **D3 = MISO** (radio→MCU replies — an early capture mistook this for MOSI; it is **not** MOSI)
+- **D4** flat
 
 > ⚠️ The physical pad-to-color assignment drifted during bring-up; trust the
-> **decode-verified** roles above (CLK on D2, MOSI on D3) over the nominal color table
-> until the pigtail order is re-reconciled against the §2 pinout. Functionally the tap
-> works: we get correct MOSI bytes.
+> **decode-verified** roles above (**CLK on D2, MOSI on D5**) over the nominal color table
+> until the pigtail order is re-reconciled against the §2 pinout. Capture the **contiguous**
+> block `D2,D3,D4,D5` (this sigrok-pico build fails on a non-contiguous pick like `D2,D5`)
+> and decode D2/D5. Functionally the tap works: we get correct MOSI bytes.
 
 ---
 
@@ -189,22 +191,24 @@ $cli = "C:\Program Files\sigrok\sigrok-cli\sigrok-cli.exe"
 # scan / sanity
 & $cli --driver raspberrypi-pico:conn=COM8 --scan
 
-# capture + decode MOSI (CLK=D2, MOSI=D3, free-running; add cs=D4 once resistor is in)
+# capture + decode MOSI (CLK=D2, MOSI=D5, free-running; add cs=D4 once resistor is in)
+# NOTE: capture the CONTIGUOUS block D2,D3,D4,D5 — this sigrok-pico build fails on a
+# non-contiguous pick like D2,D5 ("Cannot remove non-existing event source"). Decode D2/D5.
 & $cli --driver raspberrypi-pico:conn=COM8 `
-    -c samplerate=4000000 `
-    --channels D2,D3 `
-    --samples 8000000 `                 # 8M @ 4MHz = 2s (raise for longer windows)
-    -P spi:clk=D2:mosi=D3:cpol=0:cpha=0:bitorder=msb-first:wordsize=8 `
+    -c samplerate=6000000 `             # >=6 MHz to lock the ~1 MHz SPI clock reliably
+    --channels D2,D3,D4,D5 `
+    --samples 12000000 `                # 12M @ 6MHz = 2s (raise for longer windows)
+    -P spi:clk=D2:mosi=D5:cpol=0:cpha=0:bitorder=msb-first:wordsize=8 `
     -A spi=mosi-data
 ```
 
-**SPI decoder settings:** CLK on the clock line (D2), MOSI on the data line (D3),
+**SPI decoder settings:** CLK on the clock line (D2), MOSI on the data line (D5),
 **CS# = active-low** (add once CSN is wired through the 1 kΩ), **CPOL 0 / CPHA 0**,
 **MSB-first, 8-bit word** (nRF24/BK24xx convention).
 
-**Capture-window math:** `time = samples ÷ samplerate`. 1 M @ 4 MHz = 0.25 s (too short
-to catch a stick move). Raise **sample count** (8 M→2 s, 16 M→4 s); keep ≥4 MHz so the
-~0.5–1 MHz SPI clock stays resolvable. Disable unused channels (D4/D5) for throughput.
+**Capture-window math:** `time = samples ÷ samplerate`. 1 M @ 6 MHz ≈ 0.17 s (too short
+to catch a stick move). Raise **sample count** (12 M→2 s, 24 M→4 s); keep **≥6 MHz** so the
+~1 MHz SPI clock locks reliably (4 MHz was marginal — see §8.1).
 sigrok-cli max samples = 1e9; the practical limit is the Pico's USB streaming bandwidth
 (step down if it reports dropped samples).
 
@@ -273,6 +277,11 @@ target, which explains both failures at once (drone can't hear us; we can't hear
 
 ## 9. Next steps
 
+> **Update (2026-07-02):** the fastest route to the correct address/channels may not be a
+> re-capture at all — the RC board carries a **24C02 EEPROM** that likely stores the
+> ground-truth TX_ADDR + hop set. See **§11.4–11.5** for the board topology and the EEPROM
+> read plan; that supersedes item 2 below as the preferred fix.
+
 1. **Channel scan (in progress).** Run the `testRPD` scanner (address-agnostic RF energy
    detection) RC-off vs RC-on → find the RC's *real* channels independent of decode/address.
    - Peaks at 19/29/39/49 → channels right, **address** is the wrong param.
@@ -307,9 +316,9 @@ target, which explains both failures at once (drone can't hear us; we can't hear
 
 ---
 
-## 10. Session 2026-07-02 — WiFi arm gesture, GPS-lock lever, RC board topology
+## 11. Session 2026-07-02 — WiFi arm gesture, GPS-lock lever, RC board topology
 
-### 10.1 WiFi arm = GESTURE, under GPS lock, no RC optical (BREAKTHROUGH)
+### 11.1 WiFi arm = GESTURE, under GPS lock, no RC optical (BREAKTHROUGH)
 - The motor arm/idle trigger is a **stick gesture**, NOT the throttle ramp: drag throttle
   **up past ~240–245**, then **snap back to 128** → motors spool to idle. This replicates
   the physical remote (throttle to top, then center). "pre-gesture state" = RC before this.
@@ -321,14 +330,14 @@ target, which explains both failures at once (drone can't hear us; we can't hear
   NOTE: decoder `fix:false` is a **bug** (13 sats + valid lat/lon = locked); the `fix` flag
   reads the wrong bit of the 0x8b frame — fix later so it's trustworthy during the foil test.
 
-### 10.2 GPS-lock lever + the foil-diff plan
+### 11.2 GPS-lock lever + the foil-diff plan
 - GPS lock is rare/slow indoors and connecting WiFi risks losing it; but it's far **easier to
   DESTROY a lock (tinfoil over the GPS antenna) than to acquire one**. So invert the experiment:
   observe locked state, foil the antenna to drop lock, diff. Candidate readouts: WiFi telemetry
   (sats/pos) and/or FC SRAM over the SWD Pico. Delta = the flyable/GPS-lock flag(s) to force.
 - Spoofing "3D fix + N sats" (PT-GPS-SYMA MCU on ttyS1?) may arm the drone without the radio.
 
-### 10.3 Throttle model corrected: RATE stick, deadzone, HOLD (not idle)
+### 11.3 Throttle model corrected: RATE stick, deadzone, HOLD (not idle)
 - Throttle is a **rate request centered at 128**: 128 = HOLD (keep current), **>~140 = climb**
   (there is a **deadzone 128→~138–140** before spool-up), **<128 = descend** (only way down).
   Release = snap to 128 = hold, drone KEEPS its speed; it does not wind down on its own.
@@ -340,7 +349,7 @@ target, which explains both failures at once (drone can't hear us; we can't hear
   gimbal excluded). Builds clean. Requires app restart to load. Arm gesture now falls out
   naturally: drag throttle up, release → auto-snaps to 128.
 
-### 10.4 RC controller board topology (photo, back side)
+### 11.4 RC controller board topology (photo, back side)
 - **USB port = POWER-ONLY** (confirmed under magnifier: no data lines). Dead end for firmware/
   data. Killed the CH55x-USB-MCU theory. Windows enumeration test (RC off & on) = nothing new.
 - **20-pin SOIC = the RC main MCU**, markings **lasered off**. Chain: joystick pots → MCU ADC →
@@ -350,7 +359,7 @@ target, which explains both failures at once (drone can't hear us; we can't hear
   hop set, stick calibration/trims**. **Reading it may give the ground-truth TX_ADDR + channels**
   that the free-running (no-CS#) SPI decode got WRONG — a cleaner fix than the CS#-framed recapture.
 
-### 10.5 EEPROM read plan (NEXT — in progress when storm hit)
+### 11.5 EEPROM read plan (NEXT — in progress when storm hit)
 - Tool: **spare ESP32 (3.3V-safe)** running `esp32_24c02_dump/esp32_24c02_dump.ino` (I²C scan +
   256-byte hex/ASCII dump + raw hex line over serial @115200). Dedicated boards untouched.
 - Wiring (ESP32 DevKit v1 silkscreen): **D21→SDA (pin5), D22→SCL (pin6), 3V3→VCC (pin8)**, and
@@ -360,7 +369,7 @@ target, which explains both failures at once (drone can't hear us; we can't hear
 - Parse targets: `AB AC AD AE AF` (TX_ADDR, incl. reversed/offset), channel bytes `09/19/29/39/49`,
   stick cal (min/center/max 16-bit pairs), trims.
 
-### 10.6 Hardware inventory (operator bench)
+### 11.6 Hardware inventory (operator bench)
 - Dedicated: Pico(SWD debugprobe), Pico(sigrok logic-analyzer probe), 2× ESP32(one per nRF24L01+),
   1× TTL-UART converter. Spares: several ESP32, one extra Pico. Bench rebuilt this session:
   pin-header + F-F Dupont (no clips), **1 kΩ resistors now PERMANENT inline on CSN**, shortened

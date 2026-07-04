@@ -1,5 +1,11 @@
 # HS175D — Plan of Action (start here in the morning)
 
+> ⚠️ **Historical plan (2026-06-29).** Kept for its phase structure and the still-valid
+> method notes (liveness guard, throttle centering, ttyS1 capture). **It predates the
+> 2026-07-01/02 work** (RC-link SPI decode, the nRF24 impersonator, and the WiFi arm-via-
+> GPS-lock finding). For current state and next moves see **`PROJECT_STATUS.md`** and
+> **`docs/RC_LINK_SNIFF.md` §8–11**.
+
 _Written 2026-06-29 evening. Goal of this session: prove RC-free motor/flight authority, working simplest → hardest, ruling things out as we go._
 
 ---

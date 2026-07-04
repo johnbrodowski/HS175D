@@ -5,9 +5,16 @@ _A semantic map of how the whole quadcopter is put together: the chips, how they
 > **⚠ Update (post-breakthrough):** several "RC is the blocker / WiFi can't take off /
 > clean bypass = emulate the RC link" statements below were written before we achieved
 > **RC-free, GPS-free flight via the SWD SRAM optical-mode hold** (see [`README.md`](README.md) §6).
-> That framing is correct only for a **pure-WiFi/software** attack. The actual bypass was
-> **hardware (SWD into the FC's SRAM)**, not RC emulation. The arm/mode gates are real but
-> can be overpowered by continuously holding the FC's mode-state bytes over SWD.
+> That framing is correct only for a **pure-WiFi/software** attack *without a GPS fix*. The
+> actual bypass was **hardware (SWD into the FC's SRAM)**, not RC emulation. The arm/mode
+> gates are real but can be overpowered by continuously holding the FC's mode-state bytes
+> over SWD.
+>
+> **Further update (2026-07-02):** even pure-WiFi can arm **when the FC holds a real GPS
+> lock** — a throttle *gesture* (up past ~240, snap back to `0x80`) arms the motors with no
+> RC and no SWD. So "WiFi commands alone can't take off" holds **only indoors / without a
+> fix**; the arm gate is really *"RC **or** a satisfied positioning gate."* See
+> [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md) §11.1.
 
 ---
 
@@ -22,9 +29,9 @@ Almost every confusing thing about this drone comes from forgetting it's two bra
 ---
 
 ## 1. Flight Controller — the MCU
-**Chip: MM32F103C8T6** (MindMotion). ✅
-- Clone/equivalent of the **STM32F103C8T6** ("Blue Pill"). 🔶
-- **ARM Cortex-M3**, ~72 MHz, ~64 KB flash, ~20 KB SRAM. 🔶 Tiny — a real-time controller, not a computer.
+**Chip: MM32F103CBT6** (MindMotion Microelectronics). ✅
+- Clone/equivalent of the **STM32F103CBT6**. 🔶
+- **ARM Cortex-M3**, ~72 MHz, **128 KB flash** (the `CB` suffix = 128 KB), ~20 KB SRAM. 🔶 Tiny — a real-time controller, not a computer.
 - **No OS** (bare-metal / tiny RTOS): one program in a tight loop forever. 🔶
 
 **Does:** reads IMU (gyro+accel) hundreds of times/sec; runs PID loops; drives 4 ESCs/motors via PWM; fuses GPS, barometer, compass, optical-flow for position/altitude hold; **owns ARM authority**, gated to the RC. 🔶 / ✅ (the arm gate is *the* blocker.)
@@ -120,7 +127,7 @@ Battery → power distribution → motors/ESCs (high current) + regulators feedi
 
 ## 10. Searchable-terms cheat sheet
 - **Rockchip RV1109** — "RV1109 datasheet", "RV1109 NPU TOPS", "RV1109 Buildroot", "RV1109 ISP", "Rockchip adbd Linux", "RKDevTool MaskROM RV1109"
-- **MM32F103C8T6** — "MM32F103 datasheet", "MM32 vs STM32F103", "MindMotion MM32", "STM32F103 Blue Pill", "Cortex-M3 SWD", "STM32 read protection RDP"
+- **MM32F103CBT6** — "MM32F103CB datasheet", "MM32 vs STM32F103", "MindMotion MM32", "STM32F103CBT6", "Cortex-M3 SWD", "STM32 read protection RDP"
 - **XT25F128F** — "XT25F128 SPI NOR 128Mbit", "16MiB SPI flash"
 - **General** — "drone flight controller vs companion computer", "squashfs read-only rootfs embedded Linux", "RTSP drone video", "optical flow positioning sensor", "ESC PWM brushless", "2.4GHz RC protocol reverse engineering", "PID flight stabilization"
 

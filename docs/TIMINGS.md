@@ -39,7 +39,7 @@ phone — see [PROTOCOL.md §2](PROTOCOL.md).
 | ESP32 sketch | **~18 Hz** | conservative; bench-only default |
 | Ping (`68 0a`) interleave | **~3 Hz** | app sends one every 5th control tick; elicits telemetry |
 | Axis neutral | `0x80` (128) | center for all 4 axes |
-| Throttle at rest | `0x00` | held at min until deliberately raised (neutral ≠ hover for throttle) |
+| Throttle at rest | `0x80` | self-centers to `0x80` = HOLD, like the other 3 axes (corrected 2026-07-02; was mis-modeled as `0x00`). `>0x80` climb (deadzone to ~`0x8C`), `<0x80` descend |
 
 **Rule of thumb:** send neutral sticks continuously at ≥ ~20 Hz from the moment you connect. The stream
 itself is part of what keeps the drone "awake" and the control path latched.
@@ -124,7 +124,7 @@ ride this channel (flight is UDP + native). Full command list: [COMMANDS.md](COM
 To hold the drone controllable over Wi-Fi (post-RC-arm), run these in parallel:
 
 ```
-UDP 9961→19798 : neutral sticks  @ ~45–60 Hz   (throttle byte = 0x00 until commanded)
+UDP 9961→19798 : neutral sticks  @ ~45–60 Hz   (all 4 axes incl. throttle = 0x80 = HOLD)
 UDP 23333→23333: replayed token  @ ~10 Hz       (advance byte-23 counter +1/s)
 TCP 4646       : the 7-step init once, then idle (optional status polls)
 ```

@@ -31,12 +31,12 @@ This is the **index of capabilities**. Wire-level detail lives in the focused do
 | Part | Identity | Reached via |
 |------|----------|-------------|
 | **Camera SoC** | Rockchip **RV1109** ("A17", armv7l, dual-core) | Buildroot Linux, kernel 4.19.111 |
-| **Flight MCU** | **PT-GPS-SYMA** ("YT") | UART `/dev/ttyS1` (`/dev/ttyS0` = secondary) |
+| **Flight MCU** | **MM32F103CBT6** (MindMotion Microelectronics; clone of STM32F103CBT6, 128 KB flash; firmware ID `PT-GPS-SYMA` / "YT") | UART `/dev/ttyS1` (`/dev/ttyS0` = secondary); SWD debug (README §6) |
 | **Wi-Fi** | MediaTek **MT7663** (dual-band; DroneID `wifi=M9`/id 6) | iface `ap0` |
 | **Front camera** | GalaxyCore **GC1064** (1.3 MP, i2c `0x78`, 2 MIPI lanes, 436 MHz) | RKMPI `/dev/video*` |
 | **Down camera** | GalaxyCore **GC0328** (VGA, optical-flow) | RKMPI + flow task |
 | **Crypto chip** | **sw2001** | `/dev/hy2001_enc` |
-| **SPI-NOR flash** | **T25S32** (32 Mbit) | MTD partitions (§4) |
+| **SPI-NOR flash** | **XT25F128F-W** (128 Mbit / **16 MiB**) | MTD partitions (§4). *(An earlier "T25S32 / 32 Mbit" reading was wrong — 32 Mbit can't hold the 11 MB rootfs; 16 MiB confirmed by our dump + the Florida Tech study.)* |
 | **SD card** | removable microSD | `/dev/mmcblk2` / `/dev/mmcblk2p1` → `/mnt` |
 | **LED** | status/RGB LEDs | `/dev/pwm_led_dev`; `CMD_FLASH_CTRL` (112), `CMD_RGB_LIGHTS_SET` (116) |
 | **IMU / baro / compass / GPS** | on the PT-GPS-SYMA MCU | telemetry + calibration only (§7) |
@@ -122,7 +122,7 @@ Every field the app can pack into a control frame. Sticks/discrete actions ride 
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `roll` / `pitch` / `yaw` | 128 | axes, 0–255, center 128 (clamped: 256→255) |
-| `accelerate` | 128 | **throttle** (wire byte 2; held 0 until commanded) |
+| `accelerate` | 128 | **throttle** (wire byte 2; self-centers to 128 = HOLD, `>128` climb / `<128` descend — corrected 2026-07-02) |
 | `TrimRoll` / `TrimPitch` | 32 | trims |
 | `speedLevel` | 0→1→2 cycle | rate/expo profile (3 steps) |
 | `FastMode` | 1 | fast/sport rate flag |
@@ -270,8 +270,11 @@ replay works), RTSP creds, the full command/telemetry/settings field inventories
 values (takeoff/land/RTH), the waypoint and orbit frame byte layouts (§8), the `CMD 89 BIND_APP_UDP`
 telemetry-enable PARAM.
 
-**RC-only over Wi-Fi (but reachable via SWD):** motor **arming**. Not on the Wi-Fi command surface, but
-a continuous SWD `mwb` flag-hold loop spins the motors with GPS unplugged and RC off (2026-06-28, see
-[PROTOCOL.md §4](PROTOCOL.md)). Once armed by the RC, Wi-Fi controls fully.
+**Arming — no longer strictly RC-only.** Motor arming is not on the Wi-Fi *command* surface, but it has
+been achieved without the RC two ways: (1) a continuous SWD `mwb` flag-hold loop spins the motors with
+GPS unplugged and RC off (2026-06-28); and (2) a **Wi-Fi throttle *gesture* (up past ~240, snap to
+`0x80`) arms the motors whenever the FC holds a real GPS lock** (2026-07-02) — no RC, no SWD. So the arm
+gate is *"RC **or** a satisfied positioning gate."* Once armed by any of these, Wi-Fi controls fully. See
+[PROTOCOL.md §4](PROTOCOL.md) and [RC_LINK_SNIFF.md §11.1](RC_LINK_SNIFF.md).
 
 See the per-topic docs for the wire-level specifics behind each item.

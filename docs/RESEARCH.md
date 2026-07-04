@@ -93,8 +93,9 @@ A published security assessment (Florida Institute of Technology; via DroneDJ, 2
 
 - **No-auth control** — third-party apps (Bwine, Ruko MINI) drive the HS175D with **no authentication**.
   This independently confirms our injection approach: control is unauthenticated and not source-gated.
-  The arm gate is RC-only *over Wi-Fi* but was breached via forced SRAM state (SWD flag-hold) on
-  2026-06-28 — see PROTOCOL.md §4 + the `lockUnlock` lead.
+  The arm gate is not on the Wi-Fi *command* surface, but it has been breached without the RC: via a
+  forced SRAM state (SWD flag-hold, 2026-06-28) and via a **Wi-Fi throttle gesture under a real GPS lock**
+  (2026-07-02) — see PROTOCOL.md §4 + the `lockUnlock` lead.
 - **Telnet → root** (see §5.3 above). **Exposed RTSP** — the `:19200` feed is interceptable (we already
   have the hardcoded creds).
 - **802.11 deauth** — also a *takeover technique*: deauth the phone and (no-auth) our client becomes the

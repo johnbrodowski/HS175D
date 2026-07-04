@@ -1,5 +1,10 @@
 # RESUME — Phase 1 SRAM staircase (interrupted by idle-off 2026-06-29)
 
+> ⚠️ **Historical session note (2026-06-29).** Records the SRAM "staircase" findings and
+> the `0x20000bad` flight-state enum. Still the reference for the SWD/SRAM approach, but it
+> **predates the 2026-07-01/02 RC-link and WiFi-arm-via-GPS-lock work** — see
+> **`PROJECT_STATUS.md`** and **`docs/RC_LINK_SNIFF.md`** for current state.
+
 ## KEY FINDING (the thread to pull)
 `0x20000bad` is a **master flight-state enum**, climbing one step per engage action:
 - `00` = RC off · `02` = RC on/connected · `04` = armed

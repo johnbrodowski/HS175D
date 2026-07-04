@@ -1,5 +1,16 @@
 # HS175D Hardware RE — Bench Plan (Tomorrow, 2026-06-28)
 
+> ⚠️ **Historical bench plan (2026-06-28) — kept for the record; two facts below are now corrected:**
+> 1. **The camera SoC is the Rockchip `RV1109`**, not `RV1126` as written throughout this doc (RV1126 was
+>    an early misID; RV1109 confirmed by our own RE — see `DRONE_ARCHITECTURE.md`).
+> 2. **The 16 MiB SPI-NOR (`XT25F128F-W`) is the *SoC's* Linux-boot flash, not a separate "FC params"
+>    chip** (§2's `MX25` hypothesis). The MM32 flight MCU has only internal flash; no separate FC-firmware
+>    flash was found (see `README.md` §8).
+> 3. **The flight MCU is `MM32F103CBT6`** (MindMotion; clone of STM32F103CBT6, **128 KB** flash) — not the
+>    `C8T6` / "64–128 KB" written below (`C8` = 64 KB; the confirmed part is `CB` = 128 KB).
+>
+> For current state see `PROJECT_STATUS.md` and `docs/RC_LINK_SNIFF.md`.
+
 ## 0. Objective
 
 Establish **hardware-level access** to the drone's two processors, **back up everything that can be backed up**, and take the first **non-destructive** steps toward dumping the flight-controller firmware (where the arm gate lives). Perception/AI is a parallel, lower-risk track that needs no soldering.
