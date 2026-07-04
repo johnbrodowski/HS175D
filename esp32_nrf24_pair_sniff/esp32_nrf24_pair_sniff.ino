@@ -29,14 +29,16 @@
 
 RF24 radio(4, 5);
 
+// Both nodes watch the BIND channels (where the power-on "here I am" shout lives);
+// they differ only by preamble, so whichever first-address-bit the shout uses, one catches it.
 #if NODE == 0
   static const uint8_t CHANS[] = { 0x09, 0x20, 0x30, 0x40 };
   static const uint8_t PREAMBLE = 0xAA;
   static const char* NODE_NAME = "NODE0 bind AA";
 #else
-  static const uint8_t CHANS[] = { 0x19, 0x29, 0x39, 0x49 };
+  static const uint8_t CHANS[] = { 0x09, 0x20, 0x30, 0x40 };
   static const uint8_t PREAMBLE = 0x55;
-  static const char* NODE_NAME = "NODE1 hop 55";
+  static const char* NODE_NAME = "NODE1 bind 55";
 #endif
 static const uint8_t N_CH = sizeof(CHANS);
 

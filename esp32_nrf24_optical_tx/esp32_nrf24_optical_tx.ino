@@ -35,8 +35,12 @@
 
 RF24 radio(4, 5);                 // CE=GPIO4, CSN=GPIO5
 
-// CONFIRMED over the air 2026-07-03 (RXed live RC packets on reversed pipe).
+// CONTROL address — CONFIRMED over the air 2026-07-03 (RXed live RC packets on reversed pipe).
 static const uint8_t LINK_ADDR[5] = { 0x2F, 0x6D, 0x23, 0x58, 0xA1 };
+// BIND address — READ DIRECTLY off the RC's power-on config via the SPI tap 2026-07-04:
+// the TX_ADDR write "30 AB AC AD AE AF" precedes the bind sweep. THIS is the address the
+// waiting/unpaired drone listens on for the "here I am" shout. (Written LSB-first = array order.)
+static const uint8_t BIND_ADDR[5] = { 0xAB, 0xAC, 0xAD, 0xAE, 0xAF };
 
 static const uint8_t HOP[]        = { 0x19, 0x29, 0x39, 0x49 };
 static const uint8_t N_HOP        = sizeof(HOP);
@@ -66,6 +70,7 @@ static const uint8_t BIND_ALT[10]= { 0x0A,0x1A,0x2A,0x3A,0x12,0x22,0x32,0x42,0xB
 bool opticalMode = false;         // false=neutral, true=optical (byte6=40)
 bool streaming   = false;         // control stream on/off
 bool binding     = false;         // continuous cold-start bind on/off
+bool coldStart   = false;         // act like a remote that just turned on: bind + control interleaved
 uint8_t hb       = 0;             // heartbeat toggle 0/1
 
 void configureRadio() {
@@ -86,6 +91,7 @@ void tx(const uint8_t* f) { radio.write(f, 10); }
 
 // Emulate one RC hop cycle streaming the current mode's frame.
 void streamHopCycle() {
+  radio.openWritingPipe(LINK_ADDR);        // control goes to the CONTROL address
   for (uint8_t h = 0; h < N_HOP; h++) {
     radio.setChannel(HOP[h]);
     for (uint8_t p = 0; p < PKTS_PER_CH; p++) {
@@ -110,9 +116,50 @@ void fireArmBurst() {
   }
 }
 
+// ---- BRUTE-FORCE pairing scan -------------------------------------------------
+// Walk candidate bind addresses with AUTO-ACK ON. If the drone is listening on one
+// (with EN_AA), radio.write() returns true = ACK = we found it. Also watch the drone
+// LED for the RED pairing flash during each candidate's window.
+struct Cand { const char* name; uint8_t addr[5]; };
+static Cand CANDS[] = {
+  { "E7E7E7E7E7",     { 0xE7,0xE7,0xE7,0xE7,0xE7 } },
+  { "C2C2C2C2C2",     { 0xC2,0xC2,0xC2,0xC2,0xC2 } },
+  { "A1 58 23 6D 2F", { 0xA1,0x58,0x23,0x6D,0x2F } },
+  { "2F 6D 23 58 A1", { 0x2F,0x6D,0x23,0x58,0xA1 } },
+};
+static const uint8_t N_CANDS = sizeof(CANDS)/sizeof(CANDS[0]);
+// channels to try: bind sweep + control hop
+static const uint8_t SCAN_CH[] = { 0x09,0x20,0x30,0x40, 0x19,0x29,0x39,0x49 };
+static const uint8_t N_SCAN_CH = sizeof(SCAN_CH);
+
+void bruteForce() {
+  Serial.println("\n=== BRUTE-FORCE pairing scan (auto-ack ON) — watch drone LED for RED ===");
+  radio.setAutoAck(true);
+  radio.setRetries(2, 5);
+  for (uint8_t c = 0; c < N_CANDS; c++) {
+    radio.openWritingPipe(CANDS[c].addr);
+    Serial.printf("[%u/%u] trying addr %-16s ", c+1, N_CANDS, CANDS[c].name);
+    uint32_t acks = 0, tries = 0;
+    uint32_t end = millis() + 2500;            // ~2.5s per candidate so you can see the LED
+    while (millis() < end) {
+      for (uint8_t k = 0; k < N_SCAN_CH; k++) {
+        radio.setChannel(SCAN_CH[k]);
+        if (radio.write(BIND_ANN, 10)) acks++;  tries++;
+        if (radio.write(BIND_ALT, 10)) acks++;  tries++;
+      }
+    }
+    Serial.printf("-> ACKs %lu / %lu%s\n", (unsigned long)acks, (unsigned long)tries,
+                  acks ? "   <<< SOMETHING ACKED — likely the drone!" : "");
+  }
+  radio.setAutoAck(false);
+  configureRadio();
+  Serial.println("=== scan done. If the LED flashed RED on a candidate, that's the bind address. ===");
+}
+
 // One pass of the bind sweep (ch 09/20/30/40). Called repeatedly while binding=true
 // so the announce is ALWAYS on-air — the drone's power-on listen window can't miss it.
 void bindSweepOnce() {
+  radio.openWritingPipe(BIND_ADDR);        // bind announce goes to the DEFAULT address
   for (uint8_t h = 0; h < N_BIND; h++) {
     radio.setChannel(BIND_HOP[h]);
     radio.write(BIND_ALT, 10); delayMicroseconds(PKT_US);   // interspersed frame
@@ -129,27 +176,34 @@ void setup() {
   configureRadio();
   radio.printDetails();
   Serial.println("\nHS175D impersonator (addr 2F 6D 23 58 A1).");
-  Serial.println("  COLD START (no RC): press 'b' (continuous bind), THEN power the drone on.");
-  Serial.println("  Watch for the drone to link, then press 'n' or 'o' to take control.");
-  Serial.println("  b=continuous BIND   n/g=neutral   o=optical(hold)   a=ARM burst   s=pause   ?=details");
+  Serial.println("  COLD START (no RC): press 'c', THEN power the drone on. Watch for RED blink = paired to US.");
+  Serial.println("  After it pairs (back to green), press n/o/a to control.");
+  Serial.println("  c=COLD START(bind+control)  x=BRUTE-FORCE pair scan  b=bind-only  n/g=neutral  o=optical  a=ARM burst  s=pause");
   Serial.println("  >>> PROPS OFF before 'a' <<<");
 }
 
 void loop() {
-  if (binding)        bindSweepOnce();     // continuous cold-start bind (drone can't miss it)
+  if (coldStart) {                         // impersonate a remote that just powered on:
+    bindSweepOnce();                       //   announce on the bind channels, then
+    for (uint8_t i = 0; i < 3; i++) streamHopCycle();  // stream control on the hop channels
+  }
+  else if (binding)   bindSweepOnce();     // continuous cold-start bind (drone can't miss it)
   else if (streaming) streamHopCycle();    // control stream
 
   if (Serial.available()) {
     switch (Serial.read()) {
-      case 'b': binding = true;  streaming = false;
+      case 'c': coldStart = true; binding = false; streaming = false;
+                Serial.println("-> COLD START (bind+control like a fresh remote). Now power the DRONE on; watch for RED blink = paired."); break;
+      case 'b': binding = true;  coldStart = false; streaming = false;
                 Serial.println("-> CONTINUOUS BIND (ch 09/20/30/40). Power drone on; when it links press n/o."); break;
-      case 'o': binding = false; streaming = true; opticalMode = true;
+      case 'o': binding = false; coldStart = false; streaming = true; opticalMode = true;
                 Serial.println("-> CONTROL / OPTICAL (byte6=40 held)"); break;
       case 'g':
-      case 'n': binding = false; streaming = true; opticalMode = false;
+      case 'n': binding = false; coldStart = false; streaming = true; opticalMode = false;
                 Serial.println("-> CONTROL / NEUTRAL"); break;
       case 'a': fireArmBurst(); break;
-      case 's': streaming = !streaming; binding = false; Serial.print("stream "); Serial.println(streaming?"ON":"OFF"); break;
+      case 'x': coldStart = false; binding = false; streaming = false; bruteForce(); break;
+      case 's': streaming = !streaming; binding = false; coldStart = false; Serial.print("stream "); Serial.println(streaming?"ON":"OFF"); break;
       case '?': radio.printDetails(); break;
       default: break;
     }
