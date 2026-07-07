@@ -7,8 +7,12 @@ PARAM shapes seen: bare int, string, `{key:val}`, `{camera:n}`, `{region,channel
 `{camera,reso,fps}`, `{YEAR..SECOND}` (time), JSONArray.
 
 > ⚠ Hardware *_SET commands with a bad PARAM (e.g. `-1`) can reset the command server — that's the
-> 'poison' behaviour. Confirmed culprit: **127 = CAMERA_RESO_FPS_SET**; the low-range camera/sensor
-> _SET commands (≈13–30) are equally risky.
+> 'poison' behaviour. **127 = CAMERA_RESO_FPS_SET is NOT inherently poison** — with a valid PARAM
+> `{"camera":n,"reso":"2.7K"|"2K_L","fps":25|50}` it returns RESULT 0 (Syma-app confirmed 2026-07-05);
+> it only reset the server in our sweep because we sent `PARAM:-1`. The low-range camera/sensor
+> _SET commands (≈13–30) are likely the same — bad PARAM, not the command. Send real params, not `-1`.
+> Note: CMD 127 emits **two `RESULT:0` replies** per send (accepted → applied) — don't treat the
+> second as a stray/duplicate in the reply matcher.
 
 > ⚠ **App-enum names vs firmware names diverge.** This table lists the **APK enum** names (what the
 > phone *sends*). The on-device firmware (`drone_protocol/cmd_table.txt`, from `img_trans_app`) uses
@@ -21,7 +25,7 @@ PARAM shapes seen: bare int, string, `{key:val}`, `{camera:n}`, `{region,channel
 
 | CMD | constant | notes |
 |----:|----------|-------|
-| 0 | `SYS_PARAM_GET` | hello / system params (CMD 0 we saw) |
+| 0 | `SYS_PARAM_GET` | hello / system params. Reply PARAM: `{FirmWare, platform, region, cur_csi}`. **`cur_csi` = current camera source (0=front)** — read-back for CMD 75 CSI_SWITCH |
 | 1 | `STATE_SET` |  |
 | 2 | `VID_ENC_PREVIEW_ON` |  |
 | 3 | `VID_ENC_PREVIEW_OFF` |  |
@@ -96,12 +100,12 @@ PARAM shapes seen: bare int, string, `{key:val}`, `{camera:n}`, `{region,channel
 | 72 | `CFM_X_Y_UPDATE` |  |
 | 73 | `FIRMWARE_VERSION` |  |
 | 74 | `IND_SD_STS_UPDATE` |  |
-| 75 | `PERSPECTIVE` |  |
+| 75 | `PERSPECTIVE` | **= `CMD_CSI_SWITCH`, the downward/bottom camera switch.** Flips `cur_csi` (see CMD 0). Syma-app captured, PARAM shape TBD |
 | 76 | `PALM` |  |
 | 77 | `TRAIL` |  |
 | 78 | `MAX` |  |
 | 79 | `OPENPIP` |  |
-| 80 | `FOLLOW_MODEL` |  |
+| 80 | `FOLLOW_MODEL` | follow-target box; PARAM `{"W":w,"H":h,"Type":n}` (Type 18 seen; RESULT -1 when inactive) |
 | 81 | `SWITCH_5G` |  |
 | 82 | `AGPS_UPDATA` |  |
 | 83 | `CMD_SAVE_FILE` |  |
@@ -147,8 +151,8 @@ PARAM shapes seen: bare int, string, `{key:val}`, `{camera:n}`, `{region,channel
 | 123 | `TMP_123` |  |
 | 124 | `TMP_124` |  |
 | 125 | `TMP_125` |  |
-| 126 | `CMD_CAMERA_RESO_FPS_GET` | camera reso caps (confirmed) |
-| 127 | `CMD_CAMERA_RESO_FPS_SET` | **POISON** camera reso/fps SET (resets server) |
+| 126 | `CMD_CAMERA_RESO_FPS_GET` | camera reso caps (confirmed). Req `{"camera":n}`. Reply: `{"reso":["2K_L","2.7K"],"2K_L":[50],"2.7K":[25],"cur_reso":..,"cur_fps":..}` — **only legal pairs: 2K_L@50, 2.7K@25** (drives valid CMD 127 params) |
+| 127 | `CMD_CAMERA_RESO_FPS_SET` | camera reso/fps SET. **Safe with a valid PARAM** `{"camera":n,"reso":"2.7K"\|"2K_L","fps":25\|50}` → RESULT 0 (Syma-app confirmed 2026-07-05). Only "poisons"/resets the server when sent a bad PARAM like `-1` (our old sweep) |
 | 128 | `CMD_SAVE` |  |
 | 129 | `CMD_RELAY_PAIR_DISCONNECT` |  |
 | 130 | `CMD_RELAY_SSID_UPDATE` |  |
@@ -157,7 +161,7 @@ PARAM shapes seen: bare int, string, `{key:val}`, `{camera:n}`, `{region,channel
 | 133 | `CMD_RELAY_FIRWARE_VERSION` |  |
 | 134 | `CMD_GET_RELAY_SSID` |  |
 | 135 | `CMD_TMP` |  |
-| 136 | `CMD_RK_CPU_TEMP_REPORT` |  |
+| 136 | `CMD_RK_CPU_TEMP_REPORT` | **RK1109 CPU temp °C.** Req `{"control":0}` → replies `{"data":"96.0"}` (seen ~95–97°C) |
 | 137 | `CMD_SET_LOG_LEVEL` |  |
 | 138 | `CMD_STREAM_FORMAT` | stream format negotiate (confirmed) |
 | 139 | `CMD_TMP_139` |  |
@@ -171,8 +175,8 @@ PARAM shapes seen: bare int, string, `{key:val}`, `{camera:n}`, `{region,channel
 | 147 | `CMD_SET_LOG_LEVEL2` |  |
 | 148 | `CMD_CHANNEL_SET` |  |
 | 149 | `CMD_GET_PHOTO_CONF` |  |
-| 150 | `CMD_PSEUDO_COLOR_CONF` |  |
-| 151 | `CMD_PSEUDO_ZOOM_CONF` |  |
+| 150 | `CMD_PSEUDO_COLOR_CONF` | PARAM `{"pseudo":n}` (RESULT -1 when inactive) |
+| 151 | `CMD_PSEUDO_ZOOM_CONF` | **digital/pseudo ZOOM.** Syma app sends it **by string name** `{"CMD":"CMD_PSEUDO_ZOOM_CONF","PARAM":{"operation":0,"camera":0,"zoom":1}}` (dispatcher accepts named CMDs, not just ints). 720p sensor → digital crop |
 | 152 | `CMD_ADAPTIVE_BIT_RATE_CONF` |  |
 | 153 | `CMD_BINOCULAR_OBSTACLE_CONF` |  |
 | 154 | `CMD_154` |  |

@@ -511,6 +511,7 @@ namespace HS175D
             m.Items.Add("Comm Log Viewer…", null, (s, e) => new CommLogViewer().Show(this));
             m.Items.Add("Command Library…", null, (s, e) => new CommandLibraryForm().Show(this));
             m.Items.Add("Serial Monitor…", null, (s, e) => new SerialMonitorForm().Show(this));
+            m.Items.Add("WiFi Adapter (PC)…", null, (s, e) => new WifiAdapterForm().Show(this));
             m.Items.Add("Xbox Controller…", null, (s, e) => new GamepadForm(() => FlightArmed, (t, y, p, r) => ApplyExternalSticks(StickSource.Gamepad, t, y, p, r), CenterSticksExternal).Show(this));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Appearance settings…", null, (s, e) => OpenSettings());
