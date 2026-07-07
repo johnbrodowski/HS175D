@@ -366,3 +366,4 @@ FodyWeavers.xsd
 # oversized binaries — exceed GitHub 100MB limit, kept local only
 archive/apk/*.xapk
 tools/zig/zig.exe
+/WifiAdapterForm.cs
