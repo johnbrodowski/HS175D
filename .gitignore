@@ -367,3 +367,4 @@ FodyWeavers.xsd
 archive/apk/*.xapk
 tools/zig/zig.exe
 /WifiAdapterForm.cs
+/APKs
