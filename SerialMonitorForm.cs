@@ -41,8 +41,8 @@ namespace HS175D
             _a.Dock = DockStyle.Fill; _b.Dock = DockStyle.Fill;
             split.Panel1.Controls.Add(_a);
             split.Panel2.Controls.Add(_b);
-            Controls.Add(split);
             Controls.Add(bar);
+            Controls.Add(split);
 
             // set mins and initial splitter position after layout
             Load += (s, e) =>

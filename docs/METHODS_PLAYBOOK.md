@@ -68,7 +68,7 @@ adb exec-out "dd if=/dev/mtdblock5 bs=4096" > mtd5_netPrivate.bin # the only RW 
 Hash everything, keep two copies. Flash map + persistence rules in [DEVICE_ACCESS.md §2–3](DEVICE_ACCESS.md).
 
 ### 2.2 SWD flash dump (MM32 FC)
-Pico `debugprobe` → OpenOCD → `dump_image fcdump.bin 0x08000000 0x20000` (128 KB).
+Pico `debugprobe` → OpenOCD → `dump_image fcdump.bin 0x08000000 0x20000` (128 KB, CBT6).
 **Status on our unit: flash reads come back SCRAMBLED** (per-batch clone-silicon scrambler, not ST RDP;
 SRAM reads fine, instruction-fetch clean). Full method + the "is the lock real" sweep in
 [SWD_REREAD_PROCEDURE.md](SWD_REREAD_PROCEDURE.md). **NEVER `stm32f1x unlock`** — mass-erases, no recovery image.
@@ -76,8 +76,8 @@ Open long-shot: exception/VTOR ICode-leak dump (we have clean instruction fetch 
 
 ### 2.3 SPI-NOR / EEPROM reads
 - **RV1109 boot flash** (`XT25F128F-W`, 16 MiB): the SoC's Linux flash — dump via adb `/dev/mtd` (no clip needed).
-- **RC's 24C02 EEPROM**: SOIC-8 clip + reader → the ground-truth RC address/hop set (the fix for the
-  misaligned nRF24 impersonator params).
+- **RC's 24C02 EEPROM**: SOIC-8 clip + reader → the ground-truth RC address/hop set. (The nRF24
+  impersonator params ended up not needing this — see §5.5, resolved via a byte-order fix instead.)
 
 ---
 
@@ -174,10 +174,17 @@ Arm/idle = a **gesture** (throttle >~0xF0 then snap to 0x80), not a ramp. Fires 
 GPS lock with the RC never flipped to optical → a GPS fix opens the WiFi arm path ([[wifi-arm-gesture]]).
 
 ### 5.5 nRF24 RC-link impersonation (ESP32)
-Rebuild the RC link on **ESP32 + nRF24L01+** to transmit arm/control with no RC. TX is byte-perfect
-(loopback-verified) but the **captured address/channels are misaligned** (free-running SPI decode, no
-CS# framing) → drone ignores it, sniffer hears nothing. Fix = **CS#-framed re-capture** (§4.2) or **read
-the RC's 24C02 EEPROM** (§2.3) for the ground-truth params. ([[rc-link-boot-config]])
+**ESP32 + nRF24L01+** transmits arm/control with no RC — **working, confirmed 2026-07-03/04**
+(see [`esp32_nrf24_optical_tx`](../esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino)). The
+address mismatch that initially blocked this (drone ignoring byte-perfect TX, sniffer hearing
+nothing) turned out to be a byte-order issue in the free-running SPI decode, not a wrong
+capture — listening on the address reversed confirmed `LINK_ADDR = 2F 6D 23 58 A1` on hop
+`19/29/39/49`. Full RC-free replay (neutral/optical/ARM) now works. See `docs/WRITEUP.md`.
+**GUI control (2026-07-07):** the RE Workbench "RC-Link (nRF24)" tab (`Nrf24Panel.cs`) drives
+this over serial with real buttons — Cold Start, Continuous Bind, Optical, Neutral, ARM Burst
+(confirmation-gated), Brute-Force Scan, Pause/Resume, Radio Details — one-to-one with the
+`.ino`'s single-char command set. This is a **separate serial connection/firmware** from
+`Esp32Panel.cs`'s "ESP32" tab, which targets the unrelated `WiFiClientBasic.ino` console.
 
 ### 5.6 OF (optical-flow) frame inject on ttyS1
 `ProtocolDesc.json` gives the exact OF frame (`head 104`, `[104,5,5,…]`, additive cksum). Write synthetic

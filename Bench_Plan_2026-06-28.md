@@ -7,7 +7,10 @@
 >    chip** (§2's `MX25` hypothesis). The MM32 flight MCU has only internal flash; no separate FC-firmware
 >    flash was found (see `README.md` §8).
 > 3. **The flight MCU is `MM32F103CBT6`** (MindMotion; clone of STM32F103CBT6, **128 KB** flash) — not the
->    `C8T6` / "64–128 KB" written below (`C8` = 64 KB; the confirmed part is `CB` = 128 KB).
+>    `C8T6` / "64–128 KB" written below (`C8` = 64 KB; the confirmed part is `CB` = 128 KB). Settled
+>    2026-07-07 by a clear photo of the chip's own silkscreen (`MM32F103 / CBT6 / 732307-M3 / G3D6 116`).
+>    `LGS79011RX7` is a separate, real marking confirmed by a second photo — it's silkscreened on the
+>    **FC PCB itself** (alongside `X30`, matching the Syma X30 Pro model), not on the MCU chip package.
 >
 > For current state see `PROJECT_STATUS.md` and `docs/RC_LINK_SNIFF.md`.
 

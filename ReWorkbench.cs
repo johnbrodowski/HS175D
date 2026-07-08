@@ -72,6 +72,7 @@ namespace HS175D
             _tabs.TabPages.Add(BuildReplayTab());
             _tabs.TabPages.Add(BuildTelemetryTab());
             _tabs.TabPages.Add(BuildEsp32Tab());
+            _tabs.TabPages.Add(BuildNrf24Tab());
             Controls.Add(_tabs);   // Dock.Fill — must be added BEFORE the top bar for correct docking
             BuildToolbar();         // Dock.Top
             Theme.StyleTabs(_tabs);
@@ -777,6 +778,13 @@ namespace HS175D
         {
             var page = new TabPage("ESP32") { BackColor = Theme.Bg1 };
             page.Controls.Add(new Esp32Panel());
+            return page;
+        }
+
+        TabPage BuildNrf24Tab()
+        {
+            var page = new TabPage("RC-Link (nRF24)") { BackColor = Theme.Bg1 };
+            page.Controls.Add(new Nrf24Panel());
             return page;
         }
 

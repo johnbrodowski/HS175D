@@ -29,7 +29,8 @@ Almost every confusing thing about this drone comes from forgetting it's two bra
 ---
 
 ## 1. Flight Controller — the MCU
-**Chip: MM32F103CBT6** (MindMotion Microelectronics). ✅
+**Chip: MM32F103CBT6** (MindMotion Microelectronics) — confirmed off a clear photo of the chip's
+own silkscreen (`MM32F103 / CBT6 / 732307-M3 / G3D6 116`). ✅
 - Clone/equivalent of the **STM32F103CBT6**. 🔶
 - **ARM Cortex-M3**, ~72 MHz, **128 KB flash** (the `CB` suffix = 128 KB), ~20 KB SRAM. 🔶 Tiny — a real-time controller, not a computer.
 - **No OS** (bare-metal / tiny RTOS): one program in a tight loop forever. 🔶

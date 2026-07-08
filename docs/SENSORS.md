@@ -103,7 +103,7 @@ fix-gated, not wrong. Get an outdoor fix to unblock them and the `58 8c` GPS fra
 | **Crypto chip** | **`sw2001`** (`cryptoChip`) | `/dev/hy2001_enc` — present but control path doesn't hard-validate it |
 | **Flash (SPI-NOR)** | **`XT25F128F-W`** (128 Mbit / **16 MiB**) | holds the MTD partitions — see [DEVICE_ACCESS.md](DEVICE_ACCESS.md). *(Earlier "T25S32/32 Mbit" was a misread — 16 MiB confirmed.)* |
 | **SoC** | Rockchip **RV1109** ("A17", armv7l) | Buildroot Linux, kernel 4.19.111 |
-| **Flight MCU** | **MM32F103CBT6** (MindMotion; clone of STM32F103CBT6, 128 KB flash; firmware ID **PT-GPS-SYMA** / "YT") | UART `/dev/ttyS1` |
+| **Flight MCU** | **MM32F103CBT6** (MindMotion; clone of STM32F103CBT6, 128 KB flash; confirmed off a clear photo of the chip's own silkscreen; firmware ID **PT-GPS-SYMA** / "YT") | UART `/dev/ttyS1` |
 | **SD card** | removable | `CARD_INFO_GET` (63), `FORMAT` (62) over TCP 4646 |
 
 ---

@@ -31,7 +31,7 @@ This is the **index of capabilities**. Wire-level detail lives in the focused do
 | Part | Identity | Reached via |
 |------|----------|-------------|
 | **Camera SoC** | Rockchip **RV1109** ("A17", armv7l, dual-core) | Buildroot Linux, kernel 4.19.111 |
-| **Flight MCU** | **MM32F103CBT6** (MindMotion Microelectronics; clone of STM32F103CBT6, 128 KB flash; firmware ID `PT-GPS-SYMA` / "YT") | UART `/dev/ttyS1` (`/dev/ttyS0` = secondary); SWD debug (README §6) |
+| **Flight MCU** | **MM32F103CBT6** (MindMotion Microelectronics; clone of STM32F103CBT6, 128 KB flash; confirmed off a clear photo of the chip's own silkscreen `MM32F103 / CBT6 / 732307-M3 / G3D6 116`; firmware ID `PT-GPS-SYMA` / "YT") | UART `/dev/ttyS1` (`/dev/ttyS0` = secondary); SWD debug (README §6) |
 | **Wi-Fi** | MediaTek **MT7663** (dual-band; DroneID `wifi=M9`/id 6) | iface `ap0` |
 | **Front camera** | GalaxyCore **GC1064** (1.3 MP, i2c `0x78`, 2 MIPI lanes, 436 MHz) | RKMPI `/dev/video*` |
 | **Down camera** | GalaxyCore **GC0328** (VGA, optical-flow) | RKMPI + flow task |

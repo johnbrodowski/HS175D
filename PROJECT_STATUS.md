@@ -22,7 +22,7 @@ We couldn't break *into* the flight firmware (it's read-protected and locked), s
 | 7 | **Held the COMPLETE mode set + WiFi throttle** (GPS unplugged, RC off) | ✅✅ THE WIN — motors spin, RC-free, GPS-free |
 | 8 | **Cracked the flight model** — all axes self-center at 128; throttle = climb-rate request | ✅ insight: engage flight-state FIRST, then throttle |
 | 9 | **Opened the RC-link vector** — Pico-as-logic-analyzer tapping the MM32⇄BK2425 SPI bus (the arm-authority channel) | ✅ tap works; frame `25<ch> A0<payload>` decoded; optical flag = payload byte 6 `0x40`; hop + boot config captured — but from a free-running (no-CS#) decode |
-| 10 | **Built an nRF24 impersonator + probed the params** | ⚠️ TX byte-perfect (loopback-verified) but drone ignores it and a sniffer hears nothing from the real RC → captured address/channels are **misaligned**; fix = CS#-framed re-capture or read the RC's 24C02 EEPROM |
+| 10 | **Built an nRF24 impersonator + resolved the params (2026-07-03/04)** | ✅ address mismatch was a byte-order issue, not a bad capture — reversed-order listen confirmed `LINK_ADDR = 2F 6D 23 58 A1`; impersonator now does full RC-free replay (neutral/optical/ARM), confirmed over the air. See `docs/WRITEUP.md`. |
 | 11 | **Found a WiFi arm path under GPS lock** | ✅ throttle *gesture* (up >~240 → snap to `0x80`) arms the motors over WiFi with a real GPS fix, **no RC, no SWD** — arm gate = "RC **or** satisfied positioning gate" |
 
 **Shape of the story:** the *access* battles were won early (root + permanent SWD/UART). The *walls* were the locked FC firmware (can't dump) and the authority gate (forcing arm or a partial mode gives nothing or a fault). The *turning points* were both about going **around** the locked firmware: co-injection (phone fills the gate) and the full-mode-set hold (motors actually spin). The model insight explained why earlier throttle pokes did nothing — throttle is a request to a controller that's asleep until the flight state is engaged.
@@ -52,12 +52,15 @@ RC transmitter's own radio protocol** by tapping the SPI bus between its MCU and
 **BK2425** (nRF24L01+ clone) radio, using a **Raspberry Pi Pico logic analyzer**. This
 targets the *actual* arm gate (RC-only) rather than overpowering firmware outputs. The tap
 works and the frame is decoded (`25<ch> A0<payload>`, optical flag = payload byte 6 `0x40`,
-4-channel hop, boot config), but that came from a **free-running decode with no CS# framing**,
-so the address/channels are misaligned: an ESP32+nRF24 impersonator transmits byte-perfect
-frames yet the drone ignores them and a sniffer hears nothing from the real RC. The fix is a
-**CS#-framed re-capture** or **reading the RC's 24C02 EEPROM** for the ground-truth address/hop
-set, then impersonating with **nRF24L01+ (endgame: ESP32 + nRF24)**. Full detail in
-[`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
+4-channel hop, boot config). That initially came from a **free-running decode with no CS#
+framing**, so the address looked misaligned — an early impersonator transmitted byte-perfect
+frames the drone ignored, and a sniffer heard nothing from the real RC. **Resolved 2026-07-03/04**:
+the mismatch was a byte-order issue, not a bad capture — listening on the address in reversed
+order confirmed `LINK_ADDR = 2F 6D 23 58 A1` on hop `19/29/39/49`, and the bind address
+(`AB AC AD AE AF`, channels `09/20/30/40`) was confirmed separately off the cold-boot SPI burst.
+`esp32_nrf24_optical_tx` now does full RC-free replay — neutral heartbeat, held optical, and the
+ARM/motor-idle burst — confirmed over the air. Full detail in
+[`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md) and [`docs/WRITEUP.md`](docs/WRITEUP.md).
 
 ### Parallel track: WiFi arm under a real GPS lock (2026-07-02)
 A separate 07-02 finding widened the arm picture: with the drone holding a **real GPS fix**

@@ -86,7 +86,7 @@ unit had clear and ours has set. If found AND clearable without mass-erase → c
 
 | Outcome | Meaning | Next |
 |---|---|---|
-| Clean vectors at low clock / isolated power | Lock was (partly) artifact | Full `dump_image 0x08000000 0x20000`, RE the firmware directly |
+| Clean vectors at low clock / isolated power | Lock was (partly) artifact | Full `dump_image 0x08000000 0x20000` (128 KB, CBT6), RE the firmware directly |
 | Scrambled at every condition, identical | Real per-batch data-read scrambler | Stay on SRAM-lever (`optical-mode-gate`); pursue author's MM32 dump |
 | ST-Link clean, OpenOCD scrambled | Tool/AHB artifact | Switch to ST-Link path, dump |
 | Non-ST enable bit found & clearable | Per-unit config delta | Risk-assess clearing it (NOT `unlock`) |

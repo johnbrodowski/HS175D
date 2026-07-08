@@ -306,13 +306,13 @@ read — and ultimately impersonate — the arm/bind/channel protocol.
   `0xA0` = W_TX_PAYLOAD). The **optical-mode flag is payload byte 6 = `0x40`** (held, not
   momentary). Hop rotation `19→29→39→49`, 2 packets/channel, ~4.4 ms period. Boot-config
   burst captured (TX_ADDR `AB AC AD AE AF`, 1 Mbps, 2-byte CRC, EN_AA off).
-- **Caveat — params suspect:** all of the above came from a **free-running decode (no CS#
-  framing)**, so byte boundaries were guessed. An ESP32+nRF24 impersonator built from these
-  params transmits byte-perfect frames (loopback-verified) but **the real RC ignores them,
-  and a sniffer parked on the captured channels hears nothing from the real RC** — so the
-  captured address and/or channels are misaligned. The fix is a **CS#-framed re-capture**
-  (1 kΩ in the CSN line) or, better, **reading the RC's 24C02 EEPROM** for the ground-truth
-  address/hop set.
+- **✅ Resolved 2026-07-03/04:** the address mismatch was a byte-order issue in the free-run
+  decode, not a wrong capture — `esp32_nrf24_rc_listen` parked on the address **reversed**
+  and heard the real RC's live packets, confirming `LINK_ADDR = 2F 6D 23 58 A1` on hop
+  `19/29/39/49`. The bind address (`AB AC AD AE AF`, channels `09/20/30/40`) was confirmed
+  separately off the RC's cold-boot SPI burst. `esp32_nrf24_optical_tx` now does full
+  RC-free replay (neutral/optical/ARM), confirmed over the air — see
+  [`docs/WRITEUP.md`](docs/WRITEUP.md) for the full writeup.
 
 Full method, wiring color-code, software/install notes, capture recipe, and the
 impersonation/EEPROM plan: [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
@@ -417,11 +417,15 @@ not-power-safe `/netPrivate` (§3).
       byte 6 `0x40`; hop `19→29→39→49`; boot config captured (free-running decode)
 - [x] **WiFi arm via GPS lock demonstrated** (2026-07-02) — throttle gesture arms with a real
       GPS fix, no RC, no SWD
-- [ ] RC-link params (TX_ADDR / channels) — captured set is **misaligned** (impersonator
-      ignored by drone); fix via CS#-framed re-capture or 24C02 EEPROM read
+- [x] **RC-link params confirmed (2026-07-03/04)** — `LINK_ADDR = 2F 6D 23 58 A1` (reversed
+      byte order from the free-run capture), hop `19/29/39/49`; bind address `AB AC AD AE AF`
+      on `09/20/30/40` confirmed off the cold-boot SPI burst
+- [x] **ESP32 + nRF24L01+ RC-link impersonator working** — full RC-free replay (neutral,
+      held optical, ARM/motor-idle burst), confirmed over the air; see
+      [`esp32_nrf24_optical_tx`](esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino) and
+      [`docs/WRITEUP.md`](docs/WRITEUP.md)
 - [ ] FC (MM32) firmware — RDP-locked on this unit; no SoC-side copy; blocked
 - [ ] Untethered ESP32 wireless-SWD hold — design stage
-- [ ] ESP32 + nRF24L01+ RC-link impersonator (arm authority, RC-free) — TX proven, params pending
 - [ ] Waypoint/follow-me coordinate frame (autonomous GPS primitive) — partially decoded
 
 ---

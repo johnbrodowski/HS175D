@@ -262,6 +262,18 @@ actually transmits — almost certainly because the free-running decode (no CS#)
 the address/channel bytes. We have been transmitting a correct-*looking* frame to the wrong
 target, which explains both failures at once (drone can't hear us; we can't hear the RC).
 
+> **✅ RESOLVED 2026-07-03/04 — full working link, see [`esp32_nrf24_optical_tx`](../esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino).**
+> The address mis-mapping above was a byte-order issue in the free-run decode, not a wrong
+> capture. [`esp32_nrf24_rc_listen`](../esp32_nrf24_rc_listen/esp32_nrf24_rc_listen.ino) parked
+> on the address in **reversed** byte order and heard the real RC's live packets — confirming
+> **`LINK_ADDR = 2F 6D 23 58 A1`** (RF24-lib order) on hop set `19/29/39/49`, 1 Mbps/CRC-16/AutoAck
+> off/payload 10, exactly as originally captured, just byte-reversed. The **bind address**
+> (`AB AC AD AE AF`, channels `09/20/30/40`) was separately confirmed by reading it straight off
+> the RC's cold-boot SPI burst. `esp32_nrf24_optical_tx` now does full RC-free replay — neutral
+> heartbeat, held OPTICAL, and the discrete ARM/motor-idle burst — captured byte-for-byte off the
+> real link and confirmed over the air. See [`docs/WRITEUP.md`](WRITEUP.md) for the full writeup.
+> §9's next-steps list below is superseded by this result; kept for the record of how we got here.
+
 ### nRF24 / BK2425 command bytes (reference)
 
 | Byte | Command | Meaning |
@@ -276,6 +288,10 @@ target, which explains both failures at once (drone can't hear us; we can't hear
 ---
 
 ## 9. Next steps
+
+> ⚠️ **Superseded 2026-07-03/04 — see the resolution note after §8.2.** The address/channel
+> problem this section plans around turned out to be a byte-order issue, fixed directly by
+> `esp32_nrf24_rc_listen`. Kept below for the historical record of the diagnostic path.
 
 > **Update (2026-07-02):** the fastest route to the correct address/channels may not be a
 > re-capture at all — the RC board carries a **24C02 EEPROM** that likely stores the
