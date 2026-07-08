@@ -249,11 +249,131 @@ as the HS156.
 | Frame | Bytes | Contents |
 |-------|-------|----------|
 | `58 8a` | 16 | Model ID — ASCII `SMLGM401` + `06 74 00 00` |
-| `58 8b` | 18 | Attitude + GPS quality: `sats = (status>>2)&0x1f`, `fix = (status>>7)&1` |
+| `58 8b` | 18 | Attitude + GPS quality + **battery**: `sats = (byte[14]>>2)&0x1f`, `fix = (byte[14]>>7)&1`, `BatVal = byte[11]&0x7f`, `LowBat = (byte[11]>>7) \| ((byte[12]&1)<<1)` (2-bit level) |
 | `58 8c` | 17 | GPS coords: `lon = int32LE@3 / 1e7`, `lat = int32LE@7 / 1e7` (0 with no fix) |
 
 Indoor captures show GPS all-zero (no fix). Telemetry is **thin** because the RV1109 only sees the
 flight MCU over UART. `CMD 89 BIND_APP_UDP` is the suspected lever to enable richer telemetry.
+
+### 5a. Battery telemetry (`58 8b` byte[11]/byte[12]) — bench sweep + vendor confirmation, 2026-07-07
+
+Bench-tested with a lab PSU + Fluke reference, stepping voltage down and back up while polling the
+app's live DebugBus (`http://localhost:8731/c/status`) for the raw `58 8b` frame. The initial
+bench-only read (`BatVal = byte[11]` raw, no mask) looked nonlinear — 1-bar read *higher* than
+4-bar. **Confirmed and corrected by disassembling the official Syma AIR app's `libmain.so`**
+(package `com.hy.syma`, ARM64 — see §8a below): the real vendor math masks off the top bit.
+
+**Byte-exact vendor formula** (from `Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData` @
+`0x61b00` in `libmain.so`, which reads a little-endian `uint32` at payload offset matching our
+`byte[11..14]` and extracts bitfields from it):
+
+```
+BatVal  = byte[11] & 0x7F                          // 0-127, the real battery value
+LowBat  = (byte[11] >> 7) | ((byte[12] & 1) << 1)   // 2-bit level (0-3), NOT a single flag
+```
+
+Re-deriving the bench sweep with the corrected mask — it's now perfectly linear:
+
+| Bars shown on drone | Approx. voltage (this cell/pack) | raw `byte[11]` | **`BatVal` (masked)** | `LowBat` |
+|---|---|---|---|---|
+| 4 | ~8.15V | `0x50` | **80** | 0 |
+| 3 | ~7.75V | `0x3C` | **60** | 0 |
+| 2 | ~7.5V | `0x28` | **40** | 0 |
+| 1 | ~7.14–7.45V (hysteresis band ~7.35–7.45V) | `0x94` | **20** | 1 |
+| critical / flashing | below the 1-bar band | `0x00` | **0** | (byte[12] not captured) |
+
+`BatVal` drops in clean steps of 20 all the way down (80→60→40→20→0) — one bar ≈ 20 `BatVal` units.
+What looked like "byte[13] flipping to 0x01 at critical" in the original bench pass was almost
+certainly **not** `LowBat` — per the vendor's bitfield layout, byte[13]'s low bits belong to
+**`FlyMode`** (an enum spanning byte[12] bits 6-7 + byte[13] bits 0-1), so that observation was
+probably catching a flight-mode change (e.g. an automatic battery-protect mode), not a dedicated
+low-battery bit. `Form1.cs` now implements the corrected `BatVal`/`LowBat` math directly.
+
+Other notes (still valid):
+- **Hysteresis is real**: the drone dropped to 1-bar descending at ~7.45V but didn't climb back to
+  2-bar until ~7.35V+ on the way up — don't treat the bar thresholds as single fixed voltages.
+- **The drone's Wi-Fi becomes unreliable right around the critical threshold** — it dropped the link
+  entirely at least twice during the sweep, right around the critical transition. Likely a brownout
+  on the Wi-Fi radio as the battery sags near cutoff, not a coincidence. **Wi-Fi survival depends on
+  load**: with low activity (idle bench sweep, no motors) the link can hold down to just under 5V —
+  well past the point where the motors would have already given up. So Wi-Fi-alive and
+  motors-viable are two *separate* cutoffs, not one; don't use "still connected" as a proxy for
+  "still flyable."
+- `byte[15]=0xC8` was constant across the entire sweep (4.05V range) — ruled out as battery-related.
+- Only one voltage sample per bar level was captured (not a dense sweep), so the exact `BatVal`
+  values for voltages *between* bar thresholds, and the behavior above 4-bar/8.15V, are still unknown.
+- **⚠ This whole sweep was run with the GPS module unplugged.** Load (and therefore sag under a given
+  PSU voltage, and the exact cutoff voltages above) will differ with GPS — and everything else —
+  connected. The byte offsets/bitfield math are vendor-confirmed and should hold regardless; the
+  *voltage numbers* in the table above are bench-only and need re-validation on the full stack.
+
+### 8a. Cross-app protocol family (2026-07-07 APK survey)
+
+The exact ADB root credentials (`HY819`/`1663819` — see [DEVICE_ACCESS.md](DEVICE_ACCESS.md)) and
+the exact same native `FlyReceiveInfo`/`FlyReceiveTmpInfo` telemetry classes (same field names, same
+order: `...MagZCalib, CalibProgress, BatVal, LowBat, TempOver, CurrOver, Armed, FlyMode,
+GoHomeStatu, Photo, Camera, VideoOn, Takeoff, AutoLand, LandFinish, GpsNum, GpsFine, GpsQuality,
+mode_gps, RcFastMode...`) were found — via direct string/class extraction, no full decompile needed
+— in at least these app packages, spanning two different consumer brand names:
+
+| App (APKPure filename) | Package | Shares creds+struct? |
+|---|---|---|
+| SYMA+AIR 1.1.16 (this drone) | `com.hy.syma` | ✅ (source of the `libmain.so` trace above) |
+| HS+FPV+V4 1.0.55 | `com.hy.hs260` | ✅ |
+| HS+GPS+V5 1.4.12 | `com.hy.hs_fly2` | ✅ |
+| HS+FLY 1.7.1 | `com.vison.macrochip.sj.hs.fly` | ✅ (creds + BatVal/LowBat only — different package family, so likely same *base FC SDK* licensed by a second app vendor, not the same app codebase) |
+
+**Ruled out as unrelated** (checked both `classes.dex` and native `.so`, including multi-dex splits
+— zero overlap, not just a scan miss): `Ophelia+FLY`, `SYMA_Sky` (uses `libjh_wifi.so`, different
+vendor entirely), `HS+GPS+PRO` (different `com.vison.*` app, no markers found). **False-trail
+warning**: `BatVal`/`LowBat` also appear in `SYMA+PRO`, `Ophelia+GO`, and `HS+GPS+V1`, but there they
+live in `liblgPro.so`/`libLGDataUtils.so` — that's the **camera/SD-card module's** battery field
+(`lgPro.lgDevInFo.BatVal`), an unrelated subsystem with a coincidentally identical field name. Don't
+conflate the two. Also **don't trust filename alone**: `HS+GPS+PRO` ships a file literally named
+`libmain.so` (SDL's default native-lib name) with zero relation to our protocol — always check the
+*symbols inside* the file, not just its name.
+
+**Structural anchors, not values** — because credential/field *values* legitimately differ per model
+(per-model FTP passwords, different IPs), the reliable way to test "is app X really this family" is a
+JNI symbol name baked into the native binary and tied to a fixed Java package path, since renaming it
+would break the JNI binding:
+- `com.hy.*` family → symbol `Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData` (or the bare
+  string `nativeGetFlyReceiveData` / `org/libsdl/app/FlyReceiveInfo`) inside `libmain.so`.
+- A **third, separate family** exists too (see below) → symbol prefix `com/example/sdk/UAVSDK` /
+  `nativeSendCtlMsg` inside `libuav_lib.so`.
+
+Practical takeaway: a single `58 8b`-family parser (this doc's §5) very likely covers the `com.hy.*`
+cluster (and possibly `com.vison.*` too, unconfirmed) without per-model changes — not just "similar
+drones," but the *same wire protocol and byte offsets*, confirmed at the disassembly level for at
+least the Syma AIR case. Not every Holy-Stone/Syma-branded app is this family, though — always
+verify markers (`HY819`, `FlyReceiveInfo`, port `19798`/`23333`) before assuming a new model matches.
+
+### 8b. A third, unrelated vendor stack: BL-UAVSDK (`HolyStone-FPV`)
+
+Disassembling `HolyStone-FPV`'s `libuav_lib.so` (32MB, arm64) shows it is **not** MAVLink and **not**
+our `58 xx` protocol — it's a licensed third-party product with its own debug paths baked in:
+`D:/workspace/code/BL-UAVSDK-Android/BL-UAVSDK/app_android/app/src/main/jni/...`. Confirms this is a
+completely independent codebase from both `com.hy.*` and `com.vison.*`, sold to (at least) this app's
+publisher and probably others — a third subcontracted vendor, not a rebrand of either family above.
+
+Key markers (the anchor to reuse if checking other apps for this family):
+- JNI class **`com/example/sdk/UAVSDK`** — left as the SDK vendor's literal template package name,
+  never renamed by the integrating app. Native methods: `nativeInit`, `nativeSendCtlMsg`,
+  `nativeSendCustomMsg`, `nativeMcuUpdate`, `nativeSetCameraIndex`, `nativeStartPalmTrack` /
+  `nativeStartPersonTrack` (onboard CNN gesture/person tracking — separate `UPCNN*` subsystem).
+- Confirms a UDP socket bridge to an **MCU** (their term, matches our own RV1109→MM32 pattern):
+  strings `"UDP socket listening on port %s:%u"`, `set_mcu_sock_addr`, `UAV_Flight_Ctl_Picture`,
+  `UAV_Flight_Ctl_Record`.
+- References **HiSilicon** (314 string hits), SigmaStar, Rockchip SoC families — built to target
+  multiple camera-chip vendors, consistent with a broadly-licensed third-party SDK rather than
+  something written in-house for one drone line.
+
+**Layered, not monolithic**: `Ophelia+FLY` shares `HolyStone-FPV`'s *video* stack (same `liblx*.so`
+vendor: `liblxffmpeg.so`, `liblxAVPlayer.so`, `liblgPro.so`, `libpocketsphinx_jni.so`, and the same
+`rtsp://192.168.99.1:554/` camera IP) but has **no `libuav_lib.so` at all** — meaning the video/camera
+layer and the flight-control layer can come from two different subcontracted vendors within what
+looks like "one product family" from the outside. Don't assume camera-stack similarity implies
+flight-control-stack similarity, or vice versa — check each layer independently.
 
 > **Richer telemetry IS in the protocol** — the sibling `hs260` decodes the return frames (native
 > `nativeGetFlyReceiveData` → `FlyReceiveInfo`) into: **`batVal`** (battery), **`height6`** (altitude),
@@ -349,9 +469,11 @@ Full 166-entry table and the recovered RTSP credentials: **[COMMANDS.md](COMMAND
 6. **Waypoint / follow-me coordinate frame** — the *autonomous* movement primitive. GPS coords are
    **degrees × 1e7** (`setPointGpsLat(deg * 1.0E7)`); orbit radius in decimeters (`radius_m * 10`).
    Native byte packing (`nativeGetFlySendWayPointData`/`CircleData`) TBD → capture a tap-to-fly + orbit.
-7. **Phone-position uplink (hypothesis)** — the sibling H120D gates flight on a continuous phone-GPS
-   packet (accuracy ≤ 3 m). We have `follow`/`followType` but no documented phone-position frame; one
-   may gate GPS modes (RTH/follow) and possibly takeoff. Look for it in a phone capture with GPS fix.
+7. **Phone-position uplink — RESOLVED (2026-07-07):** the phone-position frame is the **20B `68 d0 14`**
+   frame, and it's **RemoteID** (FAA operator-GPS broadcast), carrying phone lat/lon as float32. Per the
+   Syma app's decoded log, it's *broadcast-only* — the parallel `52 00 1D` RemoteID thread gets ICMP
+   **port-unreachable** ⇒ the drone does **not** consume it as a flight/positioning gate. So unlike the
+   H120D, phone position here is NOT an arm/takeoff gate. (`follow`/`followType` remain a separate path.)
 8. **Gimbal angle mapping** — slow full-range tilt sweep to map the flag-hold duration → angle.
 
 ---

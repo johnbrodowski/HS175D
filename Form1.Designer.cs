@@ -24,6 +24,7 @@ namespace HS175D
         private System.Windows.Forms.Label _lblFirmware;
         private System.Windows.Forms.Label _lblGps;
         private System.Windows.Forms.Label _lblSats;
+        private System.Windows.Forms.Label _lblBattery;
         private System.Windows.Forms.Label _lblMode;
         private System.Windows.Forms.Label _lblRaw;
 
@@ -169,6 +170,7 @@ namespace HS175D
             _lblFirmware = new Label();
             _lblGps = new Label();
             _lblSats = new Label();
+            _lblBattery = new Label();
             _lblMode = new Label();
             _lblRaw = new Label();
             grpCam = new Panel();
@@ -380,6 +382,7 @@ namespace HS175D
             grpTel.Controls.Add(_lblFirmware);
             grpTel.Controls.Add(_lblGps);
             grpTel.Controls.Add(_lblSats);
+            grpTel.Controls.Add(_lblBattery);
             grpTel.Controls.Add(_lblMode);
             grpTel.Controls.Add(_lblRaw);
             grpTel.Location = new Point(6, 70);
@@ -423,6 +426,15 @@ namespace HS175D
             _lblSats.Size = new Size(87, 15);
             _lblSats.TabIndex = 3;
             _lblSats.Text = "Sats: —   Fix: —";
+            //
+            // _lblBattery
+            //
+            _lblBattery.AutoSize = true;
+            _lblBattery.Location = new Point(220, 96);
+            _lblBattery.Name = "_lblBattery";
+            _lblBattery.Size = new Size(59, 15);
+            _lblBattery.TabIndex = 6;
+            _lblBattery.Text = "Batt: —";
             // 
             // _lblMode
             // 

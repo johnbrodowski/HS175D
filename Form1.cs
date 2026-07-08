@@ -103,6 +103,8 @@ namespace HS175D
         // --- latest decoded telemetry, snapshotted for the DebugBus HTTP surface (atomic reads) ---
         volatile string? _telModel;
         volatile int _telSats = -1, _telFix = -1;
+        volatile int _telBattBars = -1, _telBattRaw = -1;
+        volatile bool _telLowBat;
         volatile int _telLatRaw, _telLonRaw;
         volatile bool _telHasGps;
         volatile string? _telLastRaw;
@@ -359,6 +361,9 @@ namespace HS175D
             fix = _telFix < 0 ? (bool?)null : _telFix == 1,
             lat = _telHasGps ? _telLatRaw / 1e7 : (double?)null,
             lon = _telHasGps ? _telLonRaw / 1e7 : (double?)null,
+            battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
+            battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
+            lowBat = _telLowBat,
             lastRaw = _telLastRaw
         };
 
@@ -733,6 +738,9 @@ namespace HS175D
             lat = _telHasGps ? _telLatRaw / 1e7 : (double?)null,
             lon = _telHasGps ? _telLonRaw / 1e7 : (double?)null,
             latRaw = _telLatRaw, lonRaw = _telLonRaw, hasGps = _telHasGps,
+            battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
+            battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
+            lowBat = _telLowBat,
             sticks = new { throttle = _a0, yaw = _a1, pitch = _a2, roll = _a3 },
             control = ControlArbiter.Status(),
             lastRaw = _telLastRaw,
@@ -1461,14 +1469,36 @@ namespace HS175D
                     }
                     break;
                 case 0x8b:  // attitude + GPS quality + positioning mode
+                    // Syma app's own decoded log (2026-07-07) shows this frame carries: CalibProgress,
+                    // BatVal (drone batt), LowBat, TempOver, CurrOver, Armed, FlyMode, GoHomeStatu,
+                    // Takeoff, AutoLand, LandFinish, GpsNum, GpsFine, GpsQuality, mode_gps, RcFastMode.
+                    // Byte offsets live in the native .so — TODO: pin each via a differential capture
+                    // (vary one input, diff the frame). `Armed` 0->1 is the arm-timing oracle to chase.
                     if (f.Length > 14)
                     {
+                        // sats/fix CONFIRMED correct via foil test (2026-07-07): covering the drone drops
+                        // sats 1-by-1 to 0. byte[14] is a PACKED field. Do NOT change this to byte[16] —
+                        // that "sats=byte[16]" note was a retracted false number-match (byte[16] is a
+                        // separate GPS-acquisition counter, not the sat count). See docs/STATUS_2026-07-07 §2.
                         byte q = f[14];
                         int sats = (q >> 2) & 0x1f;
                         int fix = (q >> 7) & 1;
                         _telSats = sats; _telFix = fix;
                         _tel8bRaw = Hex(f);   // attitude/quality region — undecoded, surfaced raw in the HUD
+
+                        // Battery: BatVal = byte[11]&0x7F, LowBat = 2-bit level (byte[11] bit7 | byte[12] bit0<<1).
+                        // Confirmed 2026-07-07 by disassembling the official Syma AIR app's libmain.so
+                        // (Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData @ 0x61b00, ARM64) —
+                        // matches the app's own FlyReceiveInfo field layout exactly. Masking off bit7
+                        // resolves what looked like a nonlinear jump in bench sweeps: BatVal decreases
+                        // linearly in steps of ~20 (80/60/40/20/0 across the 4/3/2/1/critical bar states).
+                        byte battRaw = f[11];
+                        int battVal = battRaw & 0x7f;
+                        int lowBatLevel = (battRaw >> 7) | ((f[12] & 1) << 1);
+                        int battBars = Math.Clamp(battVal / 20, 0, 4);
+                        _telBattRaw = battVal; _telBattBars = battBars; _telLowBat = lowBatLevel != 0;
                         Ui(() => _lblSats.Text = $"Sats: {sats}   Fix: {(fix == 1 ? "yes" : "no")}");
+                        Ui(() => _lblBattery.Text = $"Batt: {battBars} bar (val={battVal}, lowBatLvl={lowBatLevel})");
                     }
                     break;
                 case 0x8c:  // gps coords  lon=int32LE@3, lat=int32LE@7
