@@ -448,7 +448,19 @@ namespace HS175D
             catch (Exception ex) { Log("JSON connect failed: " + ex.Message); }
         }
 
-        void Form1_FormClosing(object? sender, FormClosingEventArgs e) { StudioWeb.Stop(); PacketCatalog.Flush(); DebugBus.Stop(); timeEndPeriod(1); Disconnect(); }
+        void Form1_FormClosing(object? sender, FormClosingEventArgs e)
+        {
+            // Only ask on an actual user close (X / Alt+F4) — not on the tray "Exit" item
+            // (CloseReason.ApplicationExitCall) or a Windows shutdown.
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                var choice = MessageBox.Show("Minimize to tray instead of closing?\n\nYes = minimize to tray\nNo = exit completely",
+                    "Close Drone RE Studio", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (choice == DialogResult.Cancel) { e.Cancel = true; return; }
+                if (choice == DialogResult.Yes) { e.Cancel = true; Hide(); return; }
+            }
+            StudioWeb.Stop(); PacketCatalog.Flush(); DebugBus.Stop(); timeEndPeriod(1); Disconnect();
+        }
 
         // ============================================================
         // Event handlers (wired in Form1.Designer.cs)
@@ -515,11 +527,22 @@ namespace HS175D
             m.Items.Add("Drone File Explorer…", null, (s, e) => new DroneFileExplorer(_txtIp.Text).Show(this));
             m.Items.Add("Comm Log Viewer…", null, (s, e) => new CommLogViewer().Show(this));
             m.Items.Add("Command Library…", null, (s, e) => new CommandLibraryForm().Show(this));
-            m.Items.Add("Serial Monitor…", null, (s, e) => new SerialMonitorForm().Show(this));
+            // No owner: an owned window shares its owner's minimize state in Win32, so giving this
+            // one none keeps it open/visible when Form1 is minimized (SR: user wants it independent).
+            m.Items.Add("Serial Monitor…", null, (s, e) => new SerialMonitorForm().Show());
             m.Items.Add("WiFi Adapter (PC)…", null, (s, e) => new WifiAdapterForm().Show(this));
             m.Items.Add("Xbox Controller…", null, (s, e) => new GamepadForm(() => FlightArmed, (t, y, p, r) => ApplyExternalSticks(StickSource.Gamepad, t, y, p, r), CenterSticksExternal).Show(this));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Appearance settings…", null, (s, e) => OpenSettings());
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Return Home (RTH)", null, (s, e) => BtnGoHome_Click(s, e));
+            m.Items.Add("⚠ Emergency Stop…", null, (s, e) =>
+            {
+                if (MessageBox.Show("This pulses payload[6]=0x04 (stop / motor-spin candidate — UNCONFIRMED wire bit).\n\n" +
+                        "Are you sure you want to send Emergency Stop?", "Confirm Emergency Stop",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    BtnStop_Click(s, e);
+            });
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Hide to tray", null, (s, e) => Hide());
             m.Items.Add("Exit", null, (s, e) => { _tray?.Dispose(); Application.Exit(); });
@@ -588,6 +611,38 @@ namespace HS175D
             _tip.SetToolTip(_btnEstop, "Flag probe → payload[7]=0x08 (confirmed compass/mag cal).");
             _tip.SetToolTip(_btnBit10, "Flag probe → payload[7]=0x10.");
             _tip.SetToolTip(_btnBit20, "Flag probe → payload[7]=0x20.");
+
+            _tip.SetToolTip(_btnMenu, "App menu — extra tool windows, appearance settings, tray, RTH / Emergency Stop.");
+            _tip.SetToolTip(_btnTime, "Send the CMD 0 time-sync frame the phone app sends on connect.");
+            _tip.SetToolTip(_btnRecOn, "CMD 100 = \"1\" — start on-drone video recording (to TF card).");
+            _tip.SetToolTip(_btnRecOff, "CMD 100 = \"0\" — stop on-drone video recording.");
+            _tip.SetToolTip(_btnVideo, "Open the live RTSP video stream in an external/embedded player.");
+            _tip.SetToolTip(_btnSendCustom, "Send an arbitrary {\"CMD\":n,\"PARAM\":…} JSON frame — for probing undocumented command IDs.");
+            _tip.SetToolTip(_btnSweep, "Sweep the safe read-only info CMD IDs (0/68/84/85/87/88/91/126) and log the replies.");
+            _tip.SetToolTip(_btnInfo, "Query the known-safe info commands once (same set BtnSweep loops).");
+            _tip.SetToolTip(_btnGimUp, "Step the gimbal tilt slider up (+16) and send it.");
+            _tip.SetToolTip(_btnGimDown, "Step the gimbal tilt slider down (-16) and send it.");
+            _tip.SetToolTip(_btnGimCenter, "Re-centre the gimbal tilt slider to 128 and send it.");
+            _tip.SetToolTip(_btnGimManual, "Send a hand-crafted 3-byte gimbal payload (hex) six times, matching a captured packet's repeat count.");
+            _tip.SetToolTip(_btnCap224, "Replay a captured gimbal packet verbatim (tilt value 224).");
+            _tip.SetToolTip(_btnCap191, "Replay a captured gimbal packet verbatim (tilt value 191).");
+            _tip.SetToolTip(_btnCap255, "Replay a captured gimbal packet verbatim (tilt value 255).");
+            _tip.SetToolTip(_btnCap115, "Replay a captured gimbal packet verbatim (tilt value 115).");
+            _tip.SetToolTip(_btnCap241, "Replay a captured gimbal packet verbatim (tilt value 241).");
+            _tip.SetToolTip(_btnCap99, "Replay a captured gimbal packet verbatim (tilt value 99).");
+            _tip.SetToolTip(_btnFlag40, "Hold gimbal tilt DOWN (payload[7]=0x40) while pressed — confirmed live.");
+            _tip.SetToolTip(_btnFlag80, "Hold gimbal tilt UP (payload[7]=0x80) while pressed — confirmed live.");
+            _tip.SetToolTip(_btnThrUp, "Nudge throttle up by 5 (avoids a flood of intermediate values from dragging the slider).");
+            _tip.SetToolTip(_btnThrDn, "Nudge throttle down by 5.");
+            _tip.SetToolTip(_btnFlagPulse, "Pulse the hex value in the box into the selected payload byte (index box, default 7) for ~1.2s.");
+            _tip.SetToolTip(_btnFlagHold, "Hold the hex value in the box into the selected payload byte while pressed.");
+            _tip.SetToolTip(_btnLog5, "SET_HY_LOGLEVEL=5 — turns on firmware frame-dump logging (read /tmp/messages on the drone afterward).");
+            _tip.SetToolTip(_btnCmdPhoto, "payload[8]=0x01 guess for Photo — safe to spam, check the gallery.");
+            _tip.SetToolTip(_btnCmdVideo, "payload[8]=0x02 guess for Video record toggle — safe to spam, check the gallery.");
+            _tip.SetToolTip(_btnEmergLand, "payload[6]=0x20 guess for emergencyLand (UNVERIFIED) — gated by the flight-commands checkbox.");
+            _tip.SetToolTip(_btnFlip, "payload[6]=0x40 guess for roll360/flip (UNVERIFIED) — gated by the flight-commands checkbox.");
+            _tip.SetToolTip(_btnHeadless, "payload[6]=0x80 guess for headless/course-free mode (UNVERIFIED) — gated by the flight-commands checkbox.");
+            _tip.SetToolTip(_btnAltHold, "payload[6]=0x01 guess for altitude-hold (UNVERIFIED) — gated by the flight-commands checkbox.");
         }
 
         // Query the safe info commands found by the sweep (none of these reset the drone).

@@ -19,6 +19,7 @@ namespace HS175D
         readonly Label _status = Theme.Lbl("Disconnected", 0, 0, Theme.Danger);
         readonly TextBox _rx = Theme.Mono_(readOnly: true);
         readonly TextBox _tx = Theme.Mono_(readOnly: false, multiline: false);
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public Esp32Panel()
         {
@@ -33,6 +34,10 @@ namespace HS175D
             _cboBaud.SelectedItem = 115200;
             _btnConnect.Location = new Point(268, 9);
             _status.Location = new Point(372, 14);
+            _tip.SetToolTip(_btnRefresh, "Rescan available COM ports.");
+            _tip.SetToolTip(_btnConnect, "Open/close the serial connection to the ESP32.");
+            _tip.SetToolTip(_cboPort, "ESP32's COM port.");
+            _tip.SetToolTip(_cboBaud, "Serial baud rate — must match the .ino's Serial.begin(115200).");
 
             // quick-command row mapped 1:1 to the .ino console
             var quick = new (string label, string send)[]
@@ -46,6 +51,7 @@ namespace HS175D
             {
                 var b = Theme.Btn(label, qx, 44, 96, 24);
                 b.Click += (s, e) => SendLine(send);
+                _tip.SetToolTip(b, $"Send '{send}' to the ESP32 console.");
                 top.Controls.Add(b);
                 qx += 100;
             }
@@ -61,6 +67,7 @@ namespace HS175D
             bottom.Resize += (s, e) => { _tx.Width = bottom.Width - 150; btnSend.Left = bottom.Width - 86; };
             _tx.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { SendLine(_tx.Text); _tx.Clear(); e.SuppressKeyPress = true; } };
             btnSend.Click += (s, e) => { SendLine(_tx.Text); _tx.Clear(); };
+            _tip.SetToolTip(btnSend, "Send the raw line above to the ESP32 console (Enter also works).");
             bottom.Controls.AddRange(new Control[] { lbl, _tx, btnSend });
 
             _rx.Dock = DockStyle.Fill;

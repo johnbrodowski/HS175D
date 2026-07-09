@@ -11,6 +11,7 @@ namespace HS175D
     /// </summary>
     public sealed class SerialMonitorPane : UserControl
     {
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
         SerialPort? _port;
         readonly ComboBox _cboPort = new() { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly ComboBox _cboBaud = new() { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -82,6 +83,18 @@ namespace HS175D
             _btnRec.Click  += (s, e) => ToggleRecord();
             _btnSnap.Click += (s, e) => SaveSnapshot();
             _btnMark.Click += (s, e) => MarkFromBox();
+
+            _tip.SetToolTip(_btnRefresh, "Rescan available COM ports.");
+            _tip.SetToolTip(_btnConnect, "Open/close this pane's serial connection.");
+            _tip.SetToolTip(_btnClear, "Clear the log view and buffered data.");
+            _tip.SetToolTip(_chkHex, "Render bytes as hex instead of text.");
+            _tip.SetToolTip(_btnRec, "Start/stop a continuous timestamped recording to a log file.");
+            _tip.SetToolTip(_btnSnap, "Save a one-shot snapshot of the current view to a file.");
+            _tip.SetToolTip(_btnMark, "Insert the note in the box as a timestamped marker in this pane's log.");
+            _tip.SetToolTip(_numDur, "Auto-stop recording after this many seconds (0 = no limit).");
+            _tip.SetToolTip(_txtMark, "Note text for the Mark button — press Enter or click Mark to insert.");
+            _tip.SetToolTip(_cboPort, "This pane's COM port.");
+            _tip.SetToolTip(_cboBaud, "This pane's baud rate.");
             _txtMark.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { MarkFromBox(); e.SuppressKeyPress = true; } };
 
             RefreshPorts();

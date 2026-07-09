@@ -54,6 +54,8 @@ namespace HS175D
         // injector socket (independent of Form1's bound :9961)
         UdpClient? _inj;
 
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
+
         public ReWorkbench(string droneIp)
         {
             _ip = string.IsNullOrWhiteSpace(droneIp) ? "192.168.100.1" : droneIp.Trim();
@@ -121,6 +123,7 @@ namespace HS175D
             btnConsole.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnConsole.Location = new Point(ClientSize.Width - 188, 4);
             btnConsole.Click += (s, e) => new DroneConsole(_ip).Show(this);
+            _tip.SetToolTip(btnConsole, "Open the Drone Console — FTP file browse + adb root shell.");
 
             // One-click SWD optical-mode hold (single non-halting OpenOCD session; see SwdHold.cs).
             var btnSwd = Theme.Btn("SWD: Hold Optical ▷", 0, 4, 184);
@@ -133,11 +136,13 @@ namespace HS175D
                 if (SwdHold.Running) { SwdHold.Stop(log); btnSwd.Text = "SWD: Hold Optical ▷"; btnSwd.BackColor = swdBg; }
                 else if (SwdHold.Start(log)) { btnSwd.Text = "SWD: HOLDING ■ (release)"; btnSwd.BackColor = Theme.Warn; }
             };
+            _tip.SetToolTip(btnSwd, "One-click OpenOCD session that continuously rewrites the optical-mode SRAM flags — holds RC-free/GPS-free control open. Click again to release the probe.");
 
             var btnWifi = Theme.Btn("WiFi", 0, 4, 70);
             btnWifi.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnWifi.Location = new Point(ClientSize.Width - 458, 4);
             btnWifi.Click += (s, e) => new WifiSettingsForm(_ip).Show(this);
+            _tip.SetToolTip(btnWifi, "Open the drone's SoftAP control — band switch, multi-station, factory restore.");
 
             bar.Resize += (s, e) => { btnConsole.Left = bar.Width - 188; btnSwd.Left = bar.Width - 380; btnWifi.Left = bar.Width - 458; };
             bar.Controls.AddRange(new Control[] { title, sub, btnConsole, btnSwd, btnWifi });
@@ -157,6 +162,12 @@ namespace HS175D
             _fPause = Chk("pause", 350, false);
             var btnClear = Theme.Btn("Clear", 430, 6, 70, 24);
             btnClear.Click += (s, e) => { _mon.Clear(); while (_monQ.TryDequeue(out _)) { } };
+            _tip.SetToolTip(btnClear, "Clear the monitor pane.");
+            _tip.SetToolTip(_fTx, "Show outgoing (TX) frames.");
+            _tip.SetToolTip(_fRx, "Show incoming (RX) frames.");
+            _tip.SetToolTip(_fHideStream, "Hide the repetitive stick/ping frames to reduce noise.");
+            _tip.SetToolTip(_fHideSession, "Hide the 23333 keepalive session frames.");
+            _tip.SetToolTip(_fPause, "Pause the live scroll (frames keep queuing, just not drawn).");
             var legend = Theme.Lbl("48/68 ctrl   58 telem   52 session   88 gimbal   tcp json", 520, 10, Theme.Muted);
             legend.Font = Theme.MonoSmall;
             top.Controls.AddRange(new Control[] { _fTx, _fRx, _fHideStream, _fHideSession, _fPause, btnClear, legend });
@@ -274,6 +285,8 @@ namespace HS175D
             };
             var bWrap = Theme.Btn("Wrap 48 00 04", 148, 168, 120);
             bWrap.Click += (s, e) => { var b = ParseHex(_injHex.Text); _injHex.Text = Hex(Wrap48(b)); };
+            _tip.SetToolTip(bXs, "Recompute and append the checksum byte (per the checksum dropdown) to the current hex.");
+            _tip.SetToolTip(bWrap, "Wrap the current inner bytes in the 48 00 04 frame header.");
             p.Controls.AddRange(new Control[] { bXs, bWrap });
 
             // stick builder
@@ -289,12 +302,14 @@ namespace HS175D
                 _injHex.Text = Hex(Wrap48(WithXor(inner)));
                 _injCksum.SelectedIndex = 0;
             };
+            _tip.SetToolTip(bStick, "Pack the four stick values above into a wrapped, checksummed stick frame.");
             p.Controls.AddRange(new Control[] { _injR, _injP, _injT, _injY, bStick });
 
             // send
             p.Controls.Add(Theme.Lbl("count", 12, 268)); _injCount = Num(58, 265); _injCount.Minimum = 1; _injCount.Maximum = 1000; _injCount.Value = 1;
             var bSend = Theme.AccentBtn("▶ SEND", 130, 264, 110, 28);
             bSend.Click += (s, e) => SendInject();
+            _tip.SetToolTip(bSend, "Send the hex bytes above to Target:port, 'count' times, and show any reply.");
             p.Controls.AddRange(new Control[] { bSend });
 
             p.Controls.Add(Theme.Lbl("Reply (≤500 ms; note: drone telemetry usually returns to the app's :9961, not here):", 12, 304, Theme.Muted));
@@ -365,12 +380,14 @@ namespace HS175D
 
             var bRamp = Theme.AccentBtn("▶ RAMP", 12, 176, 110, 28);
             bRamp.Click += (s, e) => StartRamp();
+            _tip.SetToolTip(bRamp, "Ramp throttle start→target→back to 128 over the main window's live control loop. Requires Connect + arm + 23333 ON.");
             var bStop = Theme.Btn("■ STOP", 132, 176, 90);
             bStop.Click += (s, e) =>
             {
                 try { DebugBus.Dispatch("throttle.ramp.stop"); _rStatus.AppendText("  STOP sent (control loop → floor)\r\n"); }
                 catch (Exception ex) { _rStatus.AppendText("  error: " + ex.Message + "\r\n"); }
             };
+            _tip.SetToolTip(bStop, "Cancel a running ramp and drop the control loop back to floor/neutral.");
             p.Controls.AddRange(new Control[] { bRamp, bStop });
 
             _rStatus = Theme.Mono_(true); _rStatus.SetBounds(12, 216, 720, 200);
@@ -489,8 +506,10 @@ namespace HS175D
 
             var bBuild = Theme.Btn("Build → hex", 12, 156, 110);
             bBuild.Click += (s, e) => _gHex.Text = Hex(BuildGpsFrame());
+            _tip.SetToolTip(bBuild, "Pack the mode/coords/alt/speed/radius fields above into a wire-format hex frame.");
             var bSendG = Theme.AccentBtn("▶ SEND", 130, 154, 110, 28);
             bSendG.Click += (s, e) => SendGps();
+            _tip.SetToolTip(bSendG, "Send the hex frame (building it first if the box is empty) as a waypoint/orbit command — UNVERIFIED.");
             p.Controls.AddRange(new Control[] { bBuild, bSendG });
 
             p.Controls.Add(Theme.Lbl("Wire bytes (hex):", 12, 192, Theme.Muted));
@@ -564,11 +583,15 @@ namespace HS175D
             _capLbl = Theme.Lbl("0 frames buffered", 230, 45, Theme.Accent);
             bStart.Click += (s, e) => { lock (_store) _store.Clear(); _capturing = true; UpdateCapLbl(); };
             bStop.Click += (s, e) => { _capturing = false; UpdateCapLbl(); };
+            _tip.SetToolTip(bStart, "Clear the buffer and start capturing live TX/RX frames.");
+            _tip.SetToolTip(bStop, "Stop capturing.");
 
             var bSave = Theme.Btn("Save buffer…", 12, 76, 120);
             var bLoad = Theme.Btn("Load file…", 138, 76, 100);
             bSave.Click += (s, e) => SaveBuffer();
             bLoad.Click += (s, e) => LoadReplay();
+            _tip.SetToolTip(bSave, "Save the captured buffer to a file.");
+            _tip.SetToolTip(bLoad, "Load a previously-saved capture file for replay.");
             _replayLbl = Theme.Lbl("no replay loaded", 250, 81, Theme.Muted);
 
             p.Controls.Add(Theme.Lbl("speed ×", 12, 120)); var rate = Num(70, 117); rate.Minimum = 1; rate.Maximum = 20; rate.Value = 1;
@@ -577,6 +600,10 @@ namespace HS175D
             var bStopR = Theme.Btn("Stop", 396, 116, 70, 26);
             bReplay.Click += (s, e) => StartReplay((int)rate.Value, txOnly.Checked);
             bStopR.Click += (s, e) => _replayCts?.Cancel();
+            _tip.SetToolTip(bReplay, "Replay the loaded capture back to the drone at the chosen speed multiplier.");
+            _tip.SetToolTip(bStopR, "Cancel a running replay.");
+            _tip.SetToolTip(rate, "Replay speed multiplier.");
+            _tip.SetToolTip(txOnly, "Only replay TX (outgoing) frames, skipping recorded RX.");
 
             p.Controls.AddRange(new Control[] { bStart, bStop, _capLbl, bSave, bLoad, _replayLbl, rate, txOnly, bReplay, bStopR });
             page.Controls.Add(p);

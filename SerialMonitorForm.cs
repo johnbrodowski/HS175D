@@ -13,6 +13,7 @@ namespace HS175D
         readonly SerialMonitorPane _b = new("B");
         readonly TextBox _txtMarkBoth = new();
         readonly TextBox _txtTrig = new();
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public SerialMonitorForm()
         {
@@ -34,6 +35,11 @@ namespace HS175D
             _txtTrig.SetBounds(682, 8, 210, 22); _txtTrig.BackColor = Theme.Bg2; _txtTrig.ForeColor = Theme.Text; _txtTrig.BorderStyle = BorderStyle.FixedSingle;
             _txtTrig.PlaceholderText = "comma-sep, e.g. 40 C3, STARTED";
             var btnTrig = Theme.Btn("Set", 898, 7, 44);
+            _tip.SetToolTip(btnMarkBoth, "Insert the note (or 'MARK' if blank) into BOTH logs at the same instant.");
+            _tip.SetToolTip(btnBefore, "Mark 'BEFORE' in both logs — do this right before you act on the RC.");
+            _tip.SetToolTip(btnAfter, "Mark 'AFTER' in both logs — do this right after the RC action, bracketing it.");
+            _tip.SetToolTip(btnDiff, "Show lines unique to A, unique to B, and the count in common.");
+            _tip.SetToolTip(btnTrig, "Apply the comma-separated trigger patterns to both panes — flashes the title bar on a match.");
             bar.Controls.AddRange(new Control[] { lblM, _txtMarkBoth, btnMarkBoth, btnBefore, btnAfter, btnDiff, lblT, _txtTrig, btnTrig });
 
             // SerialMonitorForm constructor

@@ -11,6 +11,7 @@ namespace HS175D
     {
         readonly Action _onChanged;
         readonly List<(Button swatch, Func<Color> get)> _swatches = new();
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
         ComboBox _preset = null!;
 
         public SettingsForm(Action onChanged)
@@ -59,6 +60,7 @@ namespace HS175D
                     FlatStyle = FlatStyle.Flat, BackColor = get(), Text = ""
                 };
                 sw.FlatAppearance.BorderColor = Color.FromArgb(120, 120, 120);
+                _tip.SetToolTip(sw, $"Click to pick a color for {label}.");
                 sw.Click += (s, e) =>
                 {
                     using var dlg = new ColorDialog { Color = get(), FullOpen = true };
@@ -94,11 +96,17 @@ namespace HS175D
 
             var reset = Theme.Btn("Reset preset", 150, y, 110, 28);
             reset.Click += (s, e) => { if (_preset.SelectedItem is string n) { Theme.UsePreset(n); RefreshSwatches(); Changed(); } };
+            _tip.SetToolTip(reset, "Discard hand-tuned colors and reload the selected preset.");
             Controls.Add(reset);
 
             var done = Theme.AccentBtn("Done", 266, y, 76, 28);
             done.Click += (s, e) => { Theme.Save(); Close(); };
+            _tip.SetToolTip(done, "Save these settings to theme.json and close.");
             Controls.Add(done);
+
+            _tip.SetToolTip(_preset, "Pick a built-in color preset.");
+            _tip.SetToolTip(fonts, "UI font family.");
+            _tip.SetToolTip(size, "UI font size.");
 
             Theme.Apply(this);
             RefreshSwatches();   // re-show true colors (Apply leaves custom button bg, but be explicit)

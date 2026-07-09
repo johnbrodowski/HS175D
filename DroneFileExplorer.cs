@@ -45,6 +45,7 @@ namespace HS175D
         readonly Button _btnOpen = new() { Text = "Open" };
         readonly Button _btnDownload = new() { Text = "Download…" };
         readonly Label  _status = new() { AutoSize = true, ForeColor = Color.DimGray };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public DroneFileExplorer(string droneIp)
         {
@@ -68,6 +69,11 @@ namespace HS175D
             _btnGo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnRefresh.SetBounds(782, 8, 40, 26);
             _btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _tip.SetToolTip(_cboChannel, "Filesystem channel — adb (root shell, :5555) or FTP (HY819/1663819, :21). Both see the whole filesystem.");
+            _tip.SetToolTip(_btnUp, "Go up one directory.");
+            _tip.SetToolTip(_txtPath, "Current path — type one and press Go/Enter to jump there.");
+            _tip.SetToolTip(_btnGo, "Navigate to the typed path.");
+            _tip.SetToolTip(_btnRefresh, "Reload the current directory listing.");
 
             // ---- listing ----
             _list.SetBounds(8, 42, 824, 470);
@@ -84,6 +90,8 @@ namespace HS175D
             _btnDownload.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _status.Location = new Point(228, 527);
             _status.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _tip.SetToolTip(_btnOpen, "Pull the selected file to a temp copy and open it in the OS default app.");
+            _tip.SetToolTip(_btnDownload, "Download the selected file to a location you choose.");
 
             Controls.AddRange(new Control[]
             {

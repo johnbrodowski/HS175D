@@ -40,6 +40,7 @@ namespace HS175D
             Font = new Font("Consolas", 9F), BackColor = Color.FromArgb(24, 24, 24), ForeColor = Color.Gainsboro
         };
         readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray, Text = "" };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public DroneConsole(string droneIp)
         {
@@ -101,6 +102,7 @@ namespace HS175D
             {
                 var b = new Button { Text = label, Location = new Point(qx, 338), Size = new Size(108, 24), Tag = cmd };
                 b.Click += (s, e) => { _txtCmd.Text = (string)((Button)s!).Tag!; _ = RunAdbAsync(); };
+                _tip.SetToolTip(b, $"Run: {cmd}");
                 Controls.Add(b);
                 qx += 114;
             }
@@ -108,6 +110,7 @@ namespace HS175D
             // Live multi-source debug console (streams logcat/MCU/kernel/UART/tcpdump at once).
             var btnLive = new Button { Text = "Live Debug ▶", Location = new Point(qx, 338), Size = new Size(120, 24) };
             btnLive.Click += (s, e) => new LiveDebug(_adb, _ip).Show();
+            _tip.SetToolTip(btnLive, "Open the live multi-source debug console (logcat/MCU/kernel/UART/tcpdump tailed at once).");
             Controls.Add(btnLive);
 
             // Command Library — click-to-load saved adb commands / FTP paths (self-populating).
@@ -115,6 +118,7 @@ namespace HS175D
             btnLib.Click += (s, e) => new CommandLibraryForm(
                 adb => _txtCmd.Text = adb,
                 ftp => _cboPath.Text = ftp).Show(this);
+            _tip.SetToolTip(btnLib, "Open the saved-command library — click an entry to load it into adb shell or FTP path.");
             Controls.Add(btnLib);
 
             _out.Location = new Point(8, 370);
@@ -133,6 +137,12 @@ namespace HS175D
             _btnRead.Click += async (s, e) => await ReadFileAsync();
             _btnSave.Click += async (s, e) => await SaveFileAsync();
             _btnRun.Click  += async (s, e) => await RunAdbAsync();
+
+            _tip.SetToolTip(_btnRead, "Read the file at this path over FTP into the editor below.");
+            _tip.SetToolTip(_btnSave, "Write the editor's contents back to this path over FTP.");
+            _tip.SetToolTip(_btnRun, "Run this command over adb shell and show the output below.");
+            _tip.SetToolTip(_cboPath, "FTP file path on the drone (root FTP creds: HY819/1663819).");
+            _tip.SetToolTip(_txtCmd, "adb shell command to run.");
 
             Theme.Apply(this);
             _content.BackColor = Theme.Bg2; _content.ForeColor = Theme.Text;

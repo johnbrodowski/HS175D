@@ -50,8 +50,12 @@ namespace HS175D
             var btnProbe = Theme.Btn("Probe 1563 (raw)", 8, 32, 130);
             _status.AutoSize = false; _status.SetBounds(146, 36, 298, 18); _status.AutoEllipsis = true;
             var tip = new ToolTip();
+            tip.SetToolTip(btnPlay, "Start playing the drone's RTSP video stream.");
+            tip.SetToolTip(btnStop, "Stop playback.");
             tip.SetToolTip(btnSnap, "Snapshot → Pictures\\HS175D");
             tip.SetToolTip(_scaleMode, "Fit = letterbox (whole frame). Fill = crop to fill the box.");
+            tip.SetToolTip(_codec, "Which RTSP stream path to request (H.264 or H.265).");
+            tip.SetToolTip(btnProbe, "Probe the raw UDP-1563 video-transport candidate directly (bypasses RTSP).");
             bar.Controls.AddRange(new Control[] { btnPlay, btnStop, btnSnap, _codec, _scaleMode, btnProbe, _status });
 
             try

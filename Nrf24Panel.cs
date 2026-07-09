@@ -16,6 +16,7 @@ namespace HS175D
     public sealed partial class Nrf24Panel : UserControl
     {
         SerialPort? _port;
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public Nrf24Panel()
         {
@@ -44,6 +45,21 @@ namespace HS175D
                         "Confirm ARM", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     SendCmd('a', "ARM BURST");
             };
+            _btnAutoSeq.Click += (s, e) => RunAutoSequence();
+
+            _tip.SetToolTip(_btnRefresh, "Rescan available COM ports.");
+            _tip.SetToolTip(_btnConnect, "Open/close the serial connection to the ESP32 impersonator.");
+            _tip.SetToolTip(_btnColdStart, "Send 'c' — bind announce like a fresh remote. Power the drone on after, watch for RED blink = paired.");
+            _tip.SetToolTip(_btnBind, "Send 'b' — continuous bind sweep (ch 09/20/30/40) without taking over control yet.");
+            _tip.SetToolTip(_btnOptical, "Send 'o' — control/optical mode (byte6=0x40 held).");
+            _tip.SetToolTip(_btnNeutral, "Send 'n' — control/neutral (GPS-style) mode.");
+            _tip.SetToolTip(_btnPause, "Send 's' — pause/resume the streaming loop.");
+            _tip.SetToolTip(_btnArm, "Send 'a' — fires the ARM burst. Confirms props-off first; the drone WILL spin its motors.");
+            _tip.SetToolTip(_btnBruteForce, "Send 'x' — brute-force pairing address scan; watch the drone LED for RED on a candidate.");
+            _tip.SetToolTip(_btnRadioDetails, "Send '?' — dump the nRF24 radio config/details to the log below.");
+            _tip.SetToolTip(_btnAutoSeq, "Cold-start bind, then (after you confirm the RED blink) auto-switch to Optical mode. Arm stays a separate manual step.");
+            _tip.SetToolTip(_cboPort, "ESP32's COM port.");
+            _tip.SetToolTip(_cboBaud, "Serial baud rate — must match the .ino's Serial.begin().");
 
             RefreshPorts();
             Disposed += (s, e) => ClosePort();
@@ -81,6 +97,19 @@ namespace HS175D
             _port = null;
             SetStatus("Disconnected", Theme.Danger);
             if (_btnConnect.IsHandleCreated) _btnConnect.Text = "Connect";
+        }
+
+        void RunAutoSequence()
+        {
+            if (_port is not { IsOpen: true }) { Append("[err] not connected\r\n"); return; }
+            SendCmd('c', "COLD START (auto-sequence step 1/2)");
+            var result = MessageBox.Show(
+                "Cold-start bind announce is now streaming.\n\n" +
+                "Power on the drone now. Watch its LED — it blinks RED once paired to us.\n\n" +
+                "Click OK once you see the RED blink to switch to Optical control.\nClick Cancel to stop here.",
+                "Confirm bind", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+            if (result != DialogResult.OK) { Append("[auto-seq] stopped after cold start\r\n"); return; }
+            SendCmd('o', "OPTICAL (auto-sequence step 2/2)");
         }
 
         void SendCmd(char c, string label)

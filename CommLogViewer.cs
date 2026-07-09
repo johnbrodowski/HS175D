@@ -27,6 +27,7 @@ namespace HS175D
 
         readonly System.Windows.Forms.Timer _timer = new() { Interval = 1500 };
         readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public CommLogViewer()
         {
@@ -74,6 +75,11 @@ namespace HS175D
             _auto.Location = new Point(720, 10); _auto.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             var btnRefresh = new Button { Text = "Refresh", Location = new Point(772, 6), Size = new Size(74, 26), Anchor = AnchorStyles.Top | AnchorStyles.Right };
             var btnExport = new Button { Text = "Export…", Location = new Point(850, 6), Size = new Size(78, 26), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            _tip.SetToolTip(btnRefresh, "Reload the log from the CommLog SQLite database with the current filters.");
+            _tip.SetToolTip(btnExport, "Export the currently-filtered rows to a JSON file.");
+            _tip.SetToolTip(_auto, "Auto-refresh the log every 1.5s.");
+            _tip.SetToolTip(_txtSearch, "Filter rows by text (hex or decoded).");
+            _tip.SetToolTip(_limit, "Max rows to load.");
             bar.Controls.AddRange(new Control[] { lblT, _cboTransport, lblD, _cboDir, lblS, _txtSearch, lblL, _limit, _auto, btnRefresh, btnExport });
 
             _log.Columns.Add("Time", 92);
@@ -175,6 +181,8 @@ namespace HS175D
             _ptAuto.Location = new Point(220, 10);
             var btnRefresh = new Button { Text = "Refresh", Location = new Point(276, 6), Size = new Size(74, 26) };
             var lblHint = new Label { Text = "New-this-session types are highlighted.", AutoSize = true, Location = new Point(366, 11), ForeColor = Theme.Accent };
+            _tip.SetToolTip(btnRefresh, "Reload the packet-type catalog for the selected transport.");
+            _tip.SetToolTip(_ptAuto, "Auto-refresh the packet-type list every 1.5s.");
             bar.Controls.AddRange(new Control[] { lblT, _cboPtTransport, _ptAuto, btnRefresh, lblHint });
 
             _types.Columns.Add("Protocol", 80);
@@ -192,6 +200,7 @@ namespace HS175D
             _ptNote.Location = new Point(48, 4); _ptNote.Size = new Size(760, 23);
             _ptNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             var btnNote = new Button { Text = "Save note", Location = new Point(814, 3), Size = new Size(86, 25), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            _tip.SetToolTip(btnNote, "Save this note against the selected packet type — persists in the catalog.");
             notePanel.Controls.AddRange(new Control[] { lblN, _ptNote, btnNote });
 
             page.Controls.Add(_types);     // fill first

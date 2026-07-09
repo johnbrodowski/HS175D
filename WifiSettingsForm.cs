@@ -11,6 +11,7 @@ namespace HS175D
     {
         readonly string _ip;
         Button[] _actions = Array.Empty<Button>();
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public WifiSettingsForm(string ip)
         {
@@ -23,6 +24,13 @@ namespace HS175D
             _btnFactory.ForeColor = Color.Black;
 
             _actions = new[] { _btnRefresh, _btn24, _btn5, _btnMulti, _btnFactory };
+
+            _tip.SetToolTip(_btnRefresh, "Query the drone's current AP status over adb.");
+            _tip.SetToolTip(_btn24, "Switch the drone's SoftAP to 2.4 GHz (restarts hostapd — briefly drops WiFi).");
+            _tip.SetToolTip(_btn5, "Switch the drone's SoftAP to 5 GHz, the factory default band.");
+            _tip.SetToolTip(_btnMulti, "Turn off ap_isolate so more than one station can join the AP at once.");
+            _tip.SetToolTip(_btnFactory, "Restore the stock 5 GHz AP and drop the persistent 2.4 GHz override.");
+            _tip.SetToolTip(_persist, "Write the change to /netPrivate (mtd5) so it survives a reboot — otherwise it only applies to the running session.");
 
             _btnRefresh.Click += (s, e) => Run("Status", () => DroneWifi.Status(_ip), refreshAfter: false);
             _btn24.Click += (s, e) => Run("Set 2.4 GHz", () => DroneWifi.Set24G(_ip, _persist.Checked));

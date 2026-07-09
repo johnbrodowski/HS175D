@@ -25,6 +25,7 @@ namespace HS175D
         readonly Label _vThr = NewVal(), _vYaw = NewVal(), _vPitch = NewVal(), _vRoll = NewVal();
 
         readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
         bool _wasConnected;
         double _thrAcc;          // ratchet-mode accumulated throttle (0..255)
         const double ThrRate = 2.6;   // ratchet climb/descend per tick at full deflection
@@ -64,6 +65,12 @@ namespace HS175D
 
             var btnCenter = new Button { Text = "Center / Stop", Location = new Point(16, y + 8), Size = new Size(120, 28) };
             btnCenter.Click += (s, e) => { _enable.Checked = false; _center(); };
+            _tip.SetToolTip(btnCenter, "Disable the controller and immediately re-centre all sticks (throttle to 0).");
+            _tip.SetToolTip(_enable, "Master switch — pad only drives the sticks when this AND the main window's flight-commands checkbox are both on.");
+            _tip.SetToolTip(_deadzone, "Stick deadzone around center, as a % of full travel.");
+            _tip.SetToolTip(_expo, "Expo curve % — softens response near center for finer control.");
+            _tip.SetToolTip(_invertPitch, "Flip the pitch axis if forward/back feels reversed.");
+            _tip.SetToolTip(_throttleMode, "Centered = throttle springs back to hover on release. Ratchet = holds the last throttle value.");
             var hint = new Label
             {
                 AutoSize = true, Location = new Point(150, y + 14), ForeColor = Color.DimGray,

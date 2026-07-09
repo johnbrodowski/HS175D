@@ -75,6 +75,7 @@ namespace HS175D
         readonly StringBuilder _watchBuf = new();
         readonly Button _btnWatch = new() { Text = "Watch mode" };
         readonly Label _lblMode = new() { AutoSize = true, ForeColor = Color.DimGray, Text = "mode: —", Font = new Font("Segoe UI", 11F, FontStyle.Bold) };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public LiveDebug(string adb, string ip, Action<int>? setLogLevel = null)
         {
@@ -100,6 +101,8 @@ namespace HS175D
                 s.Enable.SetBounds(8, y + 2, 96, 20);
                 s.Cmd.SetBounds(108, y, ClientSize.Width - 116, 23);
                 s.Cmd.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                _tip.SetToolTip(s.Enable, $"Include the {s.Name} stream in Start All.");
+                _tip.SetToolTip(s.Cmd, "Editable adb-shell command for this source — tweak and re-Start if the drone's toolset differs.");
                 Controls.Add(s.Enable);
                 Controls.Add(s.Cmd);
                 y += 28;
@@ -168,6 +171,24 @@ namespace HS175D
             _btnGrabB.Click += (_, _) => Grab("optical");
             _btnDiff.Click  += (_, _) => DiffAB();
             _btnWatch.Click += (_, _) => ToggleWatch();
+
+            _tip.SetToolTip(_btnStart, "Start every enabled source stream over adb.");
+            _tip.SetToolTip(_btnStop, "Stop all running source streams.");
+            _tip.SetToolTip(_btnClear, "Clear the merged view and buffer.");
+            _tip.SetToolTip(_btnSave, "Save the current buffer to a file.");
+            _tip.SetToolTip(_filter, "Filter the merged view by text.");
+            _tip.SetToolTip(_pause, "Pause the live view (streams keep buffering).");
+            _tip.SetToolTip(_autoscroll, "Keep the view scrolled to the newest line.");
+            _tip.SetToolTip(_shell, "One-off adb shell command to run.");
+            _tip.SetToolTip(_btnRun, "Run the shell command above and show its output.");
+            _tip.SetToolTip(_btnRecon, "Quick recon sweep — a handful of useful read-only commands in one click.");
+            _tip.SetToolTip(_btnPull, "Pull key config files (hostapd.conf etc.) from the drone for inspection.");
+            _tip.SetToolTip(_btnGrabA, "Capture a raw ttyS1 hex sample while the drone is in GPS mode (capture A).");
+            _tip.SetToolTip(_btnGrabB, "Capture a raw ttyS1 hex sample while the drone is in Optical mode (capture B).");
+            _tip.SetToolTip(_btnDiff, "Diff capture A vs capture B to isolate the GPS↔optical mode-state bytes.");
+            _tip.SetToolTip(_numLog, "SET_HY_LOGLEVEL value to apply (5 = firmware frame-dump logging on).");
+            _tip.SetToolTip(_btnSetLog, "Apply the loglevel above over the live WiFi control connection (CMD 137).");
+            _tip.SetToolTip(_btnWatch, "Continuously parse ttyS1 and show the live GPS/Optical mode byte (0x8b[13]).");
             _filter.TextChanged += (_, _) => ReRender();
             _flush.Tick += FlushTick;
 

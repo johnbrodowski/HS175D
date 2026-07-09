@@ -169,6 +169,7 @@ namespace HS175D
         readonly Button _btnNew = new() { Text = "Clear" };
         readonly Button _btnDelete = new() { Text = "Delete" };
         readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public CommandLibraryForm(Action<string>? useAdb = null, Action<string>? useFtp = null)
         {
@@ -185,6 +186,9 @@ namespace HS175D
             _txtSearch.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _btnUse.Location = new Point(728, 7); _btnUse.Size = new Size(84, 25);
             _btnUse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _tip.SetToolTip(_cboCat, "Filter the list by category.");
+            _tip.SetToolTip(_txtSearch, "Filter by label/command/note text.");
+            _tip.SetToolTip(_btnUse, "Load the selected entry back into the adb/FTP box it came from (or copy to clipboard if opened standalone).");
 
             _list.Location = new Point(8, 40);
             _list.Size = new Size(804, 330);
@@ -218,6 +222,13 @@ namespace HS175D
             _btnNew.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _btnDelete.Location = new Point(716, ey + 29); _btnDelete.Size = new Size(96, 25);
             _btnDelete.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            _tip.SetToolTip(_edCat, "Category for the entry being edited (type a new one to create a category).");
+            _tip.SetToolTip(_edLabel, "Display label for this entry.");
+            _tip.SetToolTip(_edNote, "Optional note.");
+            _tip.SetToolTip(_edCommand, "The adb shell command or FTP path to save.");
+            _tip.SetToolTip(_btnSave, "Save this entry (updates it if it already exists) into the library.");
+            _tip.SetToolTip(_btnNew, "Clear the editor fields to start a new entry.");
+            _tip.SetToolTip(_btnDelete, "Delete the selected entry from the library.");
 
             _status.Location = new Point(8, ey + 62);
             _status.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;

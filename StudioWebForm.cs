@@ -14,6 +14,7 @@ namespace HS175D
         readonly TextBox _urls = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 10F) };
         readonly Button _btnCopy = new() { Text = "Copy first URL", Size = new Size(120, 26) };
         readonly Label _hint = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+        readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
         public StudioWebForm(Form1 form)
         {
@@ -35,6 +36,8 @@ namespace HS175D
             _hint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             Controls.AddRange(new Control[] { _btnToggle, _status, lblUrls, _urls, _btnCopy, _hint });
+            _tip.SetToolTip(_btnToggle, "Start/stop the LAN browser-cockpit server (HUD + control from a phone/headset browser).");
+            _tip.SetToolTip(_btnCopy, "Copy the first URL (with access token) to the clipboard.");
 
             _btnToggle.Click += (s, e) => Toggle();
             _btnCopy.Click += (s, e) =>

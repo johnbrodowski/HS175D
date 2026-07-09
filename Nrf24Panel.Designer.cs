@@ -18,6 +18,7 @@ namespace HS175D
         private System.Windows.Forms.Button _btnArm;
         private System.Windows.Forms.Button _btnBruteForce;
         private System.Windows.Forms.Button _btnRadioDetails;
+        private System.Windows.Forms.Button _btnAutoSeq;
         private System.Windows.Forms.Label _lblSafety;
         private System.Windows.Forms.TextBox _rx;
 
@@ -43,6 +44,7 @@ namespace HS175D
             this._btnArm = new System.Windows.Forms.Button();
             this._btnBruteForce = new System.Windows.Forms.Button();
             this._btnRadioDetails = new System.Windows.Forms.Button();
+            this._btnAutoSeq = new System.Windows.Forms.Button();
             this._lblSafety = new System.Windows.Forms.Label();
             this._rx = new System.Windows.Forms.TextBox();
             this._top.SuspendLayout();
@@ -63,6 +65,7 @@ namespace HS175D
             this._top.Controls.Add(this._btnArm);
             this._top.Controls.Add(this._btnBruteForce);
             this._top.Controls.Add(this._btnRadioDetails);
+            this._top.Controls.Add(this._btnAutoSeq);
             this._top.Controls.Add(this._lblSafety);
             this._top.Dock = System.Windows.Forms.DockStyle.Top;
             this._top.Height = 116;
@@ -182,6 +185,15 @@ namespace HS175D
             this._btnRadioDetails.TabIndex = 12;
             this._btnRadioDetails.Text = "Radio Details";
             this._btnRadioDetails.UseVisualStyleBackColor = true;
+            //
+            // _btnAutoSeq
+            //
+            this._btnAutoSeq.Location = new System.Drawing.Point(436, 74);
+            this._btnAutoSeq.Name = "_btnAutoSeq";
+            this._btnAutoSeq.Size = new System.Drawing.Size(146, 30);
+            this._btnAutoSeq.TabIndex = 14;
+            this._btnAutoSeq.Text = "Auto Sequence (c → o)";
+            this._btnAutoSeq.UseVisualStyleBackColor = true;
             //
             // _lblSafety
             //
