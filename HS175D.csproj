@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="9.0.0" />
+    <PackageReference Include="System.Management" Version="9.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.17" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" /> <!-- pin SQLite >=3.50.2, clears CVE-2025-6965/NU1903 -->
     <PackageReference Include="LibVLCSharp.WinForms" Version="3.8.2" />

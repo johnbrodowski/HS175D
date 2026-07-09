@@ -19,7 +19,8 @@
                 FF 00 00 00 00 20 00 00 01 33       (flag frame)
                 53 10 02 03 04 05 06 07 08 9F       (motor-idle / arm opcode)
 
-  Serial (115200):
+  Serial (115200) AND Bluetooth Classic SPP ("HS175D-ESP32", pair once in Windows —
+  it then shows up as a normal COM port, same as USB) both accept the same commands:
      n / g = stream NEUTRAL (idle, byte6=00)
      o     = stream OPTICAL (byte6=40 held)
      a     = fire the ARM burst once (then resume current neutral/optical stream)
@@ -32,8 +33,17 @@
 #include <SPI.h>
 #include "RF24.h"
 #include "printf.h"
+#include "BluetoothSerial.h"
+
+#if !defined(CONFIG_BT_ENABLED) || !defined(CONFIG_BLUEDROID_ENABLED)
+#error Bluetooth is not enabled in this build of the ESP32 Arduino core.
+#endif
 
 RF24 radio(4, 5);                 // CE=GPIO4, CSN=GPIO5
+BluetoothSerial SerialBT;         // Classic BT SPP — pairs like a headset, then shows up as a COM port
+
+// Print to both transports so status/feedback reaches whichever one you're actually using.
+void dlog(const String& s) { Serial.println(s); SerialBT.println(s); }
 
 // CONTROL address — CONFIRMED over the air 2026-07-03 (RXed live RC packets on reversed pipe).
 static const uint8_t LINK_ADDR[5] = { 0x2F, 0x6D, 0x23, 0x58, 0xA1 };
@@ -89,6 +99,11 @@ void configureRadio() {
 // send one 10-byte frame on the current hop channel, advance heartbeat
 void tx(const uint8_t* f) { radio.write(f, 10); }
 
+// Inter-packet gap PLUS a yield() — delayMicroseconds() busy-waits (no FreeRTOS yield), so a
+// continuous streaming/binding loop with none of these ever lets the idle-task watchdog run,
+// which panics and reboots the whole chip (killing USB + Bluetooth at once) after ~5s.
+void txDelay() { delayMicroseconds(PKT_US); yield(); }
+
 // Emulate one RC hop cycle streaming the current mode's frame.
 void streamHopCycle() {
   radio.openWritingPipe(LINK_ADDR);        // control goes to the CONTROL address
@@ -98,20 +113,20 @@ void streamHopCycle() {
       const uint8_t* f = opticalMode ? OPTICAL[hb] : NEUTRAL[hb];
       tx(f);
       hb ^= 1;
-      delayMicroseconds(PKT_US);
+      txDelay();
     }
   }
 }
 
 // Fire the discrete ARM burst across the hop set (precursor once, then flag/cmd pairs).
 void fireArmBurst() {
-  Serial.println("ARM burst -> drone (PROPS OFF!)");
-  for (uint8_t h = 0; h < N_HOP; h++) { radio.setChannel(HOP[h]); tx(ARM_PRE); delayMicroseconds(PKT_US); }
+  dlog("ARM burst -> drone (PROPS OFF!)");
+  for (uint8_t h = 0; h < N_HOP; h++) { radio.setChannel(HOP[h]); tx(ARM_PRE); txDelay(); }
   for (uint8_t rep = 0; rep < 6; rep++) {
     for (uint8_t h = 0; h < N_HOP; h++) {
       radio.setChannel(HOP[h]);
-      tx(ARM_FLAG); delayMicroseconds(PKT_US);
-      tx(ARM_CMD);  delayMicroseconds(PKT_US);
+      tx(ARM_FLAG); txDelay();
+      tx(ARM_CMD);  txDelay();
     }
   }
 }
@@ -133,7 +148,7 @@ static const uint8_t SCAN_CH[] = { 0x09,0x20,0x30,0x40, 0x19,0x29,0x39,0x49 };
 static const uint8_t N_SCAN_CH = sizeof(SCAN_CH);
 
 void bruteForce() {
-  Serial.println("\n=== BRUTE-FORCE pairing scan (auto-ack ON) — watch drone LED for RED ===");
+  dlog("\n=== BRUTE-FORCE pairing scan (auto-ack ON) — watch drone LED for RED ===");
   radio.setAutoAck(true);
   radio.setRetries(2, 5);
   for (uint8_t c = 0; c < N_CANDS; c++) {
@@ -147,13 +162,14 @@ void bruteForce() {
         if (radio.write(BIND_ANN, 10)) acks++;  tries++;
         if (radio.write(BIND_ALT, 10)) acks++;  tries++;
       }
+      yield();
     }
-    Serial.printf("-> ACKs %lu / %lu%s\n", (unsigned long)acks, (unsigned long)tries,
-                  acks ? "   <<< SOMETHING ACKED — likely the drone!" : "");
+    dlog("-> ACKs " + String(acks) + " / " + String(tries) +
+         (acks ? "   <<< SOMETHING ACKED — likely the drone!" : ""));
   }
   radio.setAutoAck(false);
   configureRadio();
-  Serial.println("=== scan done. If the LED flashed RED on a candidate, that's the bind address. ===");
+  dlog("=== scan done. If the LED flashed RED on a candidate, that's the bind address. ===");
 }
 
 // One pass of the bind sweep (ch 09/20/30/40). Called repeatedly while binding=true
@@ -162,24 +178,47 @@ void bindSweepOnce() {
   radio.openWritingPipe(BIND_ADDR);        // bind announce goes to the DEFAULT address
   for (uint8_t h = 0; h < N_BIND; h++) {
     radio.setChannel(BIND_HOP[h]);
-    radio.write(BIND_ALT, 10); delayMicroseconds(PKT_US);   // interspersed frame
-    radio.write(BIND_ANN, 10); delayMicroseconds(PKT_US);   // address announce
-    radio.write(BIND_ANN, 10); delayMicroseconds(PKT_US);
+    radio.write(BIND_ALT, 10); txDelay();   // interspersed frame
+    radio.write(BIND_ANN, 10); txDelay();   // address announce
+    radio.write(BIND_ANN, 10); txDelay();
   }
 }
 
 void setup() {
   Serial.begin(115200);
   while (!Serial) {}
+  SerialBT.begin("HS175D-ESP32");        // Classic BT SPP — pair once in Windows Bluetooth settings
   printf_begin();
-  if (!radio.begin()) { Serial.println("radio NOT responding - check 3V3/cap/GND/wiring"); while (1) {} }
+  if (!radio.begin()) { dlog("radio NOT responding - check 3V3/cap/GND/wiring"); while (1) {} }
   configureRadio();
   radio.printDetails();
-  Serial.println("\nHS175D impersonator (addr 2F 6D 23 58 A1).");
-  Serial.println("  COLD START (no RC): press 'c', THEN power the drone on. Watch for RED blink = paired to US.");
-  Serial.println("  After it pairs (back to green), press n/o/a to control.");
-  Serial.println("  c=COLD START(bind+control)  x=BRUTE-FORCE pair scan  b=bind-only  n/g=neutral  o=optical  a=ARM burst  s=pause");
-  Serial.println("  >>> PROPS OFF before 'a' <<<");
+  dlog("\nHS175D impersonator (addr 2F 6D 23 58 A1).");
+  dlog("  Bluetooth SPP: \"HS175D-ESP32\" — pair once, then it's a COM port same as USB.");
+  dlog("  COLD START (no RC): press 'c', THEN power the drone on. Watch for RED blink = paired to US.");
+  dlog("  After it pairs (back to green), press n/o/a to control.");
+  dlog("  c=COLD START(bind+control)  x=BRUTE-FORCE pair scan  b=bind-only  n/g=neutral  o=optical  a=ARM burst  s=pause");
+  dlog("  >>> PROPS OFF before 'a' <<<");
+}
+
+// Shared command dispatch — fed from either Serial (USB) or SerialBT (Bluetooth SPP),
+// so both transports accept the exact same single-char protocol.
+void handleCmd(char c) {
+  switch (c) {
+    case 'c': coldStart = true; binding = false; streaming = false;
+              dlog("-> COLD START (bind+control like a fresh remote). Now power the DRONE on; watch for RED blink = paired."); break;
+    case 'b': binding = true;  coldStart = false; streaming = false;
+              dlog("-> CONTINUOUS BIND (ch 09/20/30/40). Power drone on; when it links press n/o."); break;
+    case 'o': binding = false; coldStart = false; streaming = true; opticalMode = true;
+              dlog("-> CONTROL / OPTICAL (byte6=40 held)"); break;
+    case 'g':
+    case 'n': binding = false; coldStart = false; streaming = true; opticalMode = false;
+              dlog("-> CONTROL / NEUTRAL"); break;
+    case 'a': fireArmBurst(); break;
+    case 'x': coldStart = false; binding = false; streaming = false; bruteForce(); break;
+    case 's': streaming = !streaming; binding = false; coldStart = false; dlog(streaming ? "stream ON" : "stream OFF"); break;
+    case '?': radio.printDetails(); break;
+    default: break;
+  }
 }
 
 void loop() {
@@ -190,22 +229,6 @@ void loop() {
   else if (binding)   bindSweepOnce();     // continuous cold-start bind (drone can't miss it)
   else if (streaming) streamHopCycle();    // control stream
 
-  if (Serial.available()) {
-    switch (Serial.read()) {
-      case 'c': coldStart = true; binding = false; streaming = false;
-                Serial.println("-> COLD START (bind+control like a fresh remote). Now power the DRONE on; watch for RED blink = paired."); break;
-      case 'b': binding = true;  coldStart = false; streaming = false;
-                Serial.println("-> CONTINUOUS BIND (ch 09/20/30/40). Power drone on; when it links press n/o."); break;
-      case 'o': binding = false; coldStart = false; streaming = true; opticalMode = true;
-                Serial.println("-> CONTROL / OPTICAL (byte6=40 held)"); break;
-      case 'g':
-      case 'n': binding = false; coldStart = false; streaming = true; opticalMode = false;
-                Serial.println("-> CONTROL / NEUTRAL"); break;
-      case 'a': fireArmBurst(); break;
-      case 'x': coldStart = false; binding = false; streaming = false; bruteForce(); break;
-      case 's': streaming = !streaming; binding = false; coldStart = false; Serial.print("stream "); Serial.println(streaming?"ON":"OFF"); break;
-      case '?': radio.printDetails(); break;
-      default: break;
-    }
-  }
+  if (Serial.available())   handleCmd(Serial.read());
+  if (SerialBT.available()) handleCmd(SerialBT.read());
 }

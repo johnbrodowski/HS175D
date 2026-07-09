@@ -6,15 +6,6 @@ using System.Text;
 
 namespace HS175D
 {
-    /// <summary>One observed/recorded frame.</summary>
-    sealed class PacketRecord
-    {
-        public long Ms;            // Environment.TickCount64 at observation
-        public PacketDir Dir;
-        public string Proto = "";  // "UDP19798" | "UDP23333" | "TCP4646" | "INJECT"
-        public byte[] Data = Array.Empty<byte>();
-    }
-
     /// <summary>
     /// Reverse-engineering workbench. A single resizable, dark "mission-control" surface with tabs:
     ///   Monitor   — live colour-coded hex of all app↔drone traffic (taps Form1, read-only).
@@ -25,59 +16,55 @@ namespace HS175D
     /// Observation is non-invasive: Form1 raises a static PacketTap on its existing send/recv paths;
     /// nothing here changes the flight or telemetry logic.
     /// </summary>
-    public sealed class ReWorkbench : Form
+    public sealed partial class ReWorkbench : Form
     {
         readonly string _ip;
-        readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-
-        // monitor
-        readonly RichTextBox _mon = new()
-        { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, BackColor = Theme.Bg2, ForeColor = Theme.Text, Font = Theme.MonoSmall, BorderStyle = BorderStyle.None };
         readonly ConcurrentQueue<(Color c, string text)> _monQ = new();
         readonly System.Windows.Forms.Timer _flush = new() { Interval = 120 };
-        CheckBox _fTx = null!, _fRx = null!, _fHideStream = null!, _fHideSession = null!, _fPause = null!;
 
         // capture / replay
         readonly List<PacketRecord> _store = new();
         volatile bool _capturing;
         List<PacketRecord> _replay = new();
         CancellationTokenSource? _replayCts;
-        Label _capLbl = null!, _replayLbl = null!;
 
         // telemetry
-        Label _tModel = null!, _tFw = null!, _tSats = null!, _tFix = null!, _tGps = null!, _tRaw = null!;
-        Label _tBattery = null!, _tAlt = null!, _tMotors = null!, _tState = null!;
-        ListBox _subList = null!;
         readonly Dictionary<byte, (int count, int len, string hex)> _subSeen = new();
         long _lastSubRefresh;
 
         // injector socket (independent of Form1's bound :9961)
         UdpClient? _inj;
+        System.Threading.CancellationTokenSource? _rampCts;
 
         readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
+
+        // Parameterless constructor exists ONLY so the WinForms Designer can instantiate and render
+        // the form at design time. The application always uses ReWorkbench(string). It must do
+        // nothing but InitializeComponent — no Theme/socket/DebugBus work that would fail at design time.
+        public ReWorkbench() { _ip = "192.168.100.1"; InitializeComponent(); }
 
         public ReWorkbench(string droneIp)
         {
             _ip = string.IsNullOrWhiteSpace(droneIp) ? "192.168.100.1" : droneIp.Trim();
 
-            Text = "HS175D — RE Workbench";
-            ClientSize = new Size(1040, 720);
-            MinimumSize = new Size(720, 480);
-            Font = new Font("Segoe UI", 9F);
-            BackColor = Theme.Bg0;
+            InitializeComponent();
 
-            _tabs.TabPages.Add(BuildVideoTab());
-            _tabs.TabPages.Add(BuildMonitorTab());
-            _tabs.TabPages.Add(BuildInjectTab());
-            _tabs.TabPages.Add(BuildRampTab());
-            _tabs.TabPages.Add(BuildGpsTab());
-            _tabs.TabPages.Add(BuildReplayTab());
-            _tabs.TabPages.Add(BuildTelemetryTab());
-            _tabs.TabPages.Add(BuildEsp32Tab());
-            _tabs.TabPages.Add(BuildNrf24Tab());
-            Controls.Add(_tabs);   // Dock.Fill — must be added BEFORE the top bar for correct docking
-            BuildToolbar();         // Dock.Top
+            // Custom panels live OUTSIDE the Designer file (VideoPanel needs LibVLC + the drone IP,
+            // which don't exist at design time) — added here at runtime, the same way Form1 fills its
+            // video panel in OnLoad. This is what lets the Designer open the form.
+            _tabVideo.Controls.Add(new VideoPanel(_ip));
+            _tabEsp32.Controls.Add(new Esp32Panel());
+            _tabNrf24.Controls.Add(new Nrf24Panel());
+
+            Theme.Apply(this);
             Theme.StyleTabs(_tabs);
+
+            // runtime values the Designer can't know statically
+            _lblSub.Text = $"drone {_ip}";
+            _injIp.Text = _ip;
+
+            AddTooltips();
+            _capRefreshTimer.Start();
 
             _flush.Tick += (s, e) => FlushMonitor();
             _flush.Start();
@@ -112,73 +99,102 @@ namespace HS175D
             };
         }
 
-        // ============================================================ toolbar
-        void BuildToolbar()
+        void AddTooltips()
         {
-            var bar = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Theme.Bg1 };
-            var title = Theme.Lbl("◢ MISSION CONTROL", 10, 9, Theme.Accent);
-            title.Font = new Font("Consolas", 10F, FontStyle.Bold);
-            var sub = Theme.Lbl($"drone {_ip}", 180, 11, Theme.Muted);
-            var btnConsole = Theme.Btn("Drone Console (FTP/adb)", 0, 4, 180);
-            btnConsole.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnConsole.Location = new Point(ClientSize.Width - 188, 4);
-            btnConsole.Click += (s, e) => new DroneConsole(_ip).Show(this);
-            _tip.SetToolTip(btnConsole, "Open the Drone Console — FTP file browse + adb root shell.");
+            _tip.SetToolTip(_btnConsole, "Open the Drone Console — FTP file browse + adb root shell.");
+            _tip.SetToolTip(_btnSwd, "One-click OpenOCD session that continuously rewrites the optical-mode SRAM flags — holds RC-free/GPS-free control open. Click again to release the probe.");
+            _tip.SetToolTip(_btnWifi, "Open the drone's SoftAP control — band switch, multi-station, factory restore.");
 
-            // One-click SWD optical-mode hold (single non-halting OpenOCD session; see SwdHold.cs).
-            var btnSwd = Theme.Btn("SWD: Hold Optical ▷", 0, 4, 184);
-            btnSwd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnSwd.Location = new Point(ClientSize.Width - 380, 4);
-            var swdBg = btnSwd.BackColor;
-            btnSwd.Click += (s, e) =>
-            {
-                Action<string> log = m => _monQ.Enqueue((Theme.Accent, $"{DateTime.Now:HH:mm:ss.fff}  SWD  {m}\n"));
-                if (SwdHold.Running) { SwdHold.Stop(log); btnSwd.Text = "SWD: Hold Optical ▷"; btnSwd.BackColor = swdBg; }
-                else if (SwdHold.Start(log)) { btnSwd.Text = "SWD: HOLDING ■ (release)"; btnSwd.BackColor = Theme.Warn; }
-            };
-            _tip.SetToolTip(btnSwd, "One-click OpenOCD session that continuously rewrites the optical-mode SRAM flags — holds RC-free/GPS-free control open. Click again to release the probe.");
-
-            var btnWifi = Theme.Btn("WiFi", 0, 4, 70);
-            btnWifi.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnWifi.Location = new Point(ClientSize.Width - 458, 4);
-            btnWifi.Click += (s, e) => new WifiSettingsForm(_ip).Show(this);
-            _tip.SetToolTip(btnWifi, "Open the drone's SoftAP control — band switch, multi-station, factory restore.");
-
-            bar.Resize += (s, e) => { btnConsole.Left = bar.Width - 188; btnSwd.Left = bar.Width - 380; btnWifi.Left = bar.Width - 458; };
-            bar.Controls.AddRange(new Control[] { title, sub, btnConsole, btnSwd, btnWifi });
-            Controls.Add(bar);
-        }
-
-        // ============================================================ monitor
-        TabPage BuildMonitorTab()
-        {
-            var page = new TabPage("Monitor") { BackColor = Theme.Bg1 };
-            var top = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = Theme.Bg1 };
-
-            _fTx = Chk("TX", 10, true);
-            _fRx = Chk("RX", 58, true);
-            _fHideStream = Chk("hide stick/ping", 110, false);
-            _fHideSession = Chk("hide 23333", 240, false);
-            _fPause = Chk("pause", 350, false);
-            var btnClear = Theme.Btn("Clear", 430, 6, 70, 24);
-            btnClear.Click += (s, e) => { _mon.Clear(); while (_monQ.TryDequeue(out _)) { } };
-            _tip.SetToolTip(btnClear, "Clear the monitor pane.");
+            _tip.SetToolTip(_btnMonClear, "Clear the monitor pane.");
             _tip.SetToolTip(_fTx, "Show outgoing (TX) frames.");
             _tip.SetToolTip(_fRx, "Show incoming (RX) frames.");
             _tip.SetToolTip(_fHideStream, "Hide the repetitive stick/ping frames to reduce noise.");
             _tip.SetToolTip(_fHideSession, "Hide the 23333 keepalive session frames.");
             _tip.SetToolTip(_fPause, "Pause the live scroll (frames keep queuing, just not drawn).");
-            var legend = Theme.Lbl("48/68 ctrl   58 telem   52 session   88 gimbal   tcp json", 520, 10, Theme.Muted);
-            legend.Font = Theme.MonoSmall;
-            top.Controls.AddRange(new Control[] { _fTx, _fRx, _fHideStream, _fHideSession, _fPause, btnClear, legend });
 
-            page.Controls.Add(_mon);
-            page.Controls.Add(top);
-            return page;
+            _tip.SetToolTip(_btnInjXor, "Recompute and append the checksum byte (per the checksum dropdown) to the current hex.");
+            _tip.SetToolTip(_btnInjWrap, "Wrap the current inner bytes in the 48 00 04 frame header.");
+            _tip.SetToolTip(_btnInjStick, "Pack the four stick values above into a wrapped, checksummed stick frame.");
+            _tip.SetToolTip(_btnInjSend, "Send the hex bytes above to Target:port, 'count' times, and show any reply.");
+
+            _tip.SetToolTip(_btnRamp, "Ramp throttle start→target→back to 128 over the main window's live control loop. Requires Connect + arm + 23333 ON.");
+            _tip.SetToolTip(_btnRampStop, "Cancel a running ramp and drop the control loop back to floor/neutral.");
+
+            _tip.SetToolTip(_btnGpsBuild, "Pack the mode/coords/alt/speed/radius fields above into a wire-format hex frame.");
+            _tip.SetToolTip(_btnGpsSend, "Send the hex frame (building it first if the box is empty) as a waypoint/orbit command — UNVERIFIED.");
+
+            _tip.SetToolTip(_btnCapStart, "Clear the buffer and start capturing live TX/RX frames.");
+            _tip.SetToolTip(_btnCapStop, "Stop capturing.");
+            _tip.SetToolTip(_btnCapSave, "Save the captured buffer to a file.");
+            _tip.SetToolTip(_btnCapLoad, "Load a previously-saved capture file for replay.");
+            _tip.SetToolTip(_btnReplayGo, "Replay the loaded capture back to the drone at the chosen speed multiplier.");
+            _tip.SetToolTip(_btnReplayStop, "Cancel a running replay.");
+            _tip.SetToolTip(_numReplayRate, "Replay speed multiplier.");
+            _tip.SetToolTip(_chkTxOnly, "Only replay TX (outgoing) frames, skipping recorded RX.");
         }
 
-        CheckBox Chk(string text, int x, bool on) => new()
-        { Text = text, Location = new Point(x, 9), AutoSize = true, Checked = on, ForeColor = Theme.Text, BackColor = Theme.Bg1 };
+        // ============================================================ event handlers
+        void BarToolbar_Resize(object? sender, EventArgs e)
+        {
+            _btnConsole.Left = _barToolbar.Width - 188;
+            _btnSwd.Left = _barToolbar.Width - 380;
+            _btnWifi.Left = _barToolbar.Width - 458;
+        }
+
+        void BtnConsole_Click(object? sender, EventArgs e) => new DroneConsole(_ip).Show(this);
+
+        void BtnSwd_Click(object? sender, EventArgs e)
+        {
+            Action<string> log = m => _monQ.Enqueue((Theme.Accent, $"{DateTime.Now:HH:mm:ss.fff}  SWD  {m}\n"));
+            if (SwdHold.Running) { SwdHold.Stop(log); _btnSwd.Text = "SWD: Hold Optical ▷"; _btnSwd.BackColor = Theme.Bg2; }
+            else if (SwdHold.Start(log)) { _btnSwd.Text = "SWD: HOLDING ■ (release)"; _btnSwd.BackColor = Theme.Warn; }
+        }
+
+        void BtnWifi_Click(object? sender, EventArgs e) => new WifiSettingsForm(_ip).Show(this);
+
+        void BtnMonClear_Click(object? sender, EventArgs e) { _mon.Clear(); while (_monQ.TryDequeue(out _)) { } }
+
+        void BtnInjXor_Click(object? sender, EventArgs e)
+        {
+            var b = ParseHex(_injHex.Text);
+            _injHex.Text = _injCksum.SelectedIndex switch
+            {
+                0 => Hex(WithXor(b)),       // XOR inner[1..n-1)
+                1 => Hex(WithAdditive(b)),  // additive sum (MCU/optical-flow family)
+                _ => Hex(b),                // None
+            };
+        }
+
+        void BtnInjWrap_Click(object? sender, EventArgs e) { var b = ParseHex(_injHex.Text); _injHex.Text = Hex(Wrap48(b)); }
+
+        void BtnInjStick_Click(object? sender, EventArgs e)
+        {
+            byte[] inner = { 0x68, 0x01, 0x0d, (byte)_injR.Value, (byte)_injP.Value, (byte)_injT.Value, (byte)_injY.Value,
+                             0x20, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            _injHex.Text = Hex(Wrap48(WithXor(inner)));
+            _injCksum.SelectedIndex = 0;
+        }
+
+        void BtnInjSend_Click(object? sender, EventArgs e) => SendInject();
+
+        void BtnRamp_Click(object? sender, EventArgs e) => StartRamp();
+
+        void BtnRampStop_Click(object? sender, EventArgs e)
+        {
+            try { DebugBus.Dispatch("throttle.ramp.stop"); _rStatus.AppendText("  STOP sent (control loop → floor)\r\n"); }
+            catch (Exception ex) { _rStatus.AppendText("  error: " + ex.Message + "\r\n"); }
+        }
+
+        void BtnGpsBuild_Click(object? sender, EventArgs e) => _gHex.Text = Hex(BuildGpsFrame());
+        void BtnGpsSend_Click(object? sender, EventArgs e) => SendGps();
+
+        void BtnCapStart_Click(object? sender, EventArgs e) { lock (_store) _store.Clear(); _capturing = true; UpdateCapLbl(); }
+        void BtnCapStop_Click(object? sender, EventArgs e) { _capturing = false; UpdateCapLbl(); }
+        void BtnCapSave_Click(object? sender, EventArgs e) => SaveBuffer();
+        void BtnCapLoad_Click(object? sender, EventArgs e) => LoadReplay();
+        void BtnReplayGo_Click(object? sender, EventArgs e) => StartReplay((int)_numReplayRate.Value, _chkTxOnly.Checked);
+        void BtnReplayStop_Click(object? sender, EventArgs e) => _replayCts?.Cancel();
+        void CapRefreshTimer_Tick(object? sender, EventArgs e) { if (_capturing) UpdateCapLbl(); }
 
         void OnTap(PacketDir dir, string proto, byte[] data)
         {
@@ -244,86 +260,6 @@ namespace HS175D
             _mon.AppendText(text);
         }
 
-        // ============================================================ inject
-        TextBox _injHex = null!, _injIp = null!, _injPort = null!, _injReply = null!;
-        NumericUpDown _injR = null!, _injP = null!, _injT = null!, _injY = null!, _injCount = null!;
-        ComboBox _injCksum = null!;
-
-        TabPage BuildInjectTab()
-        {
-            var page = new TabPage("Inject") { BackColor = Theme.Bg1 };
-            var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg1, Padding = new Padding(12) };
-
-            p.Controls.Add(Theme.Lbl("Target", 12, 14, Theme.Accent));
-            _injIp = Theme.Mono_(false, false); _injIp.SetBounds(70, 11, 130, 23); _injIp.Text = _ip;
-            p.Controls.Add(Theme.Lbl("port", 210, 14)); _injPort = Theme.Mono_(false, false); _injPort.SetBounds(244, 11, 60, 23); _injPort.Text = "19798";
-            p.Controls.Add(_injIp); p.Controls.Add(_injPort);
-            p.Controls.Add(Theme.Lbl("checksum", 320, 14));
-            _injCksum = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Bg2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
-            _injCksum.SetBounds(390, 11, 170, 23);
-            _injCksum.Items.AddRange(new object[] { "XOR inner[1..n-1)", "Additive sum", "None" });
-            _injCksum.SelectedIndex = 0;
-            p.Controls.Add(_injCksum);
-
-            p.Controls.Add(Theme.Lbl("Wire bytes (hex) — sent literally; use the builders below to prepare it:", 12, 48, Theme.Muted));
-            _injHex = Theme.Mono_(false); _injHex.SetBounds(12, 70, 720, 90);
-            _injHex.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _injHex.Text = "48 00 04 11 68 01 0d 80 80 00 80 20 18 00 00 00 00 00 00 00 34";
-            p.Controls.Add(_injHex);
-
-            // transforms
-            var bXs = Theme.Btn("Append checksum", 12, 168, 130);
-            bXs.Click += (s, e) =>
-            {
-                var b = ParseHex(_injHex.Text);
-                _injHex.Text = _injCksum.SelectedIndex switch
-                {
-                    0 => Hex(WithXor(b)),       // XOR inner[1..n-1)
-                    1 => Hex(WithAdditive(b)),  // additive sum (MCU/optical-flow family)
-                    _ => Hex(b),                // None
-                };
-            };
-            var bWrap = Theme.Btn("Wrap 48 00 04", 148, 168, 120);
-            bWrap.Click += (s, e) => { var b = ParseHex(_injHex.Text); _injHex.Text = Hex(Wrap48(b)); };
-            _tip.SetToolTip(bXs, "Recompute and append the checksum byte (per the checksum dropdown) to the current hex.");
-            _tip.SetToolTip(bWrap, "Wrap the current inner bytes in the 48 00 04 frame header.");
-            p.Controls.AddRange(new Control[] { bXs, bWrap });
-
-            // stick builder
-            p.Controls.Add(Theme.Lbl("Stick builder (roll / pitch / throttle / yaw, 0–255 — all self-center at 128; throttle >128 climb, <128 descend):", 12, 206, Theme.Accent));
-            _injR = Num(12, 228); _injP = Num(78, 228); _injT = Num(144, 228); _injY = Num(210, 228);
-            // all four axes self-center at 128 (altitude/attitude-hold model). throttle 128 = idle/hold, >128 climbs, <128 descends.
-            _injR.Value = 128; _injP.Value = 128; _injT.Value = 128; _injY.Value = 128;
-            var bStick = Theme.Btn("Build stick → hex", 280, 227, 140);
-            bStick.Click += (s, e) =>
-            {
-                byte[] inner = { 0x68, 0x01, 0x0d, (byte)_injR.Value, (byte)_injP.Value, (byte)_injT.Value, (byte)_injY.Value,
-                                 0x20, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-                _injHex.Text = Hex(Wrap48(WithXor(inner)));
-                _injCksum.SelectedIndex = 0;
-            };
-            _tip.SetToolTip(bStick, "Pack the four stick values above into a wrapped, checksummed stick frame.");
-            p.Controls.AddRange(new Control[] { _injR, _injP, _injT, _injY, bStick });
-
-            // send
-            p.Controls.Add(Theme.Lbl("count", 12, 268)); _injCount = Num(58, 265); _injCount.Minimum = 1; _injCount.Maximum = 1000; _injCount.Value = 1;
-            var bSend = Theme.AccentBtn("▶ SEND", 130, 264, 110, 28);
-            bSend.Click += (s, e) => SendInject();
-            _tip.SetToolTip(bSend, "Send the hex bytes above to Target:port, 'count' times, and show any reply.");
-            p.Controls.AddRange(new Control[] { bSend });
-
-            p.Controls.Add(Theme.Lbl("Reply (≤500 ms; note: drone telemetry usually returns to the app's :9961, not here):", 12, 304, Theme.Muted));
-            _injReply = Theme.Mono_(true); _injReply.SetBounds(12, 326, 720, 90);
-            _injReply.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(_injReply);
-
-            page.Controls.Add(p);
-            return page;
-        }
-
-        NumericUpDown Num(int x, int y) => new()
-        { Location = new Point(x, y), Size = new Size(60, 23), Minimum = 0, Maximum = 255, BackColor = Theme.Bg2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Hexadecimal = false };
-
         async void SendInject()
         {
             byte[] bytes;
@@ -349,53 +285,6 @@ namespace HS175D
                 catch (SocketException) { _injReply.Text = "(no reply)"; }
             }
             catch (Exception ex) { _injReply.Text = "send failed: " + ex.Message; }
-        }
-
-        // ============================================================ throttle ramp
-        NumericUpDown _rStart = null!, _rTarget = null!, _rStep = null!, _rDelay = null!, _rPerStep = null!, _rHold = null!;
-        TextBox _rStatus = null!;
-        System.Threading.CancellationTokenSource? _rampCts;
-
-        TabPage BuildRampTab()
-        {
-            var page = new TabPage("Ramp") { BackColor = Theme.Bg1 };
-            var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg1, Padding = new Padding(12) };
-
-            p.Controls.Add(Theme.Lbl("Throttle ramp — drives the main window's single control loop (one coherent stream: 23333 keepalive + :9961 source).", 12, 10, Theme.Muted));
-            p.Controls.Add(Theme.Lbl("Requires Connect + Enable flight commands (arm) + 23333 session ON. step=255 ⇒ jump; step=1 ⇒ full ramp; delayMs = ms between steps. frames/step unused here. Sweeps 128→target→back to 128, then broadcasts 128 (stick center / idle).", 12, 30, Theme.Warn));
-
-            int y = 64;
-            p.Controls.Add(Theme.Lbl("start", 12, y));   _rStart = Num(60, y - 3);  _rStart.Value = 128;
-            p.Controls.Add(Theme.Lbl("target", 140, y)); _rTarget = Num(190, y - 3); _rTarget.Value = 200;
-            p.Controls.Add(Theme.Lbl("step", 270, y));   _rStep = Num(315, y - 3);  _rStep.Minimum = 1; _rStep.Value = 5;
-
-            y = 100;
-            p.Controls.Add(Theme.Lbl("step delay ms", 12, y)); _rDelay = Num(110, y - 3); _rDelay.Maximum = 5000; _rDelay.Value = 50;
-            p.Controls.Add(Theme.Lbl("frames/step", 190, y)); _rPerStep = Num(280, y - 3); _rPerStep.Minimum = 1; _rPerStep.Maximum = 50; _rPerStep.Value = 1;
-
-            y = 136;
-            p.Controls.Add(Theme.Lbl("hold target (s)", 12, y)); _rHold = Num(110, y - 3); _rHold.Maximum = 120; _rHold.Value = 3;
-
-            p.Controls.AddRange(new Control[] { _rStart, _rTarget, _rStep, _rDelay, _rPerStep, _rHold });
-
-            var bRamp = Theme.AccentBtn("▶ RAMP", 12, 176, 110, 28);
-            bRamp.Click += (s, e) => StartRamp();
-            _tip.SetToolTip(bRamp, "Ramp throttle start→target→back to 128 over the main window's live control loop. Requires Connect + arm + 23333 ON.");
-            var bStop = Theme.Btn("■ STOP", 132, 176, 90);
-            bStop.Click += (s, e) =>
-            {
-                try { DebugBus.Dispatch("throttle.ramp.stop"); _rStatus.AppendText("  STOP sent (control loop → floor)\r\n"); }
-                catch (Exception ex) { _rStatus.AppendText("  error: " + ex.Message + "\r\n"); }
-            };
-            _tip.SetToolTip(bStop, "Cancel a running ramp and drop the control loop back to floor/neutral.");
-            p.Controls.AddRange(new Control[] { bRamp, bStop });
-
-            _rStatus = Theme.Mono_(true); _rStatus.SetBounds(12, 216, 720, 200);
-            _rStatus.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(_rStatus);
-
-            page.Controls.Add(p);
-            return page;
         }
 
         // throttle-only stick frame (roll/pitch/yaw centred at 128), reusing the 68-family XOR + 48-wrapper
@@ -471,66 +360,6 @@ namespace HS175D
             finally { cts.Dispose(); _rampCts = null; }
         }
 
-        // ============================================================ gps / autonomous
-        TextBox _gLat = null!, _gLon = null!, _gAlt = null!, _gSpeed = null!, _gRadius = null!, _gCmdId = null!, _gHex = null!, _gReply = null!;
-        ComboBox _gMode = null!;
-
-        TabPage BuildGpsTab()
-        {
-            var page = new TabPage("GPS") { BackColor = Theme.Bg1 };
-            var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg1, Padding = new Padding(12) };
-
-            p.Controls.Add(Theme.Lbl("Autonomous GPS frame builder — coords deg×1e7, radius m×10 (PROTOCOL.md §8 #6).", 12, 10, Theme.Muted));
-            p.Controls.Add(Theme.Lbl("⚠ UNVERIFIED native packing — build, then diff against a real phone tap-to-fly/orbit capture.", 12, 30, Theme.Warn));
-
-            p.Controls.Add(Theme.Lbl("mode", 12, 62));
-            _gMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Bg2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
-            _gMode.SetBounds(60, 59, 160, 23);
-            _gMode.Items.AddRange(new object[] { "Waypoint (tap-to-fly)", "Orbit (circle-fly)" });
-            _gMode.SelectedIndex = 0;
-            p.Controls.Add(_gMode);
-            p.Controls.Add(Theme.Lbl("inner cmd id (hex)", 240, 62));
-            _gCmdId = Field("0x?", 360, 59, 50); _gCmdId.Text = "20";
-            p.Controls.Add(_gCmdId);
-
-            _gLat = Field("lat", 60, 92, 130); _gLat.Text = "0.0000000";
-            _gLon = Field("lon", 250, 92, 130); _gLon.Text = "0.0000000";
-            p.Controls.Add(Theme.Lbl("lat", 12, 95)); p.Controls.Add(Theme.Lbl("lon", 202, 95));
-            p.Controls.AddRange(new Control[] { _gLat, _gLon });
-
-            _gAlt = Field("alt", 60, 122, 70); _gAlt.Text = "10";
-            _gSpeed = Field("spd", 200, 122, 70); _gSpeed.Text = "5";
-            _gRadius = Field("rad", 350, 122, 70); _gRadius.Text = "10";
-            p.Controls.Add(Theme.Lbl("alt m", 12, 125)); p.Controls.Add(Theme.Lbl("speed", 150, 125)); p.Controls.Add(Theme.Lbl("radius m", 300, 125));
-            p.Controls.AddRange(new Control[] { _gAlt, _gSpeed, _gRadius });
-
-            var bBuild = Theme.Btn("Build → hex", 12, 156, 110);
-            bBuild.Click += (s, e) => _gHex.Text = Hex(BuildGpsFrame());
-            _tip.SetToolTip(bBuild, "Pack the mode/coords/alt/speed/radius fields above into a wire-format hex frame.");
-            var bSendG = Theme.AccentBtn("▶ SEND", 130, 154, 110, 28);
-            bSendG.Click += (s, e) => SendGps();
-            _tip.SetToolTip(bSendG, "Send the hex frame (building it first if the box is empty) as a waypoint/orbit command — UNVERIFIED.");
-            p.Controls.AddRange(new Control[] { bBuild, bSendG });
-
-            p.Controls.Add(Theme.Lbl("Wire bytes (hex):", 12, 192, Theme.Muted));
-            _gHex = Theme.Mono_(false); _gHex.SetBounds(12, 212, 720, 70);
-            _gHex.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(_gHex);
-            _gReply = Theme.Mono_(true); _gReply.SetBounds(12, 290, 720, 70);
-            _gReply.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(_gReply);
-
-            page.Controls.Add(p);
-            return page;
-        }
-
-        TextBox Field(string _, int x, int y, int w)
-        {
-            var t = Theme.Mono_(false, false);
-            t.SetBounds(x, y, w, 23);
-            return t;
-        }
-
         byte[] BuildGpsFrame()
         {
             bool orbit = _gMode.SelectedIndex == 1;
@@ -569,51 +398,6 @@ namespace HS175D
         }
 
         static double ParseD(string s) => double.TryParse(s.Trim(), System.Globalization.NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : 0;
-
-        // ============================================================ replay
-        TabPage BuildReplayTab()
-        {
-            var page = new TabPage("Replay") { BackColor = Theme.Bg1 };
-            var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg1, Padding = new Padding(12) };
-
-            p.Controls.Add(Theme.Lbl("Capture the live stream, save it, and replay it back to the drone.", 12, 12, Theme.Muted));
-
-            var bStart = Theme.Btn("● Start capture", 12, 40, 120);
-            var bStop = Theme.Btn("■ Stop", 138, 40, 80);
-            _capLbl = Theme.Lbl("0 frames buffered", 230, 45, Theme.Accent);
-            bStart.Click += (s, e) => { lock (_store) _store.Clear(); _capturing = true; UpdateCapLbl(); };
-            bStop.Click += (s, e) => { _capturing = false; UpdateCapLbl(); };
-            _tip.SetToolTip(bStart, "Clear the buffer and start capturing live TX/RX frames.");
-            _tip.SetToolTip(bStop, "Stop capturing.");
-
-            var bSave = Theme.Btn("Save buffer…", 12, 76, 120);
-            var bLoad = Theme.Btn("Load file…", 138, 76, 100);
-            bSave.Click += (s, e) => SaveBuffer();
-            bLoad.Click += (s, e) => LoadReplay();
-            _tip.SetToolTip(bSave, "Save the captured buffer to a file.");
-            _tip.SetToolTip(bLoad, "Load a previously-saved capture file for replay.");
-            _replayLbl = Theme.Lbl("no replay loaded", 250, 81, Theme.Muted);
-
-            p.Controls.Add(Theme.Lbl("speed ×", 12, 120)); var rate = Num(70, 117); rate.Minimum = 1; rate.Maximum = 20; rate.Value = 1;
-            var txOnly = new CheckBox { Text = "TX frames only", Location = new Point(140, 119), AutoSize = true, Checked = true, ForeColor = Theme.Text, BackColor = Theme.Bg1 };
-            var bReplay = Theme.AccentBtn("▶ REPLAY", 280, 115, 110, 28);
-            var bStopR = Theme.Btn("Stop", 396, 116, 70, 26);
-            bReplay.Click += (s, e) => StartReplay((int)rate.Value, txOnly.Checked);
-            bStopR.Click += (s, e) => _replayCts?.Cancel();
-            _tip.SetToolTip(bReplay, "Replay the loaded capture back to the drone at the chosen speed multiplier.");
-            _tip.SetToolTip(bStopR, "Cancel a running replay.");
-            _tip.SetToolTip(rate, "Replay speed multiplier.");
-            _tip.SetToolTip(txOnly, "Only replay TX (outgoing) frames, skipping recorded RX.");
-
-            p.Controls.AddRange(new Control[] { bStart, bStop, _capLbl, bSave, bLoad, _replayLbl, rate, txOnly, bReplay, bStopR });
-            page.Controls.Add(p);
-
-            var t = new System.Windows.Forms.Timer { Interval = 400 };
-            t.Tick += (s, e) => { if (_capturing) UpdateCapLbl(); };
-            t.Start();
-            page.Disposed += (s, e) => t.Dispose();
-            return page;
-        }
 
         void UpdateCapLbl()
         {
@@ -695,54 +479,6 @@ namespace HS175D
 
         void SetReplayLbl(string t) { try { BeginInvoke(() => _replayLbl.Text = t); } catch { } }
 
-        // ============================================================ telemetry
-        TabPage BuildTelemetryTab()
-        {
-            var page = new TabPage("Telemetry") { BackColor = Theme.Bg1 };
-            var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg1, Padding = new Padding(16) };
-
-            int y = 20;
-            _tModel = Big("MODEL", ref y, p);
-            _tSats = Big("SATELLITES", ref y, p);
-            _tFix = Big("GPS FIX", ref y, p);
-            _tGps = Big("POSITION", ref y, p);
-            // From sibling FlyReceiveInfo — carrier 58xx subtype/offset not yet known for our drone:
-            _tBattery = Big("BATTERY", ref y, p, hint: true);
-            _tAlt = Big("ALTITUDE", ref y, p, hint: true);
-            _tMotors = Big("MOTORS", ref y, p, hint: true);
-            _tState = Big("FLIGHT STATE", ref y, p, hint: true);
-            _tRaw = Big("LAST 58xx", ref y, p);
-            _tFw = _tRaw; // firmware not in 58xx; alias so it's never null
-            p.Controls.Add(Theme.Lbl("Live 58xx telemetry (drone → :9961). battery/altitude/motors await offset mapping — use the subtype list →", 18, y + 8, Theme.Muted));
-
-            // 58xx subtype hunter — every distinct subtype seen, with count/len/last bytes, so the
-            // battery/altitude/motorRunning carriers (named in sibling FlyReceiveInfo) can be located.
-            p.Controls.Add(Theme.Lbl("58xx SUBTYPES SEEN", 470, 18, Theme.Accent));
-            _subList = new ListBox
-            {
-                Location = new Point(470, 40), Size = new Size(420, 360),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-                BackColor = Theme.Bg2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle,
-                Font = Theme.MonoSmall, IntegralHeight = false
-            };
-            p.Controls.Add(_subList);
-            page.Controls.Add(p);
-            return page;
-        }
-
-        Label Big(string caption, ref int y, Panel host, bool hint = false)
-        {
-            host.Controls.Add(new Label { Text = caption, Location = new Point(18, y), AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Consolas", 8.5F) });
-            var v = new Label
-            {
-                Text = hint ? "— (map)" : "—", Location = new Point(200, y - 6), AutoSize = true,
-                ForeColor = hint ? Theme.Muted : Theme.Accent, Font = new Font("Consolas", 15F, FontStyle.Bold)
-            };
-            host.Controls.Add(v);
-            y += 42;
-            return v;
-        }
-
         void DecodeTelemetry(byte[] f)
         {
             try
@@ -791,29 +527,6 @@ namespace HS175D
         }
 
         void SetLbl(Label l, string v) { try { BeginInvoke(() => l.Text = v); } catch { } }
-
-        // ============================================================ video
-        TabPage BuildVideoTab()
-        {
-            var page = new TabPage("Video") { BackColor = Theme.Bg1 };
-            page.Controls.Add(new VideoPanel(_ip));
-            return page;
-        }
-
-        // ============================================================ esp32
-        TabPage BuildEsp32Tab()
-        {
-            var page = new TabPage("ESP32") { BackColor = Theme.Bg1 };
-            page.Controls.Add(new Esp32Panel());
-            return page;
-        }
-
-        TabPage BuildNrf24Tab()
-        {
-            var page = new TabPage("RC-Link (nRF24)") { BackColor = Theme.Bg1 };
-            page.Controls.Add(new Nrf24Panel());
-            return page;
-        }
 
         // ============================================================ helpers
         static string Hex(byte[] b) => Hex(b, int.MaxValue);

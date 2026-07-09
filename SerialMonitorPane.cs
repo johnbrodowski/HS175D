@@ -124,18 +124,20 @@ namespace HS175D
 
         void RefreshPorts()
         {
-            var sel = _cboPort.SelectedItem as string;
+            var sel = (_cboPort.SelectedItem as PortInfo.Entry)?.Port;
             _cboPort.Items.Clear();
-            var ports = SerialPort.GetPortNames().OrderBy(p => p).ToArray();
+            var ports = PortInfo.List();
             _cboPort.Items.AddRange(ports);
-            if (sel != null && _cboPort.Items.Contains(sel)) _cboPort.SelectedItem = sel;
+            var match = sel != null ? ports.FirstOrDefault(p => p.Port == sel) : null;
+            if (match != null) _cboPort.SelectedItem = match;
             else if (ports.Length > 0) _cboPort.SelectedIndex = ports.Length - 1;
         }
 
         void Toggle()
         {
             if (_port is { IsOpen: true }) { ClosePort(); return; }
-            if (_cboPort.SelectedItem is not string name) { SetStatus("pick a COM port", Theme.Danger); return; }
+            if (_cboPort.SelectedItem is not PortInfo.Entry sel) { SetStatus("pick a COM port", Theme.Danger); return; }
+            string name = sel.Port;
             try
             {
                 _port = new SerialPort(name, (int)_cboBaud.SelectedItem!, Parity.None, 8, StopBits.One)
