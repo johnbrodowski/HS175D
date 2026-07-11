@@ -73,6 +73,10 @@ The FC board carries the MM32 on one side (next to the SWD pads) and a screw-dow
 gyro/IMU on the reverse (on the I²C bus). Silkscreen on the FC board: `X3C` /
 `LGS79011RX7` / `REV:07` / `2021.07.21`.
 
+> ✅ **Silkscreen conflict resolved 2026-07-11:** confirmed by direct read of the board — the marking
+> is **`X3C`**, not `X30`. `Bench_Plan_2026-06-28.md`'s `X30` reading was a photo `0`↔`C` misread and
+> has been corrected there too.
+
 **Test pads broken out at the FC (5 wires + shared ground):**
 
 | Pad(s) | Bus | Reaches |
@@ -303,8 +307,10 @@ read — and ultimately impersonate — the arm/bind/channel protocol.
   longer loads the bus.
 - **Status (2026-07-02):** the link protocol is **largely decoded**. Steady-state frame =
   `25 <ch>  A0 <10-byte payload>` (only two commands: `0x25` = W RF_CH set hop channel,
-  `0xA0` = W_TX_PAYLOAD). The **optical-mode flag is payload byte 6 = `0x40`** (held, not
-  momentary). Hop rotation `19→29→39→49`, 2 packets/channel, ~4.4 ms period. Boot-config
+  `0xA0` = W_TX_PAYLOAD). The **optical-mode flag is payload byte 6 = `0x40`** (the real RC pulses
+  it *momentarily* at the button-press edge; our impersonator *holds* it continuously and the drone
+  accepts both — see [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md) §8.1). Hop rotation
+  `19→29→39→49`, 2 packets/channel, ~4.4 ms period. Boot-config
   burst captured (TX_ADDR `AB AC AD AE AF`, 1 Mbps, 2-byte CRC, EN_AA off).
 - **✅ Resolved 2026-07-03/04:** the address mismatch was a byte-order issue in the free-run
   decode, not a wrong capture — `esp32_nrf24_rc_listen` parked on the address **reversed**

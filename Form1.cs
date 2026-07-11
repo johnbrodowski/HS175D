@@ -1531,10 +1531,12 @@ namespace HS175D
                     // (vary one input, diff the frame). `Armed` 0->1 is the arm-timing oracle to chase.
                     if (f.Length > 14)
                     {
-                        // sats/fix CONFIRMED correct via foil test (2026-07-07): covering the drone drops
+                        // sats CONFIRMED correct via foil test (2026-07-07): covering the drone drops
                         // sats 1-by-1 to 0. byte[14] is a PACKED field. Do NOT change this to byte[16] —
                         // that "sats=byte[16]" note was a retracted false number-match (byte[16] is a
                         // separate GPS-acquisition counter, not the sat count). See docs/STATUS_2026-07-07 §2.
+                        // NOTE: only sats was validated by the foil test — fix is still an unconfirmed
+                        // guess (STATUS_2026-07-07 §2: "fix:false bug — still OPEN"). See ATTENTION.md A1.
                         byte q = f[14];
                         int sats = (q >> 2) & 0x1f;
                         int fix = (q >> 7) & 1;
@@ -1543,8 +1545,10 @@ namespace HS175D
 
                         // Battery: BatVal = byte[11]&0x7F, LowBat = 2-bit level (byte[11] bit7 | byte[12] bit0<<1).
                         // Confirmed 2026-07-07 by disassembling the official Syma AIR app's libmain.so
-                        // (Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData @ 0x61b00, ARM64) —
-                        // matches the app's own FlyReceiveInfo field layout exactly. Masking off bit7
+                        // (Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData, 32-bit ARM EABI5 —
+                        // real fn @ 0x40694, reached via the JNI thunk @ 0x3cac6; not ARM64/0x61b00 as
+                        // previously cited) — matches the app's own FlyReceiveInfo field layout exactly.
+                        // Masking off bit7
                         // resolves what looked like a nonlinear jump in bench sweeps: BatVal decreases
                         // linearly in steps of ~20 (80/60/40/20/0 across the 4/3/2/1/critical bar states).
                         byte battRaw = f[11];

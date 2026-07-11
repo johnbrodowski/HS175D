@@ -261,10 +261,12 @@ Bench-tested with a lab PSU + Fluke reference, stepping voltage down and back up
 app's live DebugBus (`http://localhost:8731/c/status`) for the raw `58 8b` frame. The initial
 bench-only read (`BatVal = byte[11]` raw, no mask) looked nonlinear — 1-bar read *higher* than
 4-bar. **Confirmed and corrected by disassembling the official Syma AIR app's `libmain.so`**
-(package `com.hy.syma`, ARM64 — see §8a below): the real vendor math masks off the top bit.
+(package `com.hy.syma`, **32-bit ARM EABI5** — see §8a below; byte-identical copy confirmed inside
+the HS+GPS+V5 app too): the real vendor math masks off the top bit.
 
-**Byte-exact vendor formula** (from `Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData` @
-`0x61b00` in `libmain.so`, which reads a little-endian `uint32` at payload offset matching our
+**Byte-exact vendor formula** (from `Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData`,
+real function @ `0x40694` — reached via a JNI thunk @ `0x3cac6`; earlier notes citing `0x61b00`/
+`ARM64` were wrong, corrected 2026-07-11 — which reads a little-endian `uint32` at payload offset matching our
 `byte[11..14]` and extracts bitfields from it):
 
 ```

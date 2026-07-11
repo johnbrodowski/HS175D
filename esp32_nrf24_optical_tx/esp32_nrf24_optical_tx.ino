@@ -14,7 +14,9 @@
 
   FRAMES (exact captures; byte0 is a heartbeat toggle 7E<->7F, checksum tracks it):
      NEUTRAL  : 7E 00 00 00 00 20 00 00 00 B3  /  7F .. 00 .. B4
-     OPTICAL  : 7E 00 00 00 00 20 40 00 00 73  /  7F .. 40 .. 74   (byte6=0x40 HELD)
+     OPTICAL  : 7E 00 00 00 00 20 40 00 00 73  /  7F .. 40 .. 74   (byte6=0x40)
+       // NOTE: the real RC only *pulses* byte6=0x40 momentarily at the toggle edge; we HOLD it
+       // continuously here and the drone accepts that just as well. See docs/RC_LINK_SNIFF.md §8.1.
      ARM burst: 9D 00 00 00 00 20 00 00 00 12       (precursor, once)
                 FF 00 00 00 00 20 00 00 01 33       (flag frame)
                 53 10 02 03 04 05 06 07 08 9F       (motor-idle / arm opcode)

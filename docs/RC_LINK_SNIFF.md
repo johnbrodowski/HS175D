@@ -79,14 +79,19 @@ under magnifier + multimeter.)
 
 ### Locked wire-color code
 
-| Wire color | Pico pin | Pico silkscreen | sigrok ch | BK2425 pad | Signal |
-|------------|---------:|-----------------|-----------|------------|--------|
-| **Purple** | 3 | **GND** | ground ref | pin 8 GND | ground (mandatory) |
-| **Green**  | 4 | **GP2** | **D2** | pin 3 CSN | chip-select (via 1 kΩ — §6) |
-| **Yellow** | 5 | **GP3** | **D3** | pin 4 SCLK | clock |
-| **Blue**   | 6 | **GP4** | **D4** | pin 5 MOSI | data in |
-| **Orange** | 7 | **GP5** | **D5** | pin 2 CE | chip-enable (dropped — §6) |
-| _red / tan_ | 9 | GP6 | D6 | pin 6 MISO | radio replies (reserve — add later) |
+| Wire color | Pico pin | Pico silkscreen | sigrok ch | BK2425 pad | Signal (nominal) | **Decode-verified (TRUST THIS)** |
+|------------|---------:|-----------------|-----------|------------|-------------------|-----------------------------------|
+| **Purple** | 3 | **GND** | ground ref | pin 8 GND | ground (mandatory) | ground (agrees) |
+| **Green**  | 4 | **GP2** | **D2** | pin 3 CSN | chip-select (via 1 kΩ — §6) | **SCLK** (contradicts nominal) |
+| **Yellow** | 5 | **GP3** | **D3** | pin 4 SCLK | clock | **MISO** (contradicts nominal) |
+| **Blue**   | 6 | **GP4** | **D4** | pin 5 MOSI | data in | flat / no signal observed (contradicts nominal) |
+| **Orange** | 7 | **GP5** | **D5** | pin 2 CE | chip-enable (dropped — §6) | **MOSI** (contradicts nominal) |
+| _red / tan_ | 9 | GP6 | D6 | pin 6 MISO | radio replies (reserve — add later) | not yet captured (D6 excluded from the contiguous D2-D5 pick) |
+
+> **The "Signal (nominal)" column is the un-reconciled pad→color hypothesis — do not wire from it.**
+> Use the bolded decode-verified column, or jump to "Empirically confirmed live mapping" below.
+> The physical pigtail order still needs a re-buzz to explain *why* they disagree (see A2 in
+> `ATTENTION.md`); until then this table is the single place both claims live side by side.
 
 **Rules:**
 1. **No power wire.** The analyzer only *listens*; the module is powered by the RC.
@@ -227,8 +232,21 @@ sigrok-cli max samples = 1e9; the practical limit is the Pico's USB streaming ba
   normal operation: `0x25` (W RF_CH, set hop channel) and `0xA0` (W_TX_PAYLOAD).
 - ✅ **Air payload (10 bytes):**
   - GPS/idle: `7E 00 00 00 00 20 00 00 00 B3`
-  - OPTICAL : `7E 00 00 00 00 20 40 00 00 73`  — **byte 6 = 0x40 = optical-mode flag**
-    (HELD continuously while in optical, not momentary). byte0 bit0 (`7E→7F`) = a 2nd button.
+  - OPTICAL : `7E 00 00 00 00 20 40 00 00 73`  — **byte 6 = 0x40 = optical-mode flag**.
+    byte0 bit0 (`7E→7F`) = a 2nd button.
+
+  > **HELD vs MOMENTARY — reconciled 2026-07-11.** The **real RC transmits the mode change as a
+  > *momentary* assertion** at the button-press edge: the source capture
+  > [`dumps/rc_boot_config_2026-07-01.txt`](../dumps/rc_boot_config_2026-07-01.txt) notes *"the mode
+  > bit is a MOMENTARY command — RC asserts ~17 frames at the toggle edge,"* and
+  > [`docs/WRITEUP.md`](WRITEUP.md) §2.4 describes the same transient pulse. This line originally read
+  > "HELD continuously," which **mis-summarized that capture** (the error then propagated to
+  > `README.md` and the `rc-link-boot-config` memory). **Our impersonator
+  > ([`esp32_nrf24_optical_tx.ino`](../esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino)) instead
+  > *holds* `byte6=0x40` continuously while in optical — and it works**, because the drone accepts a
+  > sustained assertion as well as the edge. So: **real RC = momentary pulse; impersonator = held;
+  > drone honors both.** (Exact pulse length is unsettled — the capture says ~17 frames ≈ 75 ms, the
+  > writeup says ~1.75 s; not re-measured.)
 - ✅ **Hop pattern (from gps_base.sr, 8 MHz/6 s):** fixed rotation **19→29→39→49**, exactly
   **2 packets/channel**, packet period **~4.4 ms** (~227 pkt/s), each channel revisited ~35 ms.
 - ✅ **Boot config burst captured** (controller power-ON — the radio is configured at

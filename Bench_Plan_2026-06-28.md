@@ -10,7 +10,8 @@
 >    `C8T6` / "64–128 KB" written below (`C8` = 64 KB; the confirmed part is `CB` = 128 KB). Settled
 >    2026-07-07 by a clear photo of the chip's own silkscreen (`MM32F103 / CBT6 / 732307-M3 / G3D6 116`).
 >    `LGS79011RX7` is a separate, real marking confirmed by a second photo — it's silkscreened on the
->    **FC PCB itself** (alongside `X30`, matching the Syma X30 Pro model), not on the MCU chip package.
+>    **FC PCB itself** (alongside `X3C`, **not** `X30` — confirmed 2026-07-11 by direct read; this doc's
+>    earlier `X30` reading was a photo `0`↔`C` misread), not on the MCU chip package.
 >
 > For current state see `PROJECT_STATUS.md` and `docs/RC_LINK_SNIFF.md`.
 
@@ -36,7 +37,7 @@ Guiding rule: **back up first, read before write, never erase the irreplaceable 
 ```
 > Diagram says `RV1126` — corrected to **`RV1109`** per the banner above.
 
-- **~~RV1126~~ RV1109 board** = a small Linux computer w/ a ~2 TOPS NPU. **You already have root.** Fully backup-able and (via maskrom) **unbrickable**.
+- **~~RV1126~~ RV1109 board** = a small Linux computer w/ a ~~~2~~ **~1.2** TOPS NPU (2 TOPS was the RV1126 figure — RV1109 is 1.2). **You already have root.** Fully backup-able and (via maskrom) **unbrickable**.
 - **MM32F103 board** = the flight controller. Holds the arm logic. **No public factory firmware** → the one place a mistake is permanent.
 
 ---
@@ -45,7 +46,7 @@ Guiding rule: **back up first, read before write, never erase the irreplaceable 
 
 | Chip | Role | Access | Notes |
 |---|---|---|---|
-| **Rockchip ~~RV1126~~ RV1109** | Camera/WiFi/AI Linux SoC | adb/FTP root; USB maskrom | Cortex-A7 + 2 TOPS NPU; Linux 4.19 |
+| **Rockchip ~~RV1126~~ RV1109** | Camera/WiFi/AI Linux SoC | adb/FTP root; USB maskrom | Cortex-A7 + ~~2~~ **~1.2** TOPS NPU (2 = RV1126); Linux 4.19 |
 | **MM32F103~~C8T6~~CBT6** | Flight controller MCU | SWD (DAT/CLK/GND) | MindMotion clone of STM32F103; Cortex-M3; ~~64–128 KB~~ **128 KB** flash; clones often have RDP **off** |
 | ~~**MX25 (SOIC-8)**~~ **`XT25F128F-W` (SOIC-8)** | ~~SPI flash on FC board~~ **SoC's own Linux-boot flash** | SOIC-8 clip + flashrom | ~~Likely FC params/calibration~~ **Not FC-related — see banner; MM32 has no separate FC flash** |
 | GPS module / IMU / compass | Sensors | UART (GPS) / I2C | `G_*` = GPS; `SCL/SDA` = I2C |

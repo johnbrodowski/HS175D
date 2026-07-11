@@ -104,15 +104,20 @@ instruction-fetch CLEAN** — is NOT standard ST RDP-1 (that *blocks*) and NOT G
 combo appears unreported. But the underlying **DCode(data)-dead / ICode(instruction)-alive** model
 is well-trodden and has a published defeat. Three concrete, non-destructive moves:
 
-### L1 — Read the real MM32 part ID (cheapest, do first)
+### L1 — Read the real MM32 part ID (cheapest) — ✅ DONE 2026-06-30
 Black Magic Debug detects MM32 Cortex-M3 via product ID at **`0x40007080`** (M0/M0+ at
-`0x40013400`), NOT the ST DBGMCU_IDCODE that returns `0x00000000` on our clone. We've never read it.
+`0x40013400`), NOT the ST DBGMCU_IDCODE that returns `0x00000000` on our clone.
 ```
 mdw 0x40007080 1     ; real MM32 product ID -> tells us the exact variant
 mdw 0x40013400 1     ; (alt location, M0 family)
 ```
 Routes us to correct flash semantics (MM32 isn't ST-binary-compatible; even halfword writes differ).
 BMD ref: black-magic.org/hacking/target-mm32.html (probe `mm32f3xx_probe()`, ROM part ID 0x4c3).
+
+> **✅ Done 2026-06-30** (`dumps/swd_reread_2026-06-30.txt`): `0x40007080` = **`0xcc888047`** — a
+> real, non-scrambled peripheral read (`0x40013400` = 0 = M0 location, N/A for our M3). So the read
+> itself succeeded; the **remaining** L1 work is *interpreting* `0xcc888047` to pin the exact MM32
+> variant (vs BMD's expected ROM part ID `0x4c3`). Don't re-list L1 as "never attempted."
 
 ### L2 — Power-cycle single-read race test (rule scrambler-vs-lock-on-access)
 Read `0x08000000` exactly ONCE immediately after power-up, before any other flash access; record;
@@ -144,3 +149,11 @@ the probe. FIXED: probe moved to its own dedicated **USB 3.0** port, no hub.
   especially SRAM idle-vs-armed / baseline-vs-optical diffs ([[optical-mode-gate]]) and the
   inter-session scramble seed (819c../02ff../bb16.. — re-read on clean power; if now stable across
   power-cycles, even stronger silicon evidence).
+
+> **Partly completed 2026-06-30** (`dumps/swd_reread_2026-06-30.txt`): on the dedicated USB 3.0 port
+> the **SRAM write path was re-validated** (walking-pattern read-back 8/8, save/restore clean) and the
+> **max stable SWD clock rose from <1 MHz to ≥12 MHz** (byte-identical double-reads, zero DAP retries)
+> — so the write/flag-hold lever's foundation is confirmed good on clean power. The scramble seed was
+> also re-read clean (still deterministic-within / varies-between; XOR stride `0x02000200` constant).
+> **Still outstanding:** re-running the **optical-mode SRAM idle-vs-armed / baseline-vs-optical diffs**
+> on clean power (those specific captures ran under WiFi-adapter load and haven't been redone).

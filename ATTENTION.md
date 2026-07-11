@@ -17,23 +17,15 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
 ## A. HS175D — known drift & unverified claims
 
 ### A1. 🔴 `fix:false` decoder bug (telemetry lies about GPS lock)
-- **Where:** `docs/RC_LINK_SNIFF.md` §11.1, `docs/STATUS_2026-07-07.md` §2, `docs/SENSORS.md` §4.
+- **Where:** `docs/RC_LINK_SNIFF.md` §11.1, `docs/STATUS_2026-07-07.md` §2, `docs/SENSORS.md` §4,
+  **`docs/PROTOCOL.md` §5** (the `fix = (byte[14]>>7)&1` formula is stated uncaveated here too — line
+  ~252; when the real fix bit is found, correct this occurrence in the same pass).
 - **Why:** with 13 sats + valid lat/lon the drone is clearly locked, yet the decoder's
   `fix = (q>>7)&1` on the `58 8b` frame reads **false**. Any test that keys off "is it
   locked" (esp. the planned foil-diff GPS-lock experiment) is untrustworthy until this is fixed.
 - **Next action:** re-derive which bit of `58 8b` is the real fix flag from a known-locked
   capture; correct it in `Form1.cs`; re-confirm against a foil-drop capture.
 - **Status:** 🔴 open (sats are confirmed-correct; only the boolean `fix` is wrong).
-
-### A2. 🟡 RC-link wire-color table vs decode-verified pin roles are UN-reconciled
-- **Where:** `docs/RC_LINK_SNIFF.md` §4 (color table) vs §4 "Empirically confirmed live mapping."
-- **Why:** the nominal color table assigns GP2=CSN, GP3=SCLK, GP4=MOSI, GP5=CE, but the
-  **decode-verified** roles are **CLK=D2, MOSI=D5** (with D3=MISO). The doc itself flags the
-  pad→color assignment "drifted during bring-up." Anyone re-wiring from the color table
-  will tap the wrong lines. This already cost days once (MISO-not-MOSI).
-- **Next action:** physically re-buzz the pigtail order, then rewrite the §4 color table so it
-  matches the decode-verified roles (or add a bold "TRUST THIS ROW" marker). One source of truth.
-- **Status:** 🟡 works in practice (we know CLK=D2/MOSI=D5), but the doc is internally contradictory.
 
 ### A3. 🟡 Battery voltage↔`BatVal` table is bench-only (GPS unplugged, no load)
 - **Where:** `docs/PROTOCOL.md` §5a.
@@ -53,7 +45,13 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
   drifts per boot.
 - **Next action:** capture the staircase across ≥3 fresh boots; decide if it's a counter, a
   seeded value, or noise; if unreliable, demote it in the hold set and document that plainly.
-- **Status:** 🔴 open (load-bearing mode flag is `0x20000230`; `0xbad` is the fuzzy one).
+- **Lead worth chasing (surfaced 2026-07-11):** `dumps/control_map_2026-07-01.txt` (line 9) recorded a
+  clean **`ARM latch = 0x2000021C : 0→1`** (flipped on the throttle-down gesture) — a crisp 0→1 arm
+  indicator that `0x20000bad` (fuzzy counter) is *not*. This address never made it into `README.md`'s
+  `hold_optical` set or `RESUME.md`. Cross-check it across boots alongside `0x20000bad`; if stable it
+  may be the clean arm flag to read/hold instead of the fuzzy counter.
+- **Status:** 🔴 open (load-bearing mode flag is `0x20000230`; `0xbad` is the fuzzy one;
+  `0x2000021C` is an un-promoted clean-arm-latch candidate).
 
 
 ### A6. 🟡 Unverified leads still worded like near-facts
@@ -71,10 +69,15 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
 - **Where:** `docs/SWD_REREAD_PROCEDURE.md` (L1/L2/L3), `README.md` §8.
 - **Why:** the scrambler verdict is well-supported, but the **exception/VTOR ICode-leak** dump
   (the technique actually matched to our symptom — clean instruction fetch) has **not** been
-  attempted, and the real MM32 part-ID reads (`0x40007080`) were never done. "Blocked" is true
-  for the direct dump; it's not fully exhausted.
-- **Next action:** do L1 (part-ID) first — cheap; then decide on L3. **Never `stm32f1x unlock`.**
-- **Status:** 🟡 blocked-but-not-exhausted; keep off the "done" pile.
+  attempted. "Blocked" is true for the direct dump; it's not fully exhausted.
+- **Correction 2026-07-11:** the old wording here ("the real MM32 part-ID reads `0x40007080` were
+  never done") was **stale** — L1 *was* run 2026-06-30 (`dumps/swd_reread_2026-06-30.txt`):
+  `0x40007080` = `0xcc888047` (clean, non-scrambled). The remaining L1 task is only to *interpret*
+  that value against the expected MM32 ROM part-ID `0x4c3`. Doc fixed in `SWD_REREAD_PROCEDURE.md`.
+- **Next action:** the genuinely un-run test is **L3** (VTOR/ICode-leak dump; prerequisite = clean
+  instruction fetch, which we have). Interpret the L1 `0xcc888047` value while at it. **Never
+  `stm32f1x unlock`.**
+- **Status:** 🟡 blocked-but-not-exhausted (L1 done, L3 outstanding); keep off the "done" pile.
 
 ---
 
@@ -154,6 +157,44 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
 ---
 
 ## Resolved (dated — archive after a while)
+
+### Deep cross-doc review — findings F1–F7 (2026-07-11)
+A full pass over all docs, the working RF impersonator source, and the SWD/RC-link analysis dumps
+(beyond the A/B item verification) surfaced 7 cross-document issues; all fixed this pass:
+- **F1 — optical-mode "HELD" vs "MOMENTARY" contradiction (the big one).** `RC_LINK_SNIFF.md` §8.1,
+  `README.md` §6b, and the `rc-link-boot-config` memory said the optical flag `byte6=0x40` is "held,
+  not momentary" — but that **mis-summarized their own source capture**
+  (`dumps/rc_boot_config_2026-07-01.txt`: "MOMENTARY … ~17 frames at the toggle edge") and
+  `docs/WRITEUP.md` §2.4 (momentary pulse). Ground truth from the **working code**
+  (`esp32_nrf24_optical_tx.ino`, holds `0x40` continuously and flies): **real RC = momentary pulse;
+  impersonator = held; drone honors both.** Reconciled in all 4 places + a code comment.
+- **F2 — "MM32 part-ID never read" was stale.** L1 (`0x40007080`) *was* read 2026-06-30 =
+  `0xcc888047` (`dumps/swd_reread_2026-06-30.txt`); `SWD_REREAD_PROCEDURE.md` L1 and A7 said "never."
+  Fixed both; the real remaining un-run test is L3 (VTOR/ICode leak).
+- **F3 — NPU "2 TOPS" vs "1.2 TOPS".** `Bench_Plan` said 2 TOPS (the RV11**26** figure, leftover from
+  the misID); RV1109 = ~1.2 TOPS (per `DRONE_ARCHITECTURE.md`). Annotated in `Bench_Plan`.
+- **F4 — FC silkscreen `X3C` (`README`) vs `X30` (`Bench_Plan`).** ✅ Resolved 2026-07-11 by direct
+  read of the board: it's **`X3C`**. `Bench_Plan`'s `X30` was a photo `0`↔`C` misread; corrected there.
+- **F5 — A1 "Where" list incomplete** — the `fix=(…>>7)&1` bug formula also lives uncaveated in
+  `PROTOCOL.md` §5; added to A1.
+- **F6 — stranded clean arm-latch** `0x2000021C : 0→1` (`dumps/control_map_2026-07-01.txt`) that may
+  sharpen A4's fuzzy `0x20000bad`; added as an A4 lead.
+- **F7 — validated SWD improvements** (write path 8/8, clock ≥12 MHz on clean power) weren't reflected
+  in the "re-test needed" framing; noted in `SWD_REREAD_PROCEDURE.md` (optical-mode diffs still to redo).
+
+### A2. RC-link wire-color table vs decode-verified pin roles are UN-reconciled
+- **Was:** `docs/RC_LINK_SNIFF.md` §4 — the nominal color table assigned GP2=CSN, GP3=SCLK,
+  GP4=MOSI, GP5=CE, but the decode-verified roles are CLK=D2, MOSI=D5, MISO=D3, D4 flat. Both
+  claims existed in the doc but only reconciled in prose below the table, not in the table itself.
+- **Fixed 2026-07-11 (doc-only — physical pigtail re-buzz still not done, see caveat below):**
+  added a **"Decode-verified (TRUST THIS)"** column directly to the §4 color table so every row
+  shows the nominal-vs-verified conflict side by side, plus a callout telling readers not to
+  wire from the nominal column. Chose this over rewriting the nominal column outright because
+  *why* the two disagree is still unexplained — re-buzzing the physical pigtail (bench task,
+  needs hands on hardware) is the only way to settle that, tracked as the residual next action.
+  Nothing deleted; both hypotheses still visible, now unambiguous about which one to trust.
+- **Residual:** physically re-buzz the pigtail order to explain the disagreement — optional,
+  since the decode-verified roles already work in practice and are now impossible to miss.
 
 ### A5. Historical docs still contain superseded facts in their bodies
 - **Was:** `Bench_Plan_2026-06-28.md` (body said **RV1126** throughout, "MX25 FC flash", `C8T6`),
