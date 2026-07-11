@@ -105,7 +105,16 @@ Hash everything; keep **two copies** in safe locations.
 - (Best backup) `rkdeveloptool db <rv1126_loader.bin>` → `ppt` → `rl <start> <count> fullflash.img`. This is the authoritative, restore-via-`wl` image. Maskrom is in ROM = **unbrickable by software**.
 
 ### Phase 3 — SWD first contact (THE MOMENT OF TRUTH; still non-destructive)
-Wire Pico GP2→CLK, GP3→DAT, GND→GND. Board on its own battery, **props off**, do **not** tie 3V3 rails. Windows: Zadig WinUSB on "CMSIS-DAP v2" if needed.
+
+> ## ⛔ WIRING — DO NOT REVERSE (cost ~7h on 2026-07-10)
+> **Pico `GP2 → CLK` (SWCLK), `GP3 → DAT` (SWDIO), `GND → GND`.**
+> The `debugprobe` firmware drives **GP2 = SWCLK, GP3 = SWDIO** — the OPPOSITE of the intuitive "2=data, 3=clock". Wire GP2 to the drone CLK pad and GP3 to the drone DAT pad.
+> - **`Error connecting DP: cannot read IDR`** while DAT idles at 3.3V ⇒ **the two signal wires are swapped.** Fix the order before touching anything else.
+> - Reads DPIDR but **`Could not find MEM-AP` / `Examination failed`**, or a bit-shifted DPIDR (`0x15d00877` = `0x2ba01477` shifted 1 bit), or "works once then dead" ⇒ **cable/signal quality.** Use braided/short signal leads + a short good USB cable to the Pico. Then it's byte-stable to ≥12 MHz.
+> - NRST is not wired (the resistor near the pads is on RESET, not CLK — CLK is a direct trace), so use `reset_config none` + `halt`, NOT `reset halt`.
+> - ✅ Known-good invoke: `openocd -f interface/cmsis-dap.cfg -c "transport select swd" -c "reset_config none" -f target/stm32f1x.cfg -c "adapter speed 400" -c init -c halt -c "mdw 0x20000000 4" -c shutdown` → `Cortex-M3 r2p1 detected`, SRAM reads clean.
+
+Board on its own battery, **props off**, do **not** tie 3V3 rails. Windows: Zadig WinUSB on "CMSIS-DAP v2" if needed.
 ```sh
 openocd -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg
 # in another window: telnet localhost 4444

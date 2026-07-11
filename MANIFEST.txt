@@ -1,0 +1,18 @@
+# AirCard AC797S dump manifest — generated Fri Jul 10 23:02:11 EDT 2026
+
+## rootfs_full.tar.gz (browsable filesystem)
+659158d44e0abef34c042dab52e45e03 *rootfs_full.tar.gz
+size: 85764706 bytes
+
+## raw/ partition images
+mtd0_sbl.img                  1310720  00d8fa6ae609884cea05a7582a28cb2c
+mtd6_boot.img                10747904  bc32106d2e626520b64bb417f4d4e3c7
+mtd7_scrub.img                 262144  09a1d434dbd7197e7c3af8a7c28ca38b
+mtd9_misc.img                 1572864  0cc305797ca5751fe8de793fbcc2ab62
+mtd10_recovery.img           10878976  e0d1f45720f973099915a633e1a2293c
+mtd11_fota_none.img            786432  ab0b2d4302f691199ab052eeb9de155b
+mtd12_recoveryfs.img         23855104  24dcc5764a2b02f57d46449694f41af1
+mtd14_pad1.img               16252928  da1176ae5977510e673d61207b176434
+mtd15_userrw.img             21233664  37b555b5bdd9322e5b79985b04d45e0a
+mtd18_cust.img               10485760  92a39d9561264661c5f6df26ec63fd7c
+mtd19_persist.img             6291456  b9118abbf3ae99dd9cfa3f9c157ec7de

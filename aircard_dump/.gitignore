@@ -1,0 +1,4 @@
+# Keep the large binary dumps out of git; docs + tools are fine to track.
+raw/
+*.tar.gz
+*.img

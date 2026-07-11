@@ -29,8 +29,8 @@ namespace HS175D
             _txtMarkBoth.PlaceholderText = "note → BOTH logs…";
             var btnMarkBoth = Theme.AccentBtn("Mark Both", 228, 7, 84);
             var btnBefore = Theme.Btn("▼ Before", 318, 7, 74);
-            var btnAfter  = Theme.Btn("▲ After", 396, 7, 74);
-            var btnDiff   = Theme.Btn("Compare A | B…", 484, 7, 116);
+            var btnAfter = Theme.Btn("▲ After", 396, 7, 74);
+            var btnDiff = Theme.Btn("Compare A | B…", 484, 7, 116);
             var lblT = Theme.Lbl("Triggers:", 616, 12, Theme.Muted);
             _txtTrig.SetBounds(682, 8, 210, 22); _txtTrig.BackColor = Theme.Bg2; _txtTrig.ForeColor = Theme.Text; _txtTrig.BorderStyle = BorderStyle.FixedSingle;
             _txtTrig.PlaceholderText = "comma-sep, e.g. 40 C3, STARTED";
@@ -64,8 +64,8 @@ namespace HS175D
             _txtMarkBoth.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { MarkBoth(Note()); _txtMarkBoth.Clear(); e.SuppressKeyPress = true; } };
             // Bracket an RC action: type what you're about to do, hit Before, do it on the RC, hit After.
             btnBefore.Click += (s, e) => MarkBoth("vvv BEFORE: " + _txtMarkBoth.Text.Trim());
-            btnAfter.Click  += (s, e) => MarkBoth("^^^ AFTER: " + _txtMarkBoth.Text.Trim());
-            btnDiff.Click   += (s, e) => ShowDiff();
+            btnAfter.Click += (s, e) => MarkBoth("^^^ AFTER: " + _txtMarkBoth.Text.Trim());
+            btnDiff.Click += (s, e) => ShowDiff();
 
             void ApplyTrig() { var pats = _txtTrig.Text.Split(',').Select(p => p.Trim()).Where(p => p.Length > 0).ToArray(); _a.SetTriggers(pats); _b.SetTriggers(pats); }
             btnTrig.Click += (s, e) => ApplyTrig();
@@ -78,6 +78,11 @@ namespace HS175D
         void FlashTitle(string pane, string pat)
         {
             Text = $"Serial Monitor — ⚡ {pane} hit '{pat}'  ({DateTime.Now:HH:mm:ss})";
+        }
+
+        private void InitializeComponent()
+        {
+
         }
 
         void ShowDiff()
