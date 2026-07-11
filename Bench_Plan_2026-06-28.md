@@ -34,8 +34,9 @@ Guiding rule: **back up first, read before write, never erase the irreplaceable 
    USB / maskrom                        SWD: DAT/CLK/GND
    (on camera board)                    I2C sensor bus (SCL/SDA)
 ```
+> Diagram says `RV1126` — corrected to **`RV1109`** per the banner above.
 
-- **RV1126 board** = a small Linux computer w/ a ~2 TOPS NPU. **You already have root.** Fully backup-able and (via maskrom) **unbrickable**.
+- **~~RV1126~~ RV1109 board** = a small Linux computer w/ a ~2 TOPS NPU. **You already have root.** Fully backup-able and (via maskrom) **unbrickable**.
 - **MM32F103 board** = the flight controller. Holds the arm logic. **No public factory firmware** → the one place a mistake is permanent.
 
 ---
@@ -44,9 +45,9 @@ Guiding rule: **back up first, read before write, never erase the irreplaceable 
 
 | Chip | Role | Access | Notes |
 |---|---|---|---|
-| **Rockchip RV1126** | Camera/WiFi/AI Linux SoC | adb/FTP root; USB maskrom | Cortex-A7 + 2 TOPS NPU; Linux 4.19 |
-| **MM32F103C8T6** | Flight controller MCU | SWD (DAT/CLK/GND) | MindMotion clone of STM32F103; Cortex-M3; 64–128 KB flash; clones often have RDP **off** |
-| **MX25 (SOIC-8)** | SPI flash on FC board | SOIC-8 clip + flashrom | Likely FC params/calibration |
+| **Rockchip ~~RV1126~~ RV1109** | Camera/WiFi/AI Linux SoC | adb/FTP root; USB maskrom | Cortex-A7 + 2 TOPS NPU; Linux 4.19 |
+| **MM32F103~~C8T6~~CBT6** | Flight controller MCU | SWD (DAT/CLK/GND) | MindMotion clone of STM32F103; Cortex-M3; ~~64–128 KB~~ **128 KB** flash; clones often have RDP **off** |
+| ~~**MX25 (SOIC-8)**~~ **`XT25F128F-W` (SOIC-8)** | ~~SPI flash on FC board~~ **SoC's own Linux-boot flash** | SOIC-8 clip + flashrom | ~~Likely FC params/calibration~~ **Not FC-related — see banner; MM32 has no separate FC flash** |
 | GPS module / IMU / compass | Sensors | UART (GPS) / I2C | `G_*` = GPS; `SCL/SDA` = I2C |
 
 ---
@@ -59,9 +60,9 @@ Guiding rule: **back up first, read before write, never erase the irreplaceable 
 - [ ] Jumper wires; soldering iron, flux, fine solder
 - [ ] **Multimeter** (continuity + DC volts)
 - [ ] PC software: **OpenOCD**, **adb**, **rkdeveloptool**, **Zadig** (Windows WinUSB), a terminal/telnet
-- [ ] (Optional) SOIC-8 test clip + **flashrom** / CH341A for the MX25
+- [ ] (Optional) SOIC-8 test clip + **flashrom** / CH341A for the ~~MX25~~ **SoC boot flash — redundant with the MTD dump in Phase 1, see banner**
 - [ ] (Optional) USB-UART adapter (the Pico debugprobe also does UART)
-- [ ] USB cable / access to the **RV1126 camera board** for maskrom (locate the port)
+- [ ] USB cable / access to the **~~RV1126~~ RV1109 camera board** for maskrom (locate the port)
 
 ---
 
@@ -102,7 +103,7 @@ Hash everything; keep **two copies** in safe locations.
 
 ### Phase 2 — Confirm the maskrom recovery path
 - Locate USB on the **camera board**; enter maskrom; `rkdeveloptool ld` should list it.
-- (Best backup) `rkdeveloptool db <rv1126_loader.bin>` → `ppt` → `rl <start> <count> fullflash.img`. This is the authoritative, restore-via-`wl` image. Maskrom is in ROM = **unbrickable by software**.
+- (Best backup) `rkdeveloptool db <rv1109_loader.bin>` (~~rv1126~~ — placeholder filename, corrected) → `ppt` → `rl <start> <count> fullflash.img`. This is the authoritative, restore-via-`wl` image. Maskrom is in ROM = **unbrickable by software**.
 
 ### Phase 3 — SWD first contact (THE MOMENT OF TRUTH; still non-destructive)
 
@@ -130,7 +131,7 @@ dump_image fcdump.bin 0x08000000 0x20000   # 128KB; if error, retry 0x10000
 - Capture a full **RC arm + takeoff**. Goal: see whether the WiFi side is missing a command or waiting on FC internal state.
 
 ### Phase 5 (optional) — Secondary backups & recon
-- **MX25 SPI**: SOIC-8 clip + `flashrom -r mx25.bin` (non-destructive).
+- ~~**MX25 SPI**: SOIC-8 clip + `flashrom -r mx25.bin` (non-destructive).~~ **Superseded — this chip is the SoC's own boot flash (`XT25F128F-W`), already captured by the Phase 1 MTD dump. Not a separate FC chip; see banner.**
 - **I2C scan** on `SCL/SDA/GND` → identify the sensor (compass likely): `0x0D` QMC5883, `0x1E` HMC5883, `0x68` MPU6050, `0x76/77` BMP280.
 
 ### Parallel track — NPU/AI inventory (no soldering, do anytime)
@@ -147,10 +148,10 @@ Tells us how much AI is already on the device vs. what we'd add (RKNN-Toolkit v1
 
 | Component | Backup | Recoverable if bricked? |
 |---|---|---|
-| RV1126 boot/kernel/rootfs/config | MTD dumps (P1) + maskrom full image (P2) | ✅ Yes — maskrom unbrickable |
+| ~~RV1126~~ RV1109 boot/kernel/rootfs/config (incl. the `XT25F128F-W` SPI flash) | MTD dumps (P1) + maskrom full image (P2) | ✅ Yes — maskrom unbrickable |
 | Camera/ISP tuning, `/netPrivate` | inside rootfs/mtd dumps | ✅ Yes |
 | **MM32 FC firmware** | SWD dump — **only if RDP allows reading** | ⚠️ **Only if read succeeded first** |
-| FC params (MX25 SPI) | flashrom via clip | ✅ Yes |
+| ~~FC params (MX25 SPI)~~ — **does not exist; MM32 has internal flash only, see banner** | ~~flashrom via clip~~ | ~~✅ Yes~~ |
 
 ---
 
@@ -180,9 +181,9 @@ Tells us how much AI is already on the device vs. what we'd add (RKNN-Toolkit v1
 
 - **OpenOCD** + CMSIS-DAP (Pico debugprobe) basics; `dump_image`, `stm32f1x options_read`.
 - **debugprobe** flashing (raspberrypi/debugprobe).
-- **MM32F103C8T6** datasheet — memory map (flash @ 0x08000000), option bytes, RDP behavior vs. STM32.
-- **rkdeveloptool** read/restore commands; RV1126 loader bin.
-- **RKNN-Toolkit (v1.x / rknpu)** for RV1126 — model → `.rknn` workflow.
+- **MM32F103~~C8T6~~CBT6** datasheet — memory map (flash @ 0x08000000), option bytes, RDP behavior vs. STM32.
+- **rkdeveloptool** read/restore commands; ~~RV1126~~ RV1109 loader bin.
+- **RKNN-Toolkit (v1.x / rknpu)** for ~~RV1126~~ RV1109 — model → `.rknn` workflow.
 - (Contingency) **picopwner** (CTXz/stm32f1-picopwner) in case RDP is on.
 
 ---
