@@ -9,85 +9,93 @@ namespace HS175D
     /// Embedded RTSP viewer for the drone camera. The feed is H.264 (or H.265) RTP interleaved over
     /// TCP on port 19200; URL + creds recovered from the HS GPS V5 app (see Form1.OpenVideo /
     /// docs/PROTOCOL.md §1). Rendered in-app via LibVLCSharp (VideoLAN native libs ship with the
-    /// VideoLAN.LibVLC.Windows package). If the native libs fail to load, the panel degrades to a
-    /// message instead of taking down the app.
+    /// VideoLAN.LibVLC.Windows package).
+    ///
+    /// The toolbar controls (play/stop/snap/codec/scale/probe/status) are real Designer controls in
+    /// <c>VideoPanel.Designer.cs</c>. Only the LibVLC video <b>surface</b> is created at runtime —
+    /// the native libs can't be instantiated at design time — and it's hosted in the Designer's
+    /// <c>_videoHost</c> panel. If the native libs fail to load, the panel degrades to a message.
     /// </summary>
-    public sealed class VideoPanel : UserControl
+    public sealed partial class VideoPanel : UserControl
     {
         const int RtspPort = 19200;
         const string RtspUser = "hy_syma";
         const string RtspPass = "ls155633";
 
-        readonly string _ip;
+        Func<string>? _ipProvider;
         LibVLC? _vlc;
         MediaPlayer? _mp;
         VideoView? _view;
+        bool _runtimeReady;
 
-        readonly ComboBox _codec = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-        readonly ComboBox _scaleMode = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-        readonly Label _status = Theme.Lbl("idle", 0, 0, Theme.Muted);
-
-        public VideoPanel(string droneIp)
+        // The ONLY thing the ctor does is build the Designer controls, so this drops cleanly onto
+        // Form1's surface and shows its buttons AT DESIGN TIME with zero side effects — no theming,
+        // no LibVLC, no errors. All runtime wiring is deferred to SetIpProvider (below), which the
+        // designer never calls. _videoHost stays a plain black placeholder panel until then.
+        public VideoPanel()
         {
-            _ip = string.IsNullOrWhiteSpace(droneIp) ? "192.168.100.1" : droneIp.Trim();
+            InitializeComponent();
+        }
+
+        // Called once at RUNTIME by the host (Form1 / ReWorkbench). Supplies the LIVE Drone IP so
+        // Play/Probe follow whatever IP is set in the host window (e.g. 10.9.1.1 for the AirCard
+        // bridge), and lazily brings up theming + the LibVLC video surface. Because only runtime
+        // code calls this, the native libs are never touched at design time.
+        public void SetIpProvider(Func<string> ipProvider)
+        {
+            _ipProvider = ipProvider;
+            if (_runtimeReady) return;
+            _runtimeReady = true;
+
             Dock = DockStyle.Fill;
             BackColor = Theme.Bg1;
 
-            // Two-row toolbar so everything fits the narrow (~448px) video card.
-            var bar = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = Theme.Bg1 };
-            var btnPlay = Theme.AccentBtn("▶ Play", 8, 6, 70);
-            var btnStop = Theme.Btn("■ Stop", 82, 6, 62);
-            var btnSnap = Theme.Btn("📷", 148, 6, 34);
-            _codec.SetBounds(186, 7, 188, 24);
-            _codec.BackColor = Theme.Bg2; _codec.ForeColor = Theme.Text; _codec.FlatStyle = FlatStyle.Flat;
-            _codec.Items.AddRange(new object[] { "H.264  /HYSymaH264VideoSMS", "H.265  /HYSymaH265VideoSMS" });
-            _codec.SelectedIndex = 0;
-            _scaleMode.SetBounds(378, 7, 62, 24);
-            _scaleMode.BackColor = Theme.Bg2; _scaleMode.ForeColor = Theme.Text; _scaleMode.FlatStyle = FlatStyle.Flat;
-            _scaleMode.Items.AddRange(new object[] { "Fit", "Fill" });
-            _scaleMode.SelectedIndex = 0;
-            _scaleMode.SelectedIndexChanged += (s, e) => ApplyScaleMode();
-            var btnProbe = Theme.Btn("Probe 1563 (raw)", 8, 32, 130);
-            _status.AutoSize = false; _status.SetBounds(146, 36, 298, 18); _status.AutoEllipsis = true;
-            var tip = new ToolTip();
-            tip.SetToolTip(btnPlay, "Start playing the drone's RTSP video stream.");
-            tip.SetToolTip(btnStop, "Stop playback.");
-            tip.SetToolTip(btnSnap, "Snapshot → Pictures\\HS175D");
-            tip.SetToolTip(_scaleMode, "Fit = letterbox (whole frame). Fill = crop to fill the box.");
-            tip.SetToolTip(_codec, "Which RTSP stream path to request (H.264 or H.265).");
-            tip.SetToolTip(btnProbe, "Probe the raw UDP-1563 video-transport candidate directly (bypasses RTSP).");
-            bar.Controls.AddRange(new Control[] { btnPlay, btnStop, btnSnap, _codec, _scaleMode, btnProbe, _status });
+            Theme.Apply(this);                                  // recolor the Designer controls
+            // Accent the Play button + mute the status label (special cases Theme.Apply won't infer).
+            btnPlay.BackColor = Theme.AccentDim; btnPlay.ForeColor = Color.White;
+            btnPlay.FlatAppearance.BorderColor = Theme.Accent;
+            btnPlay.FlatAppearance.MouseOverBackColor = Theme.Accent;
+            _status.ForeColor = Theme.Muted;
+            _videoHost.BackColor = Color.Black;
 
+            // The video surface (LibVLC native) is the one thing that cannot live in the Designer.
             try
             {
                 Core.Initialize();
                 _vlc = new LibVLC();
                 _mp = new MediaPlayer(_vlc);
                 _view = new VideoView { MediaPlayer = _mp, Dock = DockStyle.Fill, BackColor = Color.Black };
-                _view.Resize += (s, e) => ApplyScaleMode();   // re-crop on resize so Fill keeps filling
-                Controls.Add(_view);
+                _view.Resize += (s, e) => ApplyScaleMode();     // re-crop on resize so Fill keeps filling
+                _videoHost.Controls.Add(_view);
             }
             catch (Exception ex)
             {
-                Controls.Add(new Label
+                _videoHost.Controls.Add(new Label
                 {
                     Dock = DockStyle.Fill, ForeColor = Theme.Danger, BackColor = Color.Black,
                     TextAlign = ContentAlignment.MiddleCenter, Font = Theme.Mono,
                     Text = "LibVLC failed to load:\r\n" + ex.Message + "\r\n\r\nUse the main window's 'Open Video' (external player) instead."
                 });
             }
-            Controls.Add(bar);
+        }
 
-            btnPlay.Click += (s, e) => Play();
-            btnStop.Click += (s, e) => { try { _mp?.Stop(); SetStatus("stopped", Theme.Muted); } catch { } };
-            btnSnap.Click += (s, e) => Snapshot();
-            btnProbe.Click += (s, e) => ProbeUdp1563();
-            Disposed += (s, e) => Cleanup();
+        // ── event handlers (wired in VideoPanel.Designer.cs) ─────────────────────────────
+        void btnPlay_Click(object? sender, EventArgs e) => Play();
+        void btnStop_Click(object? sender, EventArgs e) { try { _mp?.Stop(); SetStatus("stopped", Theme.Muted); } catch { } }
+        void btnSnap_Click(object? sender, EventArgs e) => Snapshot();
+        void btnProbe_Click(object? sender, EventArgs e) => ProbeUdp1563();
+        void scaleMode_Changed(object? sender, EventArgs e) => ApplyScaleMode();
+
+        // Resolve the Drone IP fresh each time (falls back to the drone's factory AP IP).
+        string Ip()
+        {
+            string v = _ipProvider?.Invoke() ?? "";
+            return string.IsNullOrWhiteSpace(v) ? "192.168.100.1" : v.Trim();
         }
 
         string Url() => _codec.SelectedIndex == 1
-            ? $"rtsp://{RtspUser}:{RtspPass}@{_ip}:{RtspPort}/HYSymaH265VideoSMS"
-            : $"rtsp://{RtspUser}:{RtspPass}@{_ip}:{RtspPort}/HYSymaH264VideoSMS";
+            ? $"rtsp://{RtspUser}:{RtspPass}@{Ip()}:{RtspPort}/HYSymaH265VideoSMS"
+            : $"rtsp://{RtspUser}:{RtspPass}@{Ip()}:{RtspPort}/HYSymaH264VideoSMS";
 
         void Play()
         {
@@ -147,7 +155,7 @@ namespace HS175D
                     udp = new UdpClient();
                     udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                     udp.Client.Bind(new IPEndPoint(IPAddress.Any, 1563));
-                    udp.Connect(_ip, 1563);
+                    udp.Connect(Ip(), 1563);
                     udp.Client.ReceiveTimeout = 1000;
                     udp.Send(new byte[] { 0xD8, 0xC0, 0xD9 }, 3);
 

@@ -284,6 +284,15 @@ Status 2026-07-11: **slot 1 verified end-to-end** (PC `ping 10.9.1.1` → TTL 63
 2nd drone is powered**; QCMAP may contend for extra VAPs. Not persistent (RAM +
 QCMAP-owned) — re-run after a reboot or drone sleep.
 
+> **Automated in the HS175D app (slot 1).** The AirCard tab's **One-Click Bridge**
+> (`DroneBridge.Run`) now does the whole slot-1 path as staged, fail-fast steps:
+> preflight reachability → auto-root → keep the radio awake (all three standby
+> timers) → push `multidrone.sh` + join → verify from the AirCard → **run the PC
+> side itself** (`PcNet.Ensure` applies this Phase-8 static-IP + route setup,
+> elevated, only if not already present) → **verify 10.9.1.1 answers from the PC**.
+> So `fix-ac797-route.ps1` no longer has to be run by hand; it remains the manual
+> reference (and `PcNet` embeds its exact logic).
+
 ---
 
 ## 4. What's in this folder

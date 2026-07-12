@@ -117,4 +117,13 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="lblPrereq.Text" xml:space="preserve">
+    <value>1.  AC797 powered on + connected to the PC by USB (the PC shows a 192.168.1.x network adapter).
+2.  Drone powered on, PROPS OFF, within Wi-Fi range, on 2.4 GHz.
+3.  Drone's Wi-Fi SSID typed into 'Target SSID' below.
+4.  Click One-Click Bridge — it auto-roots the AC797, keeps the radio awake, and sets the PC route (approve the one-time UAC prompt).</value>
+  </data>
+  <data name="lblOffloadNote.Text" xml:space="preserve">
+    <value>Enable + Connect auto-roots (AT keygen → telnet) then joins the AP via wpa_cli. The Wlan.Offload dx keys are OEM-dead; this bypasses them. WPA2 AP: fill the passphrase; drone (open AP): leave it blank.</value>
+  </data>
 </root>

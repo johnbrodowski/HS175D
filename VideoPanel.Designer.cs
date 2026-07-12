@@ -1,0 +1,146 @@
+namespace HS175D
+{
+    partial class VideoPanel
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Cleanup();                       // release LibVLC before the control goes away
+                components?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            components = new System.ComponentModel.Container();
+            _bar = new Panel();
+            btnPlay = new Button();
+            btnStop = new Button();
+            btnSnap = new Button();
+            _codec = new ComboBox();
+            _scaleMode = new ComboBox();
+            btnProbe = new Button();
+            _status = new Label();
+            _videoHost = new Panel();
+            _tip = new ToolTip(components);
+            _bar.SuspendLayout();
+            SuspendLayout();
+            //
+            // _bar
+            //
+            _bar.Controls.Add(btnPlay);
+            _bar.Controls.Add(btnStop);
+            _bar.Controls.Add(btnSnap);
+            _bar.Controls.Add(_codec);
+            _bar.Controls.Add(_scaleMode);
+            _bar.Controls.Add(btnProbe);
+            _bar.Controls.Add(_status);
+            _bar.Dock = DockStyle.Top;
+            _bar.Name = "_bar";
+            _bar.Size = new Size(448, 60);
+            //
+            // btnPlay
+            //
+            btnPlay.Location = new Point(8, 6);
+            btnPlay.Name = "btnPlay";
+            btnPlay.Size = new Size(70, 26);
+            btnPlay.Text = "▶ Play";
+            btnPlay.Click += btnPlay_Click;
+            //
+            // btnStop
+            //
+            btnStop.Location = new Point(82, 6);
+            btnStop.Name = "btnStop";
+            btnStop.Size = new Size(62, 26);
+            btnStop.Text = "■ Stop";
+            btnStop.Click += btnStop_Click;
+            //
+            // btnSnap
+            //
+            btnSnap.Location = new Point(148, 6);
+            btnSnap.Name = "btnSnap";
+            btnSnap.Size = new Size(34, 26);
+            btnSnap.Text = "📷";
+            btnSnap.Click += btnSnap_Click;
+            //
+            // _codec
+            //
+            _codec.DropDownStyle = ComboBoxStyle.DropDownList;
+            _codec.Items.AddRange(new object[] { "H.264  /HYSymaH264VideoSMS", "H.265  /HYSymaH265VideoSMS" });
+            _codec.Location = new Point(186, 7);
+            _codec.Name = "_codec";
+            _codec.Size = new Size(188, 24);
+            _codec.SelectedIndex = 0;
+            //
+            // _scaleMode
+            //
+            _scaleMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            _scaleMode.Items.AddRange(new object[] { "Fit", "Fill" });
+            _scaleMode.Location = new Point(378, 7);
+            _scaleMode.Name = "_scaleMode";
+            _scaleMode.Size = new Size(62, 24);
+            _scaleMode.SelectedIndex = 0;
+            _scaleMode.SelectedIndexChanged += scaleMode_Changed;
+            //
+            // btnProbe
+            //
+            btnProbe.Location = new Point(8, 32);
+            btnProbe.Name = "btnProbe";
+            btnProbe.Size = new Size(130, 26);
+            btnProbe.Text = "Probe 1563 (raw)";
+            btnProbe.Click += btnProbe_Click;
+            //
+            // _status
+            //
+            _status.AutoEllipsis = true;
+            _status.Location = new Point(146, 36);
+            _status.Name = "_status";
+            _status.Size = new Size(298, 18);
+            _status.Text = "idle";
+            //
+            // _videoHost
+            //
+            _videoHost.BackColor = Color.Black;
+            _videoHost.Dock = DockStyle.Fill;
+            _videoHost.Name = "_videoHost";
+            _videoHost.Size = new Size(448, 240);
+            //
+            // tooltips
+            //
+            _tip.SetToolTip(btnPlay, "Start playing the drone's RTSP video stream.");
+            _tip.SetToolTip(btnStop, "Stop playback.");
+            _tip.SetToolTip(btnSnap, "Snapshot → Pictures\\HS175D");
+            _tip.SetToolTip(_scaleMode, "Fit = letterbox (whole frame). Fill = crop to fill the box.");
+            _tip.SetToolTip(_codec, "Which RTSP stream path to request (H.264 or H.265).");
+            _tip.SetToolTip(btnProbe, "Probe the raw UDP-1563 video-transport candidate directly (bypasses RTSP).");
+            //
+            // VideoPanel
+            //
+            Controls.Add(_videoHost);
+            Controls.Add(_bar);
+            Name = "VideoPanel";
+            Size = new Size(448, 300);
+            _bar.ResumeLayout(false);
+            ResumeLayout(false);
+        }
+
+        #endregion
+
+        private Panel _bar;
+        private Button btnPlay;
+        private Button btnStop;
+        private Button btnSnap;
+        private ComboBox _codec;
+        private ComboBox _scaleMode;
+        private Button btnProbe;
+        private Label _status;
+        private Panel _videoHost;
+        private ToolTip _tip;
+    }
+}

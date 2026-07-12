@@ -52,7 +52,9 @@ namespace HS175D
             // Custom panels live OUTSIDE the Designer file (VideoPanel needs LibVLC + the drone IP,
             // which don't exist at design time) — added here at runtime, the same way Form1 fills its
             // video panel in OnLoad. This is what lets the Designer open the form.
-            _tabVideo.Controls.Add(new VideoPanel(_ip));
+            var videoPanel = new VideoPanel();
+            videoPanel.SetIpProvider(() => _ip);
+            _tabVideo.Controls.Add(videoPanel);
             _tabEsp32.Controls.Add(new Esp32Panel());
             _tabNrf24.Controls.Add(new Nrf24Panel());
 

@@ -31,6 +31,7 @@ namespace HS175D
         // ---- Camera / JSON ----
         private System.Windows.Forms.Panel grpCam;
         private System.Windows.Forms.Panel pnlVideo;
+        private VideoPanel _videoPanel;
         private System.Windows.Forms.Button _btnTime;
         private System.Windows.Forms.Button _btnRecOn;
         private System.Windows.Forms.Button _btnRecOff;
@@ -190,6 +191,7 @@ namespace HS175D
             _btnSweep = new Button();
             _btnInfo = new Button();
             pnlVideo = new Panel();
+            _videoPanel = new VideoPanel();
             grpGim = new Panel();
             lblTilt = new Label();
             _tbGimbal = new TrackBar();
@@ -609,16 +611,22 @@ namespace HS175D
             _btnInfo.TabIndex = 14;
             _btnInfo.Text = "Drone Info";
             _btnInfo.Click += BtnInfo_Click;
-            // 
+            //
             // pnlVideo
-            // 
+            //
+            pnlVideo.Controls.Add(_videoPanel);
             pnlVideo.Location = new Point(460, 70);
             pnlVideo.Name = "pnlVideo";
             pnlVideo.Padding = new Padding(1, 23, 1, 9);
             pnlVideo.Size = new Size(448, 240);
             pnlVideo.TabIndex = 5;
             pnlVideo.Text = "Live video";
-            // 
+            //
+            // _videoPanel
+            //
+            _videoPanel.Dock = DockStyle.Fill;
+            _videoPanel.Name = "_videoPanel";
+            //
             // grpGim
             // 
             grpGim.Controls.Add(lblTilt);

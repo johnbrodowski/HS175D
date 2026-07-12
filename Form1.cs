@@ -130,6 +130,13 @@ namespace HS175D
         public Form1()
         {
             InitializeComponent();
+
+            // Restore the last-used Drone IP (e.g. 10.9.1.1 when going through the AirCard
+            // bridge) so it survives restarts, and persist any change the user makes.
+            AppSettings.Load();
+            if (!string.IsNullOrWhiteSpace(AppSettings.DroneIp)) _txtIp.Text = AppSettings.DroneIp;
+            _txtIp.TextChanged += (s, e) => { AppSettings.DroneIp = _txtIp.Text.Trim(); AppSettings.Save(); };
+
             timeBeginPeriod(1);          // 1ms Windows timer resolution — needed for accurate Thread.Sleep in the control loop
             // SAFETY: mirror the "Enable flight commands" checkbox into a volatile the control
             // loop reads each tick. While unchecked, the loop streams neutral only (see ControlLoop).
@@ -501,8 +508,9 @@ namespace HS175D
             foreach (var card in new[] { grpTel, grpCam, grpGim, grpFly, grpSend, pnlVideo, grpLog })
                 Theme.CardChrome(card);
 
-            // Live video drops into its fixed Designer slot (its constructor needs the IP).
-            pnlVideo.Controls.Add(new VideoPanel(_txtIp.Text) { Dock = DockStyle.Fill });
+            // Live video is a Designer control inside pnlVideo (visible at design time); it only
+            // needs the live Drone IP wired in at runtime so Play/Probe follow the IP box.
+            _videoPanel.SetIpProvider(() => _txtIp.Text.Trim());
 
             AddTooltips();
             BuildMenuAndTray();

@@ -118,7 +118,15 @@ namespace HS175D
                 var sh = new RootShell(ip);
                 string st = sh.RunCmd("wpa_cli -i wlan0 status 2>&1");
                 string state = Field2(st, "wpa_state");
+                // wpa_cli status usually omits ip_address; the real STA IP comes from the
+                // kernel, so read it from ifconfig (same `inet addr:` the scripts parse).
                 string sip = Field2(st, "ip_address");
+                if (sip.Length == 0)
+                {
+                    string ifc = sh.RunCmd("ifconfig wlan0 2>/dev/null");
+                    var m = Regex.Match(ifc, @"inet addr:\s*([0-9.]+)");
+                    if (m.Success) sip = m.Groups[1].Value;
+                }
                 void Set()
                 {
                     if (state.Length > 0) lblOffloadStatus.Text = state;
