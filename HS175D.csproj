@@ -29,14 +29,17 @@
     <Compile Remove="drone_protocol\**" />
     <Compile Remove="WiFiClientBasic\**" />
     <Compile Remove="archive\**" />
+    <Compile Remove="aircard_dump\**" />
     <EmbeddedResource Remove="docs\**" />
     <EmbeddedResource Remove="drone_protocol\**" />
     <EmbeddedResource Remove="WiFiClientBasic\**" />
     <EmbeddedResource Remove="archive\**" />
+    <EmbeddedResource Remove="aircard_dump\**" />
     <None Remove="docs\**" />
     <None Remove="drone_protocol\**" />
     <None Remove="WiFiClientBasic\**" />
     <None Remove="archive\**" />
+    <None Remove="aircard_dump\**" />
   </ItemGroup>
 
 </Project>

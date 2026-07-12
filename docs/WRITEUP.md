@@ -119,8 +119,11 @@ change exactly one input, watch exactly one byte:
 - **Arming** is a stick *gesture*, not a toggle — a specific throttle motion — which is
   why it was long mistaken for a hidden command.
 - **Mode select (GPS ↔ optical)** is a **momentary pulse** in the command byte: the
-  button drives one byte to a specific value for a firmware-timed hold (~1.75 s), then
-  it clears back to idle.
+  button drives one byte to a specific value for a short, firmware-timed hold, then
+  it clears back to idle. ⚠️ *Exact duration unreconciled*: this section originally
+  estimated ~1.75 s, but the source capture (`dumps/rc_boot_config_2026-07-01.txt`)
+  measured ~17 frames (≈75 ms) — a large discrepancy neither re-measured nor resolved.
+  Tracked in `ATTENTION.md` A8 for a follow-up capture.
 
 That last one produced the writeup's second big lesson. Comparing a **steady** GPS
 capture against a **steady** optical capture showed them **byte-for-byte identical** —
@@ -150,16 +153,26 @@ guess.
 
 The bind address is only present on the wire for a **few milliseconds during
 power-on**, inside a configuration burst — invisible over the air and easy to miss on
-the bus. It was pinned down three independent ways and cross-checked for agreement:
+the bus. It was confirmed two independent ways, plus a functional check:
 
 1. **SPI capture** of the power-on configuration burst (bus must be armed *before* the
-   RC boots).
-2. **I²C EEPROM** read of the controller's persisted pairing state (the address *at
-   rest*, between boots).
-3. **Over-the-air** capture, confirming the same address in flight.
+   RC boots) — the source of the bind address, and (after a byte-order correction) the
+   live control address too.
+2. **Over-the-air**: a second nRF24-class radio, parked on the corrected live-control
+   address, heard the real RC's live packets in flight — an independent confirmation of
+   the control address.
+3. **Functional**: transmitting the bind address from the impersonator produced a real
+   cold-start bind (red-flash → green re-lock) on the aircraft — the bind address working
+   in practice, not just looking right on a capture.
 
-Three sources agreeing is the standard that separates *"I think this is it"* from
-*"this is it."*
+*(A third **passive** cross-check — reading the RC's I²C EEPROM, which likely persists
+the pairing state at rest — was planned as an independent source but was superseded by
+the SPI/OTA fix before it was carried out. It was never completed and does not factor
+into the confirmation above; it remains open as a way to add a true third independent
+source, tracked in `ATTENTION.md` A8.)*
+
+Two sources agreeing, plus the bind address working in practice, is the standard that
+separates *"I think this is it"* from *"this is it."*
 
 ---
 
@@ -196,7 +209,7 @@ end-to-end **remote bypass**.
 | Hopping | Deterministic small round-robin table — characterized *(sequence withheld)* |
 | Control | Stick axes mapped; **arm = throttle gesture**; **mode = momentary command pulse** |
 | Integrity | Unkeyed checksum reverse-engineered; arbitrary valid frames constructible |
-| Addressing | Two-address bind→control handoff; bind address triangulated (SPI + EEPROM + OTA) |
+| Addressing | Two-address bind→control handoff; live address via SPI + OTA, bind address via SPI + functional re-bind (EEPROM cross-check planned, not completed) |
 | Bind | **Cold-start bind reproduced** with factory RC powered off |
 | Rebuild | ESP32 + nRF24 impersonator: bind, arm, mode, full flight |
 | Integration | Driven end-to-end from a desktop app — complete remote bypass |

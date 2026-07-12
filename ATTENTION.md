@@ -79,6 +79,27 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
   `stm32f1x unlock`.**
 - **Status:** 🟡 blocked-but-not-exhausted (L1 done, L3 outstanding); keep off the "done" pile.
 
+### A8. 🔴 WRITEUP.md accuracy gaps — two claims need live re-verification
+- **Where:** `docs/WRITEUP.md` §2.4 (mode-pulse duration), §2.6 (bind-address triangulation).
+- **Why (found 2026-07-11, WRITEUP.md accuracy review):**
+  1. **Mode-pulse duration mismatch.** §2.4 states the optical/GPS mode command holds for
+     **~1.75 s**, but the actual source capture (`dumps/rc_boot_config_2026-07-01.txt`) measured
+     **~17 frames (≈75 ms)** — a ~23x discrepancy, already flagged once (F1, resolved section) as
+     "not re-measured." WRITEUP.md now carries an inline caveat, but the true duration is still
+     unknown.
+  2. **Bind-address triangulation overclaimed.** §2.6 originally claimed three independent sources
+     (SPI + **I²C EEPROM** + OTA). The EEPROM read (`docs/RC_LINK_SNIFF.md` §11.5) was only ever
+     planned — "in progress when storm hit" — and was superseded by the SPI/byte-order fix before
+     being carried out. The real verification was SPI capture + OTA listen (control address) plus a
+     functional re-bind check (bind address) — solid, but not the "three independent sources" the
+     writeup claimed. WRITEUP.md now reflects this correctly; the EEPROM read itself is still undone.
+- **Next action (needs bench time, not just docs):**
+  1. Live-capture the mode-toggle button press with the Pico/sigrok tap and count frames/timestamp
+     the assertion directly, to settle the real hold duration once and for all.
+  2. Optionally complete the `esp32_24c02_dump` EEPROM read (tool already exists, wiring documented in
+     `RC_LINK_SNIFF.md` §11.5) to get a genuine third independent confirmation of the bind address.
+- **Status:** 🔴 open — both are "go get one more real capture" items, not doc-only fixes.
+
 ---
 
 ## B. AC797 (AirCard 797S) — new, rough edges from the first sitting

@@ -531,6 +531,7 @@ namespace HS175D
             // one none keeps it open/visible when Form1 is minimized (SR: user wants it independent).
             m.Items.Add("Serial Monitor…", null, (s, e) => new SerialMonitorForm().Show());
             m.Items.Add("WiFi Adapter (PC)…", null, (s, e) => new WifiAdapterForm().Show(this));
+            m.Items.Add("AirCard 797 (router)…", null, (s, e) => new AirCardForm().Show(this));
             m.Items.Add("Xbox Controller…", null, (s, e) => new GamepadForm(() => FlightArmed, (t, y, p, r) => ApplyExternalSticks(StickSource.Gamepad, t, y, p, r), CenterSticksExternal).Show(this));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Appearance settings…", null, (s, e) => OpenSettings());
