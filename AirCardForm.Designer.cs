@@ -381,7 +381,7 @@ namespace HS175D
             lblOffloadNote.Location = new Point(15, 155);
             lblOffloadNote.Name = "lblOffloadNote";
             lblOffloadNote.Size = new Size(600, 17);
-            lblOffloadNote.Text = "Offload.Enabled is OEM-security: run OEM Unlock (AT Console tab) first if a write is rejected.";
+            lblOffloadNote.Text = "Enable + Connect auto-roots (AT keygen → telnet) then joins the AP via wpa_cli. The Wlan.Offload dx keys are OEM-dead; this bypasses them. WPA2 AP: fill the passphrase; drone (open AP): leave it blank.";
             //
             // btnBridge
             //

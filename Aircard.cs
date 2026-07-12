@@ -245,6 +245,49 @@ namespace HS175D
             return $"challenge = {challenge}\nresponse  = {resp}\n{r2.Trim()}";
         }
 
+        /// <summary>
+        /// Unlock the OEM engineering lock, then run one or more privileged AT commands
+        /// (e.g. <c>AT!CUSTOM="TELNETENABLE",1</c>, <c>AT!RESET</c>) in the SAME session.
+        /// The lock resets when the socket closes, so the unlock and every privileged
+        /// command it gates must share one connection (see README Phase 4 / setflags.py).
+        /// Returns a transcript; the first line reports the unlock result. When the
+        /// unlock does not return OK the privileged commands are not sent.
+        /// </summary>
+        public string UnlockAndRun(params string[] privilegedCmds)
+        {
+            using var c = new TcpClient();
+            c.Connect(Ip, 5510);
+            using var s = c.GetStream();
+
+            Write(s, "AT!OPENLOCK?");
+            string r = Read(s, 1500, 300);
+            var m = Regex.Match(r, "\\b([0-9A-Fa-f]{16})\\b");
+            if (!m.Success) return "unlock: no challenge in reply:\n" + r.Trim();
+            string challenge = m.Groups[1].Value.ToUpperInvariant();
+            string resp = new OpenLockKeygen().Response(challenge);
+            Write(s, $"AT!OPENLOCK=\"{resp}\"");
+            string unlock = Read(s, 1500, 300).Trim();
+
+            var log = new StringBuilder();
+            log.AppendLine($"AT!OPENLOCK=\"{resp}\" -> {OneLine(unlock)}");
+            if (!unlock.Contains("OK", StringComparison.OrdinalIgnoreCase))
+            {
+                log.Append("unlock did not return OK — privileged commands skipped.");
+                return log.ToString();
+            }
+            foreach (var cmd in privilegedCmds)
+            {
+                Write(s, cmd);
+                // AT!RESET reboots immediately, so its reply may just be the socket dropping.
+                string rr = Read(s, 2500, 400).Trim();
+                log.AppendLine($"$ {cmd} -> {OneLine(rr)}");
+            }
+            return log.ToString().TrimEnd();
+        }
+
+        private static string OneLine(string s) =>
+            string.Join(" ", s.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries));
+
         private static void Write(NetworkStream s, string cmd)
         {
             byte[] b = Encoding.ASCII.GetBytes(cmd + "\r\n");

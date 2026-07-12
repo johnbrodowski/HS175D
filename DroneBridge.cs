@@ -132,18 +132,14 @@ esac
             droneSsid = droneSsid.Trim();
             if (droneSsid.Length == 0) { log("STOP: no drone SSID entered."); return false; }
 
-            // [1/5] root shell reachable?
-            log(">>> [1/5] Checking AirCard root shell (telnet 23 @ " + aircardIp + ") ...");
-            string id;
-            try { id = sh.RunCmd("id"); }
-            catch (Exception ex) { log("STOP: cannot reach root telnet — " + ex.Message); return false; }
-            if (!id.Contains("uid=0"))
+            // [1/5] root shell — auto-enable telnet (AT!OPENLOCK -> TELNETENABLE -> reset)
+            // if it isn't already up, so this is genuinely one-click even from a stock unit.
+            log(">>> [1/5] Ensuring AirCard root shell (telnet 23 @ " + aircardIp + ") ...");
+            if (!AircardRoot.EnsureRoot(aircardIp, log))
             {
-                log("STOP: not a root shell. Got: " + id);
-                log("      (Is TELNETENABLE on? See aircard_dump/README.md Phase 4.)");
+                log("STOP: no root shell (see the AT transcript above).");
                 return false;
             }
-            log("    OK: " + id);
 
             // [2/5] keep the Wi-Fi radio awake (best-effort; non-fatal)
             log(">>> [2/5] Keeping Wi-Fi radio up (standby timers -> 0) ...");

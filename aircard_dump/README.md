@@ -220,6 +220,13 @@ supplicant, so `wpa_cli`‑added networks may need to coexist with / beat QCMAP'
 own reconfig. `QCMAP_StaInterface` (8 KB ELF) is only event‑notify glue
 (→ `/etc/qcmap_sta_uds_file`), not where networks are set.
 
+> **Automated in the HS175D app.** The AirCard tab's **Enable + Connect** button
+> (`OffloadStation.Connect` → `/tmp/offload-connect.sh`) drives exactly this
+> `wpa_cli` station path — **not** the dead `Wlan.Offload.*` dx keys — and first
+> calls `AircardRoot.EnsureRoot`, which auto‑runs Phase 3–4 (AT!OPENLOCK keygen →
+> `TELNETENABLE`/`ADBENABLE` → `AT!RESET`) if telnet isn't already up. Leave the
+> passphrase blank for an open AP (a drone), fill it for a WPA2 AP.
+
 **WiFi + USB at the same time — it's a power‑save behavior, not a lock.**
 Two flags already permit WiFi on USB (`Power.WiFiOffOnPCUsb=0`,
 `Power.WiFiOffOnTethered=0`), but `<WLANEnableAtBootup>0` (off at boot) plus the
