@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Address Listener — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Address Listener</h1>
+  <span class="crumbs">Tools &#9656; ESP32 Tools &#9656; Address Listener</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_addr_listen/esp32_nrf24_addr_listen.ino</code> &mdash; a proper (non-promiscuous)
+  addressed receiver: once configured with a known address, the radio hardware filters to just
+  that peer, so packets arrive clean and byte-aligned instead of needing manual frame-sync like
+  the promiscuous tools do.
+</p>
+
+<h2 id="stale-address-warning">Address discrepancy &mdash; read before using</h2>
+<p>
+  <span class="badge conf-bad">❓ stale hypothesis, not the confirmed link</span> This sketch's
+  header comment and hardcoded address predate the byte-order fix documented in
+  <a href="rf-rc-link.html#link-parameters" onclick="return hubNav('rf-rc-link.html','link-parameters')">rf-rc-link.html</a>.
+  It hardcodes a <strong>4-byte</strong> address, <code>0A C1 1B 69</code> (address width 4),
+  calling it "ground-truth" from an earlier promiscuous capture. The now-confirmed control-link
+  address, resolved later by <code>esp32_nrf24_rc_listen</code>, is a different,
+  <strong>5-byte</strong> address: <code>2F 6D 23 58 A1</code> (on-air <code>A1 58 23 6D 2F</code>).
+  These do not match in either length or bytes. As currently written, this sketch is listening
+  for a superseded/incorrect address and will not receive real control-link traffic &mdash;
+  treat it as a historical artifact of the RE process (useful for the print-on-change /
+  start-on-connect mechanics below) rather than a working link-address listener as-is. It would
+  need its <code>addrF</code>/<code>addrR</code> constants and address width updated to the
+  confirmed 5-byte address to actually hear the control link.
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  Two mechanics worth knowing about, per the file's own header comment:
+</p>
+<ul>
+<li><strong>Start-on-connect</strong> &mdash; the sketch does <em>not</em> begin listening in
+  <code>setup()</code>. It waits until the host opens the serial port and sends any byte (a
+  "wake" byte), then calls <code>radio.startListening()</code>. This is designed for the
+  project's C# Serial Monitor tool, which must leave DTR/RTS off on connect so opening the port
+  doesn't reset the board first.</li>
+<li><strong>Print-on-change</strong> &mdash; the RC's beacon is mostly static frame-to-frame, so
+  the sketch keeps an 18-byte "last" buffer and only prints when the new packet differs from it.
+  This makes stick moves and mode toggles visually jump out instead of scrolling past in a wall
+  of identical beacon lines.</li>
+</ul>
+<p>It's also built for a <strong>two-board split</strong>: per-unit <code>CHANNEL</code> and
+<code>ADDR_REVERSED</code> <code>#define</code>s let two physical boards cover different hop
+channels (or the same channel with opposite address byte order, to resolve an order ambiguity
+quickly).</p>
+
+<h2 id="hardware-wiring">Hardware &amp; wiring</h2>
+<p><span class="badge conf-good">✅ from source header comment</span> ESP32 DevKit v1 +
+nRF24L01+: CE=GPIO4/D4, CSN=GPIO5/D5, SCK=D18, MISO=D19, MOSI=D23, VCC=3.3V + decoupling cap.
+This is the one sketch in the batch that spells out the full SPI pinout explicitly rather than
+relying on the RF24 library's VSPI defaults implicitly.</p>
+
+<h2 id="build-flash">Build / flash</h2>
+<ul>
+<li>Arduino IDE, ESP32 board target. Library: <code>RF24</code> (only <code>SPI.h</code> +
+  <code>RF24.h</code> included).</li>
+<li>Before flashing each of the two boards, edit the two <code>#define</code>s near the top:
+  <pre><code>#define CHANNEL        25     // 0x19; try 41 / 57 / 73 (0x29/39/49) on the 2nd board
+#define ADDR_REVERSED   0     // 0 = 0A C1 1B 69 ; 1 = reversed 69 1B C1 0A</code></pre>
+  Suggested split per the comment: Board A = <code>CHANNEL 25, ADDR_REVERSED 0</code>; Board B
+  = <code>CHANNEL 41, ADDR_REVERSED 0</code> (covers a second hop channel) &mdash; or, to
+  resolve byte order quickly, run both boards on <code>CHANNEL 25</code> with A=0 and B=1.</li>
+</ul>
+
+<h2 id="usage">Usage</h2>
+<p>Serial monitor at <span class="badge conf-good">✅ 115200 baud</span>. On boot (before the
+host connects):</p>
+<pre><code>addr_listen ready — waiting for host to open the serial port…</code></pre>
+<p>Once the host opens the port and sends the wake byte:</p>
+<pre><code>STARTED  ch=25  addr=0A C1 1B 69</code></pre>
+<p>No further serial commands are read after that &mdash; it's receive-only from here. Each
+subsequent line is an 18-byte packet (only printed when it differs from the previous one),
+zero-padded upper-case hex, space-separated:</p>
+<pre><code>0A C1 1B 69 20 00 00 00 00 00 00 00 00 00 00 00 00 B3</code></pre>
+
+<h2 id="protocol-constants">Protocol constants baked into the code</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Default channel</td><td><code>25</code> (comment suggests trying 41/57/73 on a 2nd board)</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Hardcoded address (forward / reversed)</td><td><code>0A C1 1B 69</code> / <code>69 1B C1 0A</code>, 4-byte width</td><td><span class="badge conf-bad">❓ superseded &mdash; see warning above</span></td></tr>
+<tr><td>Payload size</td><td>18 bytes</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Data rate / Auto-ack / CRC</td><td>1 Mbps / off / disabled ("accept by address only")</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+</tbody>
+</table>
+
+<p>See also:
+<a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools index</a> &middot;
+<a href="rf-rc-link.html#arm-gate-state-machine" onclick="return hubNav('rf-rc-link.html','arm-gate-state-machine')">RF / RC-Link (BK2425)</a>
+for the confirmed 5-byte control-link address this sketch's own hardcoded address does not
+match &middot;
+<a href="esp32-channel-scanner.html" onclick="return hubNav('esp32-channel-scanner.html', null)">ESP32 — Channel/Rate Scanner</a>,
+an earlier-stage tool on the same channel/address hunt.</p>
+
+</body>
+</html>

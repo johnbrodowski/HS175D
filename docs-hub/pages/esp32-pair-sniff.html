@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Pair Sniff (Bind Handshake Capture) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Pair Sniff (Bind Handshake Capture)</h1>
+  <span class="crumbs">Tools &#9656; ESP32 Tools &#9656; Pair Sniff</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_pair_sniff/esp32_nrf24_pair_sniff.ino</code> — a two-board promiscuous
+  capture aimed at the one half of the bind/pairing handshake nobody has caught yet: the
+  <strong>drone's</strong> reply. The working impersonator
+  (<a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">esp32-optical-tx.html</a>)
+  announces one-way and doesn't reliably pair, which implies pairing is two-way and the drone
+  talks back on an address/channel we haven't seen.
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  Runs promiscuous (no CRC, short 3-byte address, preamble-match trick — same idea as
+  <a href="esp32-promiscuous-sniff.html" onclick="return hubNav('esp32-promiscuous-sniff.html', null)">esp32-promiscuous-sniff.html</a>)
+  so it catches packets from <em>any</em> address, not just the RC's known one. The intended
+  procedure, from the file's own header comment: run one sketch on each of two ESP32 boards,
+  start both sniffers, power the drone on (it waits ~30s to pair), then power the real RC on
+  and let them pair, watching both serial outputs. Any packet that isn't the RC's already-known
+  frame shapes (<code>7E..</code> / <code>A1 58 23 6D 2F..</code> / <code>25..</code> /
+  <code>A0..</code>) is presumed to be the drone talking.
+</p>
+<p>
+  Per <a href="rf-rc-link.html#arm-gate-state-machine" onclick="return hubNav('rf-rc-link.html','arm-gate-state-machine')">rf-rc-link.html</a>,
+  this capture is planned but its result "isn't recorded as resolved" — i.e. the drone's bind
+  reply has not yet been confirmed caught by this tool.
+</p>
+
+<h2 id="hardware-wiring">Hardware &amp; wiring</h2>
+<p>ESP32 + nRF24L01+, CE=GPIO4, CSN=GPIO5 (SPI on default VSPI pins, not overridden in this
+sketch). Needs <strong>two</strong> boards run simultaneously, one per <code>NODE</code> value.</p>
+
+<h2 id="build-flash">Build / flash</h2>
+<ul>
+<li>Arduino IDE, ESP32 board target. Library: <code>RF24</code> (+ bundled <code>printf.h</code>).</li>
+<li>Before flashing each board, edit the compile-time macro near the top of the file:
+  <pre><code>// ===== set per board =====
+#define NODE 0
+// =========================</code></pre>
+  Set <code>NODE 0</code> on the first board and <code>NODE 1</code> (or anything non-zero) on
+  the second, then re-flash. There is no runtime/serial way to switch node role — it's baked
+  in at compile time.</li>
+</ul>
+<p><span class="badge conf-warn">🔶 discrepancy in current source</span> — the header comment
+describes NODE 0 covering the bind channels (<code>09/20/30/40</code>) and NODE 1 covering the
+hop channels (<code>19/29/39/49</code>) to split coverage across both bands. The actual
+<code>#if NODE == 0</code> / <code>#else</code> code, however, assigns the <em>same</em>
+<code>CHANS[]</code> array — <code>{0x09, 0x20, 0x30, 0x40}</code> — to both branches; only the
+promiscuous-match <code>PREAMBLE</code> differs (<code>0xAA</code> for node 0,
+<code>0x55</code> for node 1). As currently written, both boards only ever watch the bind
+channels, not the hop channels the comment claims for node 1. This reads like an unfinished
+edit rather than an intentional change — worth fixing (or at minimum being aware of) before
+relying on "node 1 covers the hop set."</p>
+
+<h2 id="usage">Usage</h2>
+<p>Serial monitor at <span class="badge conf-good">✅ 115200 baud</span>. On boot:</p>
+<pre><code>NODE0 bind AA — promiscuous. Start me, then power DRONE, then RC. Non-RC bytes = drone.</code></pre>
+<p>No serial command interface — it starts listening immediately in <code>setup()</code> and
+just runs; there are no keys to press. The loop hops across this node's <code>CHANS[]</code>
+set every 60ms (round-robin) so it doesn't sit parked on one channel, and prints any received
+32-byte payload's first 16 bytes whenever one arrives:</p>
+<pre><code>[NODE0 bind AA ch=0x09] A1 58 23 6D 2F AA AA BB B1 E7 00 00 00 00 00 00</code></pre>
+
+<h2 id="protocol-constants">Protocol constants baked into the code</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Channel set (both nodes, per actual code)</td><td><code>0x09 / 0x20 / 0x30 / 0x40</code></td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Channel set (per header comment, node 1 — not actually implemented)</td><td><code>0x19 / 0x29 / 0x39 / 0x49</code></td><td><span class="badge conf-warn">🔶 comment only, contradicted by code</span></td></tr>
+<tr><td>Preamble (node 0 / node 1)</td><td><code>0xAA</code> / <code>0x55</code></td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Payload size</td><td>32 bytes</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Data rate / Auto-ack / CRC</td><td>1 Mbps / off / disabled</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Channel hop interval</td><td>60 ms per channel, round-robin</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+</tbody>
+</table>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a>
+  &sect;11.1&ndash;11.5 (arm-gate state machine, RC board topology, bind-handshake plan).
+</div>
+
+<p>See also:
+<a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools index</a> &middot;
+<a href="rf-rc-link.html#arm-gate-state-machine" onclick="return hubNav('rf-rc-link.html','arm-gate-state-machine')">RF / RC-Link (BK2425)</a> &middot;
+<a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">ESP32 — Optical/Arm Impersonator</a>,
+the tool whose one-way bind announce this sketch is trying to explain the failure of.</p>
+
+</body>
+</html>

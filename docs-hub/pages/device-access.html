@@ -41,6 +41,72 @@
 with no control stream, which drops FTP/adb mid-task. Keep the stock app (or the RE app) streaming
 for the keepalive while working over adb/FTP.</p>
 
+<h2 id="rooting-commands">Connecting &amp; rooting — command reference</h2>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Root was never "enabled" — it was already there.
+  Rockchip ships an <code>adbd</code> daemon in their Linux SDK (not Android-exclusive); the SoC boots
+  it as one of its normal services alongside the WiFi AP and <code>img_trans_app</code>. Port 5555 is
+  simply silent/undocumented in the stock app, not access-controlled. No exploit, no unlock step —
+  join the AP and connect. See
+  <a href="../../DRONE_ARCHITECTURE.md" target="_blank">DRONE_ARCHITECTURE.md</a> §6 ("Where ADB fits").
+</p>
+<table>
+<thead><tr><th>Step</th><th>Command</th><th>Notes</th></tr></thead>
+<tbody>
+<tr>
+  <td>1. Join the AP</td>
+  <td><em>(WiFi association, not a command)</em></td>
+  <td>SSID <code>HolyStoneFPV_5G_50043d</code> (or the 2.4 GHz variant post-switch) → AP at <code>192.168.100.1</code></td>
+</tr>
+<tr>
+  <td>2. ADB connect</td>
+  <td><code>adb connect 192.168.100.1:5555</code></td>
+  <td>silent port, unadvertised in the app, always open</td>
+</tr>
+<tr>
+  <td>3. Root shell</td>
+  <td><code>adb shell</code></td>
+  <td>drops straight to <code>uid=0</code> — no login, no privilege escalation needed</td>
+</tr>
+<tr>
+  <td>4. FTP login (alt / parallel path)</td>
+  <td><code>host 192.168.100.1  port 21</code><br><code>user HY819  pass 1663819</code></td>
+  <td><em>stupid-ftpd</em>, serverroot <code>/</code>, flag <code>A</code> (full R/W). Hardcoded in the
+  stock Android app's <code>FtpManager</code> — identical on every unit, not per-device. Anonymous login disabled.</td>
+</tr>
+<tr>
+  <td>5. Read the flash map</td>
+  <td><code>adb shell cat /proc/mtd &gt; mtd_layout.txt</code></td>
+  <td>parsed result is the partition table below (§ Flash layout) — raw byte-for-byte console output
+  wasn't preserved verbatim in the source docs, only the parsed sizes/offsets</td>
+</tr>
+<tr>
+  <td>6. Dump a partition</td>
+  <td><code>adb exec-out "dd if=/dev/mtdblock1 bs=4096" &gt; mtd1_uboot.bin</code></td>
+  <td>per-partition pull; swap <code>mtdblock1</code> for <code>4</code> (rootfs, squashfs) or
+  <code>5</code> (<code>/netPrivate</code>, the one RW partition). No programmer needed — root over adb
+  reads <code>/dev/mtdblockN</code> directly.</td>
+</tr>
+<tr>
+  <td>7. Windows/Git-Bash push gotcha</td>
+  <td><code>MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' adb push "$(cygpath -w /tmp/x)" /tmp/x</code></td>
+  <td>MSYS otherwise rewrites the <strong>remote</strong> path into a Windows temp path</td>
+</tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Unbrickable fallback if root access is ever lost:
+  the RV1109 has a Rockchip <strong>maskrom</strong> mode (ROM-level, always available regardless of
+  flash state) — <code>rkdeveloptool ld</code> (list devices) → <code>db &lt;loader&gt;</code>
+  (download boot loader) → <code>rl &lt;start&gt; &lt;count&gt; full.img</code> (read/restore the full
+  image). This is the authoritative recovery path for the Linux side.
+</p>
+<div class="linkout">
+  Full command index (every access/dump/monitor/inject technique, not just root+dump):
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §1 (software
+  access), §2 (dumping/backup)
+</div>
+
 <h2 id="flash-layout">Flash layout (<code>/proc/mtd</code>)</h2>
 <table>
 <thead><tr><th>Partition</th><th>Contents</th><th>Writable?</th><th>Notes</th></tr></thead>

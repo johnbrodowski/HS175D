@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>EEPROM Dump (24C02) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>EEPROM Dump (24C02)</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ ESP32 Tools ▸ EEPROM Dump (24C02)</span>
+</div>
+<p class="intro">
+  Two sketches that do the identical job on different hardware: read out the RC243 controller's
+  8-pin I2C EEPROM (24C02 family, 2&nbsp;Kbit / 256 bytes) and print a hex+ASCII dump. That chip is
+  suspected to hold the ground-truth bind/pairing address, hop config, and stick calibration — the
+  same link params <a href="esp32-rc-listen.html" onclick="return hubNav('esp32-rc-listen.html', null)">RC Listen</a>
+  had to recover indirectly off the SPI bus. <code>esp32_24c02_dump/</code> is the 3.3V ESP32 reader
+  (safest for in-circuit reads against a 3.3V board); <code>arduino_nano_24c02_dump/</code> is the 5V
+  Arduino Nano reader for the 24C02C part variant, intended for a desoldered/standalone read. Both are
+  read-only — neither sketch ever writes to the chip.
+</p>
+
+<h2 id="which-one">Which one to use</h2>
+<table>
+<thead><tr><th></th><th>ESP32 (<code>esp32_24c02_dump</code>)</th><th>Arduino Nano (<code>arduino_nano_24c02_dump</code>)</th></tr></thead>
+<tbody>
+<tr><td>Logic voltage</td><td>3.3V — safe for in-circuit reads against the RC board's native 3.3V rail</td><td>5V — native voltage for the 24C02C part; do <strong>not</strong> use in-circuit if VCC is a shared rail with 3.3V parts</td></tr>
+<tr><td>Recommended use</td><td>In-circuit first pass, RC battery removed so the board is fully off</td><td>Standalone/desoldered read (cleanest — removes the RC's MCU from the bus entirely)</td></tr>
+<tr><td>Extra safety checks</td><td>Bus-idle health check (reads raw SDA/SCL levels before enabling any pull-up) + optional internal pull-ups</td><td>None — relies on AVR's internal ~30k pull-ups enabled by <code>Wire.begin()</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="esp32-variant">ESP32 variant</h2>
+<p>
+  In-circuit is the recommended first attempt: remove the RC battery so the board is fully
+  unpowered (its MCU pins go high-impedance) and clip on, reusing the board's own SDA/SCL
+  pull-ups. If reads NACK or come back as garbage, the theory in the source comment is that the
+  RC's own MCU is contending for the bus — desolder the 24C02 and read it standalone instead, with
+  <code>ENABLE_INTERNAL_PULLUPS</code> turned on.
+</p>
+<h3 id="esp32-wiring">Hardware &amp; wiring</h3>
+<table>
+<thead><tr><th>ESP32 (DevKit v1) pin</th><th>24C02 pin (SOIC-8)</th></tr></thead>
+<tbody>
+<tr><td>3V3</td><td>pin 8 — VCC</td></tr>
+<tr><td>GND</td><td>pin 4 — GND (also tie pin 7 WP → GND, read-only anyway)</td></tr>
+<tr><td>GPIO21 (<code>SDA_PIN</code>)</td><td>pin 5 — SDA</td></tr>
+<tr><td>GPIO22 (<code>SCL_PIN</code>)</td><td>pin 6 — SCL</td></tr>
+<tr><td>—</td><td>pins 1/2/3 (A0/A1/A2 address selects) — usually tied to GND = device address 0x50</td></tr>
+</tbody>
+</table>
+<h3 id="esp32-build">Build / flash</h3>
+<ul>
+  <li>Arduino IDE board: <strong>ESP32 Dev Module</strong> (DevKit v1).</li>
+  <li>Library: <code>Wire.h</code> only (bundled with the ESP32 core — no third-party dependency).</li>
+  <li><code>#define ENABLE_INTERNAL_PULLUPS 1</code> is ON by default in source. Per the in-code
+    comment: a board-OFF in-circuit read kills the board's own pull-ups (tied to a dead 0V rail), so
+    the ESP32 must supply its own; if it still won't answer, external 4.7&ndash;10k resistors from
+    SDA→3V3 and SCL→3V3 are stronger/more reliable than the internal ones.</li>
+</ul>
+<h3 id="esp32-usage">Running it</h3>
+<p>Serial monitor at <strong>115200 baud</strong>. No serial command interface — it runs its full
+scan-and-dump sequence once in <code>setup()</code> and <code>loop()</code> is empty.</p>
+<p>
+  Before touching I2C at all, it reads the raw idle level of SDA/SCL (no pull-up applied yet) as a
+  bus-health check:
+</p>
+<pre><code>bus idle (no internal pullup): SDA=HIGH  SCL=HIGH</code></pre>
+<p>A LOW reading on either line prints a warning that it's a miswired pin, a short, or the RC's MCU
+holding the bus, and that the scan result shouldn't be trusted until it's fixed.</p>
+<p>Then the I2C scan and dump:</p>
+<pre><code>=== 24C02 EEPROM dump ===
+I2C scan:
+  device at 0x50
+
+Reading 256 bytes from 0x50...
+
+000  00 11 22 33 44 55 66 77  88 99 AA BB CC DD EE FF |.."3DUfw........|
+010  ...
+...
+raw hex (256 bytes):
+001122334455667788...
+=== done ===</code></pre>
+<p>If nothing answers in the EEPROM address range:</p>
+<pre><code>  no EEPROM (0x50-0x57) answered.
+  check: VCC/GND/SDA/SCL, board OFF, pull-ups present, WP-&gt;GND.</code></pre>
+<p>If the address is found but the sequential read NACKs partway through:</p>
+<pre><code>READ FAILED (NACK). If in-circuit, MCU may be contending — desolder &amp; retry.</code></pre>
+
+<h3 id="esp32-constants">Constants</h3>
+<table>
+<thead><tr><th>Constant</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>I2C scan range</td><td><code>0x08</code>&#8211;<code>0x77</code> <span class="badge conf-good">✅ read from source</span></td></tr>
+<tr><td>EEPROM address range recognized</td><td><code>0x50</code>&#8211;<code>0x57</code> (A0-A2 select bits)</td></tr>
+<tr><td>Default/assumed address</td><td><code>0x50</code>, overwritten by whatever the scan finds in range</td></tr>
+<tr><td>EEPROM size</td><td>256 bytes (<code>EE_SIZE</code>, 24C02 = 2 Kbit)</td></tr>
+<tr><td>I2C clock</td><td>50 kHz (<code>Wire.setClock(50000)</code> — deliberately gentle for weak/internal pull-ups)</td></tr>
+<tr><td>Read chunk size</td><td>up to 32 bytes per <code>requestFrom()</code> (ESP32 Wire buffer limit)</td></tr>
+</tbody>
+</table>
+
+<h2 id="nano-variant">Arduino Nano variant</h2>
+<p>
+  The 24C02C part is rated 4.5&#8211;5.5V; the Nano is native 5V with 5V-tolerant A4/A5 pins, making
+  it the electrically correct reader for that exact part. The source header calls out that the
+  <strong>safest</strong> use is fully desoldered/standalone, since pushing 5V into the RC board
+  in-circuit can stress its 3.3V parts if VCC turns out to be a shared rail — standalone also removes
+  the MCU from the bus entirely for the cleanest possible read. Unlike the ESP32 variant, this sketch
+  has no pre-flight bus-idle health check.
+</p>
+<h3 id="nano-wiring">Hardware &amp; wiring</h3>
+<table>
+<thead><tr><th>Nano pin</th><th>24C02C pin (SOIC-8)</th></tr></thead>
+<tbody>
+<tr><td>5V</td><td>pin 8 — VCC</td></tr>
+<tr><td>GND</td><td>pin 4 — GND (also WP pin 7 → GND, and A0/A1/A2 pins 1&#8211;3 → GND = address 0x50)</td></tr>
+<tr><td>A4</td><td>pin 5 — SDA</td></tr>
+<tr><td>A5</td><td>pin 6 — SCL</td></tr>
+</tbody>
+</table>
+<h3 id="nano-build">Build / flash</h3>
+<ul>
+  <li>Arduino IDE board: <strong>Arduino Nano</strong> (select the correct processor/bootloader variant for the specific Nano clone in use if the standard upload fails — not specified in source).</li>
+  <li>Library: <code>Wire.h</code> only (AVR core built-in).</li>
+  <li>Relies on the AVR Wire library's internal ~30k pull-ups on A4/A5, enabled automatically by <code>Wire.begin()</code>. Source comment: if reads are flaky, add external 4.7k resistors from SDA→5V and SCL→5V.</li>
+</ul>
+<h3 id="nano-usage">Running it</h3>
+<p>Serial monitor at <strong>115200 baud</strong>. No serial command interface — runs once in <code>setup()</code>, <code>loop()</code> is empty.</p>
+<pre><code>=== 24C02C EEPROM dump (Nano, 5V) ===
+I2C scan:
+  device at 0x50
+
+Reading 256 bytes from 0x50...
+
+000  00 11 22 33 44 55 66 77  88 99 AA BB CC DD EE FF |.."3DUfw........|
+010  ...
+...
+raw hex (256 bytes):
+001122334455667788...
+=== done ===</code></pre>
+<p>If nothing answers in range:</p>
+<pre><code>  no EEPROM (0x50-0x57) answered.
+  check: 5V on VCC(8), GND(4), SDA-&gt;A4(5), SCL-&gt;A5(6), WP(7)-&gt;GND, A0-A2-&gt;GND.</code></pre>
+<p>If the read NACKs:</p>
+<pre><code>READ FAILED (NACK).</code></pre>
+<p>
+  Output formatting is hand-rolled (<code>p2()</code>/<code>p3()</code> hex-print helpers using
+  <code>F()</code>-macro flash strings) rather than <code>Serial.printf</code>-style formatting used
+  in the ESP32 variant — a memory-saving pattern typical of AVR sketches, not a functional
+  difference in the dump itself.
+</p>
+<h3 id="nano-constants">Constants</h3>
+<table>
+<thead><tr><th>Constant</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>I2C scan range</td><td><code>0x08</code>&#8211;<code>0x77</code> <span class="badge conf-good">✅ read from source</span></td></tr>
+<tr><td>EEPROM address range recognized</td><td><code>0x50</code>&#8211;<code>0x57</code></td></tr>
+<tr><td>Default/assumed address</td><td><code>0x50</code>, overwritten by scan result</td></tr>
+<tr><td>EEPROM size</td><td>256 bytes</td></tr>
+<tr><td>I2C clock</td><td>50 kHz</td></tr>
+<tr><td>Read chunk size</td><td>up to 16 bytes per <code>requestFrom()</code> (comment notes AVR Wire buffer is 32 bytes total; code chunks conservatively at 16)</td></tr>
+</tbody>
+</table>
+
+<p>
+  <a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">← back to ESP32 Tools</a>
+  &nbsp;·&nbsp;
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link (BK2425)</a>
+</p>
+
+</body>
+</html>

@@ -114,6 +114,61 @@
   for the wire-level frame format these ride on.
 </p>
 
+<h3 id="camera-settings-detail">Full setting-by-setting reference</h3>
+<p>
+  Message shape on all of these: <code>{"CMD":&lt;n&gt;,"PARAM":&lt;value|object&gt;}</code>
+  (newline-terminated). Value ranges are listed only where actually recovered by RE — everything else
+  is the constant name only, unconfirmed shape. <strong>Never send <code>-1</code> or another
+  out-of-range value to a poison-flagged row</strong> — that's what resets the command server, not the
+  command itself.
+</p>
+<table>
+<thead><tr><th>Setting</th><th>CMD</th><th>Constant</th><th>Value / options</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Resolution (legacy setter)</td><td>16</td><td><code>RESOLUTION_SET</code></td><td>unrecovered — superseded by 127</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto white balance</td><td>17</td><td><code>AUTO_AWB_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto exposure</td><td>18</td><td><code>AE_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto gain</td><td>19</td><td><code>AG_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Hue</td><td>20</td><td><code>HUE_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Saturation</td><td>21</td><td><code>SATURATION_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Brightness</td><td>22</td><td><code>BRIGHTNESS_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Contrast</td><td>23</td><td><code>CONTRAST_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Sharpness</td><td>24</td><td><code>SHAPNESS_SET</code> <em>(sic, firmware typo)</em></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>ISO</td><td>25</td><td><code>ISO_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Image flip</td><td>26</td><td><code>FLIP_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto focus</td><td>27</td><td><code>AUTO_FOCUS_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Frame rate (legacy setter)</td><td>28</td><td><code>FRM_RATE_SET</code></td><td>unrecovered — superseded by 127</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Resolution + FPS (query)</td><td>126</td><td><code>CMD_CAMERA_RESO_FPS_GET</code></td><td>req <code>{"camera":n}</code> → reply <code>{"reso":["2K_L","2.7K"],"2K_L":[50],"2.7K":[25],"cur_reso":…,"cur_fps":…}</code></td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+<tr><td>Resolution + FPS (set)</td><td>127</td><td><code>CMD_CAMERA_RESO_FPS_SET</code></td><td><code>{"camera":n,"reso":"2.7K"|"2K_L","fps":25|50}</code> — <strong>only these two legal pairs</strong> (2K_L@50fps, 2.7K@25fps); replies with two <code>RESULT:0</code> frames (accepted → applied)</td><td><span class="badge conf-good">✅ confirmed safe with valid PARAM</span> / <span class="badge conf-bad">❓ poison on bad PARAM (e.g. <code>-1</code>)</span></td></tr>
+<tr><td>Camera source switch (front/down)</td><td>75</td><td><code>PERSPECTIVE</code> / fw <code>CMD_CSI_SWITCH</code></td><td>PARAM shape TBD; flips <code>cur_csi</code> (read back via CMD 0)</td><td><span class="badge conf-warn">🔶 inferred</span></td></tr>
+<tr><td>Digital / pseudo zoom</td><td>151</td><td><code>CMD_PSEUDO_ZOOM_CONF</code></td><td>sent <strong>by string name</strong>, not int: <code>{"CMD":"CMD_PSEUDO_ZOOM_CONF","PARAM":{"operation":0,"camera":0,"zoom":1}}</code> — 720p sensor, so this is a digital crop, not optical</td><td><span class="badge conf-good">✅ confirmed (Syma-app captured)</span></td></tr>
+<tr><td>Pseudo-color mode</td><td>150</td><td><code>CMD_PSEUDO_COLOR_CONF</code></td><td><code>{"pseudo":n}</code> — returns RESULT -1 when inactive/unsupported on this unit</td><td><span class="badge conf-warn">🔶 inferred</span></td></tr>
+<tr><td>Main-camera pixel/FPS (query)</td><td>143</td><td><code>CMD_MAINCAMERA_PIXEL_FPS_GET</code></td><td>unrecovered PARAM shape</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Main-camera pixel/FPS (set)</td><td>144</td><td><code>CMD_MAINCAMERA_PIXEL_FPS_SET</code></td><td>unrecovered PARAM shape</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Camera zoom (alt setter)</td><td>164</td><td><code>CMD_SET_CAMERA_ZOOM_CONF</code></td><td>unrecovered — likely overlaps 151</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Adaptive bitrate</td><td>152</td><td><code>CMD_ADAPTIVE_BIT_RATE_CONF</code></td><td>unrecovered PARAM shape — the only bitrate-control lead found so far</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Stream / encode format</td><td>138</td><td><code>CMD_STREAM_FORMAT</code> / fw <code>CMD_VIDEO_ENCODE_FORMAT</code></td><td>negotiates H.264 vs H.265 (both present in firmware per video pipeline table above)</td><td><span class="badge conf-good">✅ confirmed (negotiation happens)</span></td></tr>
+<tr><td>Video watermark (timestamp)</td><td>31</td><td><code>TIME_WATER_MARK_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>LED indicator</td><td>32</td><td><code>LED_IND_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Anti-flicker frequency (50/60 Hz)</td><td>33</td><td><code>LIGHT_FREQ_SET</code></td><td>unrecovered — name implies mains-frequency selector</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Screen flip</td><td>34</td><td><code>SCREEN_FLIP_SET</code></td><td>unrecovered — likely app-preview orientation, not sensor</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Flash / status LED control</td><td>112</td><td>fw <code>CMD_FLASH_CTRL</code> (app <code>TMP_112</code>)</td><td>unrecovered PARAM shape</td><td><span class="badge conf-warn">🔶 inferred (real handler exists)</span></td></tr>
+<tr><td>Flash LED (alt)</td><td>131</td><td><code>CMD_FLASH_LED</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>RGB lights</td><td>116</td><td><code>CMD_RGB_LIGHTS_SET</code></td><td>unrecovered — this airframe has no known RGB LEDs, may be shared-platform dead code</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Optical-flow param set</td><td>111</td><td><code>CMD_OPTICAL_PARAM_SET</code></td><td>unrecovered — likely maps to <code>flowCorrection</code>/<code>flowDir</code>/etc. fields in <code>DroneID.json</code> (§3 above)</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Binocular (stereo) param</td><td>140</td><td><code>CMD_BINOCULAR_PARAM</code></td><td>unrecovered — this unit has 2 cameras but they're front+down, not stereo-paired; platform-catalog leftover?</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Binocular obstacle avoidance</td><td>153</td><td><code>CMD_BINOCULAR_OBSTACLE_CONF</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>CPU temperature report</td><td>136</td><td><code>CMD_RK_CPU_TEMP_REPORT</code></td><td>req <code>{"control":0}</code> → reply <code>{"data":"96.0"}</code> (°C, seen ~95–97°C) — not an image setting but rides the same channel and is useful for thermal-throttle correlation</td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-warn">🔶 caution</span> Rows marked <em>unrecovered</em> mean the constant
+  name is known (from the APK enum / firmware dispatch table) but the actual PARAM JSON shape has not
+  been captured from a live app session — do not guess-send integers or negative values into these,
+  several neighboring commands in this same numeric range are the ones already confirmed to reset the
+  command server on a bad PARAM.
+</p>
+
 <h2 id="sensor-init-health">Sensor init / health — the "ready" flags</h2>
 <p>Telemetry booleans (<code>0x58</code> family) reporting whether each subsystem has initialized:</p>
 <table>

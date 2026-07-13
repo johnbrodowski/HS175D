@@ -18,6 +18,20 @@
   this page goes one level deeper on the state machine and the flash-lock question.
 </p>
 
+<h2 id="connecting">Connecting via SWD</h2>
+<p>
+  Probe: a Raspberry Pi Pico flashed with <code>debugprobe</code>. Wiring:
+  <strong>GP2 → CLK, GP3 → DAT, GND → GND</strong>.
+</p>
+<pre><code>openocd -f interface/cmsis-dap.cfg -c "transport select swd" -c "reset_config none" \
+        -f target/stm32f1x.cfg -c "adapter speed 400" -c init -c halt \
+        -c "mdw 0x20000000 4" -c shutdown</code></pre>
+<p>
+  Expect <code>Cortex-M3 r2p1</code> / <code>DPIDR 0x2ba01477</code> and a clean SRAM word dump. Full
+  probe setup, firmware flashing, and wiring reference:
+  <a href="pi-pico.html#debug-probe" onclick="return hubNav('pi-pico.html','debug-probe')">Pi Pico — Debug Probe</a>.
+</p>
+
 <h2 id="flash-vs-sram">Flash is locked, SRAM isn't</h2>
 <p>
   Internal flash (<code>0x08000000</code>) reads back scrambled/lossy (adjacent words identical,

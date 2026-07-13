@@ -66,6 +66,73 @@
 </table>
 <p>The powerful writes (<code>AT!USBCOMP</code>, <code>AT!CUSTOM=</code>, band writes) are all gated behind the same OEM lock as <code>AT!OPENLOCK</code>.</p>
 
+<h2 id="password-determination">How the lock/password was determined</h2>
+<p>
+  <code>AT!OPENLOCK</code> is not a fixed password check — it's a
+  <strong>challenge/response</strong> gate. Querying it returns a fresh 16 hex-char
+  challenge every time (it changes on each query), and the only way through is to
+  answer with the correct computed response for that specific challenge:
+</p>
+<pre><code>AT!OPENLOCK?                        → 16 hex-char challenge (e.g. BE96CBBEE0829BCA), rotates every query
+AT!OPENLOCK="&lt;computed response&gt;"  → OK  (wrong response → ERROR, engineering cmds stay locked)</code></pre>
+<p>
+  The Sierra/NETGEAR-documented stock unlock password (<code>A710</code>) does <strong>not</strong>
+  work on this unit — NETGEAR changed it, which is normal: <code>A710</code> only ever
+  unlocks the much weaker legacy path, the real MDM9x40‑generation gate is this
+  challenge/response scheme. There's no static "password" to find or guess here at
+  all — the only way in is to reproduce the algorithm that turns a challenge into
+  its matching response.
+</p>
+<h3 id="keygen-algorithm">The algorithm (Sierra MDM9x40 "SierraAlgo" keygen)</h3>
+<p>
+  The response generator is an RC4-family stream cipher: a 256-byte permutation
+  table (<code>tbl</code>) is key-scheduled from a fixed 16-byte per-device-generation
+  key, then a small 5-slot running-state array (<code>rtbl</code>) — seeded from
+  fixed table indices — is walked once per challenge byte through a swap/xor
+  step to produce each response byte. Parameters for the MDM9x40 generation
+  (device family used by the AC797S / AC815s / MR1100):
+</p>
+<table>
+<thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Key (keytable index 11, 16 bytes)</td><td><code>8A 56 03 F0 BB 9C 13 D2 4E B2 45 AD C4 0A E7 52</code></td></tr>
+<tr><td>Init vector (seeds <code>rtbl[0..4]</code> from <code>tbl</code> indices)</td><td><code>[7, 3, 0, 1, 5]</code></td></tr>
+<tr><td>Challenge/response length</td><td>8 bytes in → 8 bytes out (16 hex chars each)</td></tr>
+<tr><td>Per-byte op call</td><td><code>SierraAlgo(challenge[i], a=4, b=2, c=1, d=0, e=3, ret=2, ret2=0, flag=0)</code></td></tr>
+<tr><td>Core op (per byte)</td><td>advance <code>rtbl[e]</code>; fold it through <code>tbl</code> into <code>rtbl[c]</code>; three-way swap of <code>tbl[]</code> entries at positions derived from <code>rtbl[b]</code>/<code>rtbl[c]</code>/<code>rtbl[d]</code>; look up two more <code>tbl[]</code> chained indices; XOR those two lookups with the raw challenge byte → output byte</td></tr>
+</tbody>
+</table>
+<p>
+  Self-test vector (run automatically at the top of <code>tools/openlock.py</code>
+  before it ever touches the device):
+</p>
+<pre><code>challenge BE96CBBEE0829BCA  →  response 1033773720F6EE66   (PASS, matches known-answer vector)</code></pre>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> — this is a clean reimplementation
+  of the publicly documented Sierra Wireless / Qualcomm MDM9x40 "OpenLock" keygen
+  (the same algorithm ships in <a href="https://github.com/bkerler/edl" target="_blank"><code>bkerler/edl</code></a>'s
+  <code>sierrakeygen.py</code>, which explicitly lists device generation
+  <code>MDM9x40</code>). It was <strong>not</strong> brute-forced and did not come from
+  a leaked device-specific password — it's an algorithmic derivation from a
+  device-generation key table entry that's public in the <code>edl</code> tool, then
+  independently validated twice: once offline against the known-answer test
+  vector above, then live against the real challenge issued by this unit (see
+  <a href="#rooting-commands">command reference</a> below), which returned <code>OK</code>.
+  The AC797S itself isn't in <code>edl</code>'s published device list (only MR1100 /
+  AC815s / AC78x are) — applying the MDM9x40 keytable entry to this specific model
+  and confirming it unlocks is the delta this project adds; see also the
+  <a href="../../aircard_dump/README.md" target="_blank">README</a> §9 prior-art writeup.
+</p>
+<h3 id="other-credentials-found">Other credentials found along the way</h3>
+<table>
+<thead><tr><th>Credential</th><th>Value</th><th>How it was obtained</th></tr></thead>
+<tbody>
+<tr><td>Admin web UI password</td><td><code>7bLAKi2P</code></td><td>Printed on the unit; independently confirmed post-root by reading <code>/mnt/userrw/ntgnv/ADMINPASS</code> in plaintext — not derived, just read once root was available</td></tr>
+<tr><td>Root shell password</td><td>none — telnet drops straight to <code>uid=0</code></td><td>No password needed once <code>TELNETENABLE</code> is set; nothing to crack</td></tr>
+<tr><td><code>/etc/passwd</code> root hash</td><td><code>root:C98ULvDZe7zQ2</code> (DES)</td><td>Read from the dumped filesystem; <span class="badge conf-warn">🔶 likely factory-default</span>, never actually exercised since telnet bypasses password auth entirely</td></tr>
+</tbody>
+</table>
+
 <h3 id="http-admin-api">HTTP admin API (port 80)</h3>
 <table>
 <thead><tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr></thead>
@@ -77,6 +144,68 @@
 </tbody>
 </table>
 
+<h2 id="rooting-commands">Rooting / connecting — command reference</h2>
+<p>
+  Every command below is copy-pasteable and sourced directly from the README /
+  <code>tools/</code> scripts — nothing invented. Requires only a USB cable and the
+  device's admin password (<code>7bLAKi2P</code> for this unit).
+</p>
+<h3 id="step-1-usb-rndis">1. USB‑RNDIS link‑up</h3>
+<p>
+  Plug the AirCard into the PC by USB. It enumerates as a <em>Remote NDIS</em>
+  network adapter — no drivers to install. The PC gets <code>192.168.1.4</code> via
+  DHCP; the device answers at <code>192.168.1.1</code>. Confirm the AT port is open:
+</p>
+<pre><code># port scan shows only 53, 80, 5510 open
+printf 'ATI\r\n' | nc 192.168.1.1 5510        # returns modem identity, no auth needed</code></pre>
+<h3 id="step-2-admin-api">2. Web admin API (session + CSRF token)</h3>
+<pre><code>curl -s -c cj.txt -b cj.txt http://192.168.1.1/ -o home.html          # get secToken
+TOKEN=$(grep -oE '"secToken":\s*"[^"]+"' home.html | grep -oE '[A-Za-z0-9]{20,}')
+curl -s -b cj.txt -c cj.txt http://192.168.1.1/Forms/config \
+     --data-urlencode "session.password=7bLAKi2P" \
+     --data-urlencode "session.lang=en" \
+     --data-urlencode "token=$TOKEN"
+curl -s -b cj.txt http://192.168.1.1/model.json      # entire device state tree, once logged in</code></pre>
+<h3 id="step-3-at-session">3. Open the AT‑command session (TCP 5510)</h3>
+<pre><code>nc 192.168.1.1 5510          # or: python -c "import socket; ..." / tools/unlock.py, tools/setflags.py handle this as raw sockets
+ATI                           # sanity check — modem identity, no auth
+AT!GSTATUS?                   # read-only status, no auth
+AT!OPENLOCK?                  # get the challenge — this is where the lock begins, see below</code></pre>
+<h3 id="step-4-openlock-unlock">4. Answer the OPENLOCK challenge</h3>
+<p>Manually, the sequence is query → compute → answer:</p>
+<pre><code>AT!OPENLOCK?                              → e.g. BE96CBBEE0829BCA
+python tools/openlock.py BE96CBBEE0829BCA  # -> 1033773720F6EE66  (uses the keygen from the previous section)
+AT!OPENLOCK="1033773720F6EE66"            → OK</code></pre>
+<p>Or, run end-to-end (queries the live challenge and answers it in one TCP session):</p>
+<pre><code>python tools/unlock.py
+# -> AT!OPENLOCK? ... challenge=..., response=... , AT!OPENLOCK="..." : OK
+# -> verifies AT!USBCOMP? / AT!CUSTOM=? / AT!ENTERCND? now respond (were gated before)</code></pre>
+<h3 id="step-5-enable-telnet">5. Enable telnet + adb, reboot to apply</h3>
+<pre><code>python tools/setflags.py
+# re-unlocks (re-runs step 4), then:
+#   AT!CUSTOM="TELNETENABLE",1  -> OK
+#   AT!CUSTOM="ADBENABLE",1     -> OK
+# reads back AT!CUSTOM? to confirm both flags are set
+
+# apply (requires OPENLOCK again first — the socket reset by AT!RESET drops the unlock state):
+AT!OPENLOCK?  /  AT!OPENLOCK="&lt;response&gt;"  /  AT!RESET</code></pre>
+<p><code>TELNETENABLE</code> is NV-stored, so it survives the reboot (and any accidental watchdog reboots — see <a href="#settings-configuration">below</a>).</p>
+<h3 id="step-6-root-shell">6. Root shell</h3>
+<pre><code>telnet 192.168.1.1
+/ # id
+uid=0(root) gid=0(root)          # no password prompt — telnet drops straight to root</code></pre>
+<p>
+  For scripted use, <code>tools/sh.py</code> is a reusable raw-socket telnet helper that
+  handles IAC negotiation and runs a list of commands as root:
+  <code>python tools/sh.py "id" "cat /etc/passwd"</code> or <code>from sh import run_cmds</code>.
+</p>
+<h3 id="step-7-revert">7. Reverting (close the door back up)</h3>
+<pre><code>AT!OPENLOCK?  /  AT!OPENLOCK="&lt;response&gt;"
+AT!CUSTOM="TELNETENABLE",0
+AT!CUSTOM="ADBENABLE",0
+AT!RESET</code></pre>
+<p>A factory reset (web UI or AT) also clears both flags.</p>
+
 <h2 id="credentials">Access &amp; credentials (this unit)</h2>
 <table>
 <thead><tr><th>What</th><th>Value / location</th></tr></thead>
@@ -86,6 +215,72 @@
 <tr><td>Root shell</td><td><code>telnet 192.168.1.1</code> (port 23, no password)</td></tr>
 <tr><td>AT port</td><td><code>nc 192.168.1.1 5510</code></td></tr>
 <tr><td>Config engine</td><td><code>dx &lt;group&gt;</code> read, <code>dx -c &lt;group.item&gt; &lt;val&gt;</code> write</td></tr>
+</tbody>
+</table>
+
+<h2 id="settings-configuration">Settings &amp; configuration — what can be modified</h2>
+<p>
+  Once telnet is open and OPENLOCK is unlocked, three separate configuration
+  surfaces are reachable: engineering <code>AT!</code> flags/commands, the <code>dx</code>
+  config-engine key/value store, and the raw NV files it sits on top of.
+</p>
+<h3 id="dx-config-engine">The <code>dx</code> config engine</h3>
+<p>
+  From the root shell, <code>dx &lt;group&gt;</code> reads a settings group,
+  <code>dx -c &lt;group.item&gt; &lt;value&gt;</code> writes one item. It sits on top of
+  <strong>329 plaintext files in <code>/mnt/userrw/ntgnv/</code></strong> — one file per
+  NV item — so a <code>dx -c</code> write is really just rewriting one of those files.
+</p>
+<table>
+<thead><tr><th>Group / item</th><th>What it controls</th><th>Persistence</th></tr></thead>
+<tbody>
+<tr><td><code>Wlan.WifiEnabled</code>, <code>Wlan.WifiRestart</code></td><td>Turn the WiFi radio on/off and force QCMAP to respawn <code>hostapd</code> + <code>wpa_supplicant</code></td><td>NV — survives reboot</td></tr>
+<tr><td><code>Power.StandbyOnUsbIdleTimer</code> / <code>OnAcIdleTimer</code> / <code>OnBattIdleTimer</code></td><td>Idle-standby timers (seconds) that put the whole radio subsystem to sleep; stock default <code>300</code>. Set to <code>0</code> to keep WiFi visible/associable while on USB power</td><td>NV — survives reboot; revert with <code>dx -c Power.Standby...IdleTimer 300</code></td></tr>
+<tr><td><code>Power.WiFiOffOnPCUsb</code>, <code>Power.WiFiOffOnTethered</code></td><td>Whether WiFi is force-killed while USB-tethered (already <code>0</code> on this unit — not the actual culprit, the idle timers were)</td><td>NV</td></tr>
+<tr><td><code>Wlan.Offload.SimplifiedNetworkList</code></td><td>Would be "saved WiFi networks to auto-join" (<code>SSID,passphrase,encryption_type,display_name,priority</code>) — <span class="badge conf-bad">❓ dead end</span>: <code>dx -c</code> writes return <code>Error: Format/Parse</code> for every field-count/encryption-enum combination tried; the privileged web handler <code>POST /Forms/offloadNetwork</code> returns HTTP 204 but persists nothing. Static RE of <code>NetgearWebApp</code> confirms the record format itself isn't the problem — the store path is simply stubbed/gated</td><td>n/a — non-functional</td></tr>
+</tbody>
+</table>
+<p>
+  Practical consequence of the offload dead end: the actual "join a drone AP as
+  client" path is driving <code>wpa_cli -i wlan0</code> directly against the live
+  QCMAP AP‑STA supplicant (station = <code>wlan0</code>, AP = <code>wlan1</code>), not the
+  <code>dx</code> store — see <a href="#unlock-phases">Phase 7</a> in the table above and
+  the README §3 Phase 7 for the full <code>wpa_cli add_network / set_network / enable_network</code>
+  sequence.
+</p>
+<h3 id="at-custom-flags">Engineering <code>AT!CUSTOM</code> flags (network/radio-adjacent)</h3>
+<table>
+<thead><tr><th>Flag</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>TELNETENABLE</code></td><td>Opens root telnet on port 23, no password</td></tr>
+<tr><td><code>ADBENABLE</code></td><td>Opens adb</td></tr>
+<tr><td><code>NMEAENABLE</code></td><td>GPS NMEA output stream</td></tr>
+<tr><td><code>USBDMDISABLE</code></td><td>Disables the DIAG USB interface</td></tr>
+<tr><td><code>LOGENABLE</code></td><td>Verbose logging</td></tr>
+<tr><td><code>AT!BAND?</code> / band-set writes</td><td>Read/change LTE band-lock config — this is what most public MDM9x40 rooting writeups (MR1100 etc.) actually use root for: band-locking and carrier conversion</td></tr>
+<tr><td><code>AT!USBCOMP</code></td><td>USB composition (which interfaces enumerate) — gated behind OPENLOCK like everything else in this table</td></tr>
+</tbody>
+</table>
+<p>All of the above require OPENLOCK to be unlocked first (see <a href="#rooting-commands">command reference</a>); all are NV-stored and survive reboot.</p>
+<h3 id="persistence-summary">What persists vs. what doesn't</h3>
+<table>
+<thead><tr><th>Change</th><th>Survives reboot?</th></tr></thead>
+<tbody>
+<tr><td><code>AT!CUSTOM</code> flags (<code>TELNETENABLE</code>, <code>ADBENABLE</code>, etc.)</td><td><span class="badge conf-good">✅ yes</span> — NV-stored</td></tr>
+<tr><td><code>dx -c</code> writes (standby timers, <code>Wlan.WifiEnabled</code>)</td><td><span class="badge conf-good">✅ yes</span> — NV-stored (329 files in <code>/mnt/userrw/ntgnv/</code>)</td></tr>
+<tr><td>Multi-drone routing (<code>tools/multidrone.sh</code>: VAPs, NETMAP, fwmark rules)</td><td><span class="badge conf-bad">❌ no</span> — RAM + QCMAP-owned; re-run after reboot or drone sleep</td></tr>
+<tr><td>OPENLOCK unlock state itself</td><td><span class="badge conf-bad">❌ no</span> — resets on socket close / <code>AT!RESET</code>; must re-run the challenge/response each session</td></tr>
+</tbody>
+</table>
+<h3 id="dont-brick-cautions">Don't‑brick cautions</h3>
+<p>Carried over verbatim from the README's rules — these are the actual constraints observed during the dump, not generic caution:</p>
+<table>
+<thead><tr><th>Rule</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Never <strong>write</strong> <code>aboot</code>, <code>tz</code>, <code>rpm</code>, <code>mibib</code>, <code>modem</code>, <code>efs2</code></td><td>Bricking or loss of cellular calibration lives in these partitions</td></tr>
+<tr><td>Never <code>nandwrite</code> a raw image back without understanding OOB/ECC</td><td>The dumped images are ECC-corrected <code>mtdblock</code> reads, not raw-with-spare — writing them back raw would corrupt the target</td></tr>
+<tr><td>Don't cut power during a flag write or reboot</td><td>Let <code>AT!RESET</code> complete on its own</td></tr>
+<tr><td>Reading (not writing) <code>mibib</code>/<code>efs2</code> live triggers a hardware watchdog reboot</td><td>Confirmed, not damage — reads never corrupt flash and the device recovers with root intact; <code>tools/pull.py safe</code> skips these and health-checks between every other partition read</td></tr>
 </tbody>
 </table>
 

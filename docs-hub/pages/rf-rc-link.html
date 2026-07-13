@@ -77,6 +77,12 @@
   is unreconciled); the impersonator instead <em>holds</em> it continuously and the drone accepts
   both. <span class="badge conf-good">✅ reconciled 2026-07-11</span>
 </p>
+<p>
+  This SPI frame decode was originally captured by tapping the MM32⇄BK2425 bus with a Raspberry Pi
+  Pico flashed as a <code>sigrok-pico</code> logic analyzer — wiring, gotchas (contiguous-channel
+  capture requirement, the CE/CSN-kills-the-RC fix), and the capture command are on
+  <a href="pi-pico.html#logic-analyzer" onclick="return hubNav('pi-pico.html', 'logic-analyzer')">Pi Pico — Logic Analyzer</a>.
+</p>
 
 <h3 id="bk2425-command-bytes">nRF24 / BK2425 SPI command bytes</h3>
 <table>
@@ -93,95 +99,97 @@
 
 <h2 id="tooling">ESP32/nRF24/Pico/Arduino tool inventory</h2>
 <p>
-  <span class="badge conf-warn">🔶 synthesized for this page</span> — no existing doc has this table;
-  it's built directly from each folder's <code>.ino</code> top-of-file comments, not pulled from an
-  authoritative writeup. Verify against the source file before relying on wiring details.
+  Each tool below now has its own page (full source read, not just header comments — see
+  <a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools</a> for
+  the grouped index) with wiring, build/flash notes, serial commands, and sample output. This table
+  is the compact cross-reference; several rows below correct assumptions made before the source was
+  read in full.
 </p>
 <table>
-<thead><tr><th>Folder</th><th>Purpose</th><th>Pin/wiring notes</th></tr></thead>
+<thead><tr><th>Folder</th><th>Purpose</th><th>Details</th></tr></thead>
 <tbody>
 <tr>
-  <td><code>esp32_24c02_dump/</code></td>
+  <td><code>esp32_24c02_dump/</code> +<br><code>arduino_nano_24c02_dump/</code></td>
   <td>Reads the RC board's 24C02 I2C EEPROM (256 bytes) — suspected to hold the ground-truth
-  bind address, hop config, and stick calibration.</td>
-  <td>ESP32 3V3→pin8 VCC, GND→pin4 GND (+ pin7 WP→GND), GPIO21→SDA, GPIO22→SCL. In-circuit read
-  recommended first with RC battery removed.</td>
+  bind address, hop config, and stick calibration. Two hardware variants, different safety posture
+  (ESP32 3.3V in-circuit-safe with a bus-health check vs. Nano 5V native, standalone-read
+  recommended).</td>
+  <td><a href="eeprom-dump.html" onclick="return hubNav('eeprom-dump.html', null)">EEPROM Dump (24C02) →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_addr_listen/</code></td>
-  <td>Addressed (non-promiscuous) receive on the confirmed RC link address, printing only on
-  packet change so stick moves / mode toggles stand out.</td>
-  <td>CE=GPIO4, CSN=GPIO5, SCK=D18, MISO=D19, MOSI=D23, 3V3+cap. Per-board CHANNEL/ADDR_REVERSED
-  constants split the hop coverage across two boards.</td>
+  <td><span class="badge conf-bad">❓ stale address</span> — its hardcoded "ground-truth" address
+  (<code>0A C1 1B 69</code>, 4-byte width) predates the byte-order fix and does <strong>not</strong>
+  match the now-confirmed 5-byte control-link address above; won't hear real control-link traffic
+  as-is. Start-on-connect / print-on-change mechanics are still useful as a base.</td>
+  <td><a href="esp32-addr-listen.html" onclick="return hubNav('esp32-addr-listen.html', null)">ESP32 — Addr Listen →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_antenna_test/</code></td>
   <td>Repeatable antenna A/B benchmark using the nRF24 RPD (received-power detector) as a
-  noise-floor-subtracted signal score.</td>
-  <td>CE=D4, CSN=D5, SCK=D18, MISO=D19, MOSI=D23, 3V3+cap.</td>
+  noise-floor-subtracted signal score. <span class="badge conf-warn">🔶 dead code</span> — the header
+  comment describes a serial START-ON-CONNECT / Mark-labeling workflow, but that gating block is
+  commented out in <code>loop()</code>; the sketch actually free-runs immediately.</td>
+  <td><a href="esp32-antenna-test.html" onclick="return hubNav('esp32-antenna-test.html', null)">ESP32 — Antenna Test →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_channel_scanner/</code></td>
-  <td><span class="badge conf-bad">❓ unclear</span> — no header comment; despite the folder name it
-  fixes channel 25 and address <code>AB..</code> and cycles the <em>data rate</em> (1M/250K/2M) every
-  4s, not the channel. Likely an early data-rate-assumption test, not a true channel scanner.</td>
-  <td>CE=GPIO4, CSN=GPIO5 (same as the other sketches).</td>
+  <td><span class="badge conf-good">✅ confirmed</span> — despite the folder name it fixes channel 25
+  and address <code>AB AC AD AE AF</code> (the confirmed bind-burst address) and cycles the
+  <em>data rate</em> (1M/250K/2M) every 4s, not the channel — an early rate-probe against the bind
+  burst, not a spatial scanner.</td>
+  <td><a href="esp32-channel-scanner.html" onclick="return hubNav('esp32-channel-scanner.html', null)">ESP32 — Channel Scanner →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_linktest/</code></td>
-  <td>Wiring/link sanity check — flash the same sketch on two boards (pinger/ponger roles via a
-  <code>#define</code>) to confirm SPI wiring is seated and the radios hear each other.</td>
-  <td>CE=GPIO4, CSN=GPIO5, VSPI (SCK18/MISO19/MOSI23), 3V3+cap.</td>
+  <td>Wiring/link sanity check, unrelated to the real RC link — same sketch flashed to two boards
+  with a role <code>#define</code> (pinger/ponger), throwaway addresses, fixed channel 25.</td>
+  <td><a href="esp32-linktest.html" onclick="return hubNav('esp32-linktest.html', null)">ESP32 — Link Test →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_loopback/</code></td>
-  <td>Listens on the impersonator's own TX address/channel to prove the transmitter radiates
-  correct, receivable packets (used to isolate TX-vs-params failures during the impersonation
-  debug).</td>
-  <td>CE=GPIO4, CSN=GPIO5.</td>
+  <td>No header comment at all — listens on the impersonator's own TX/bind-burst address
+  (<code>AB AC AD AE AF</code>) at channel 25, dumping every received frame as raw hex, to prove the
+  transmitter radiates a receivable signal.</td>
+  <td><a href="esp32-loopback.html" onclick="return hubNav('esp32-loopback.html', null)">ESP32 — Loopback →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_optical_tx/</code></td>
-  <td>The working RC-link impersonator: replays NEUTRAL heartbeat, holds OPTICAL, and fires the
-  discrete ARM/motor-idle burst — all captured byte-for-byte off the real link. Serial and
-  Bluetooth Classic SPP command set (<code>n</code>/<code>g</code>/<code>o</code>/<code>a</code>/<code>s</code>/<code>?</code>).</td>
-  <td>CE=GPIO4, CSN=GPIO5, VSPI, 3V3+cap. Drives the "RC-Link (nRF24)" GUI tab
-  (<code>Nrf24Panel.cs</code>) — see METHODS_PLAYBOOK.md §5.5.</td>
+  <td>The working RC-link impersonator (highest-value tool here): replays NEUTRAL heartbeat, holds
+  OPTICAL, fires the discrete ARM/motor-idle burst, cold-start bind, brute-force pairing scan — dual
+  transport (USB serial + Bluetooth Classic SPP "HS175D-ESP32").</td>
+  <td><a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">ESP32 — Optical TX (impersonator) →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_pair_sniff/</code></td>
-  <td>Dual-node promiscuous capture aimed at catching the drone's half of the bind handshake
-  (the impersonator's one-way announce doesn't reliably pair, so pairing is suspected two-way).</td>
-  <td>CE=GPIO4, CSN=GPIO5. Run on two boards simultaneously: NODE 0 covers bind channels
-  09/20/30/40 (preamble 0xAA), NODE 1 covers hop channels 19/29/39/49 (preamble 0x55).</td>
+  <td><span class="badge conf-bad">❓ likely unfinished</span> — dual-node capture meant to catch
+  the drone's half of the bind handshake, but the actual code gives NODE 1 the <strong>same</strong>
+  <code>CHANS[]</code> as NODE 0 (bind channels only) despite the header comment claiming hop-channel
+  coverage — only the preamble differs. Looks like an unfinished edit.</td>
+  <td><a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">ESP32 — Pair Sniff →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_promiscuous/</code></td>
-  <td>General promiscuous sniffer (byte/bit/count print modes, configurable buffer size,
-  heartbeat detection) — the base capture tool behind the free-running SPI decode work.</td>
-  <td>ESP32 CE=GPIO4/CSN=GPIO5; also has AVR (Mega2560, Uno/328P) pin variants compiled in.</td>
+  <td>General-purpose raw-packet catcher (cross-compiles for ESP32 + two AVR boards), preamble-match
+  promiscuous listen, byte/bit/count print modes. <span class="badge conf-warn">🔶 bug</span> — the
+  count print mode is reachable via serial command but has no <code>case</code> in the switch, so it
+  silently prints nothing.</td>
+  <td><a href="esp32-promiscuous-sniff.html" onclick="return hubNav('esp32-promiscuous-sniff.html', null)">ESP32 — Promiscuous Sniffer →</a></td>
 </tr>
 <tr>
   <td><code>esp32_nrf24_rc_listen/</code></td>
-  <td>Confirms the captured RC link address over the air by parking on it and listening — this is
-  the sketch that resolved the byte-order mismatch (forward vs reversed address) that had
-  blocked impersonation.</td>
-  <td>CE=GPIO4, CSN=GPIO5, VSPI, 3V3+cap. Tests both forward (<code>A1 58 23 6D 2F</code>) and
-  reversed (<code>2F 6D 23 58 A1</code>) address byte order.</td>
+  <td>Confirms the captured RC link address over the air by parking on it (both byte orders
+  simultaneously, across all 8 candidate channels) and printing only on payload change — this is the
+  sketch that actually resolved the byte-order mismatch that had blocked impersonation.</td>
+  <td><a href="esp32-rc-listen.html" onclick="return hubNav('esp32-rc-listen.html', null)">ESP32 — RC Listen →</a></td>
 </tr>
 <tr>
   <td><code>WiFiClientBasic/</code></td>
   <td>Unrelated to the RC link — an ESP32 WiFi ground-station implementing the phone-app WiFi
   protocol (TCP 4646 JSON commands, UDP 19798 control frames) over the drone's own AP. Separate
-  serial connection/firmware from the nRF24 tools (drives the "ESP32" GUI tab, not "RC-Link").</td>
-  <td>Props-off bench safety notice in the header; axis order for the 4 stick bytes flagged as
-  unverified.</td>
-</tr>
-<tr>
-  <td><code>arduino_nano_24c02_dump/</code></td>
-  <td>Arduino Nano variant of the 24C02 EEPROM dumper — native 5V reader for the 24C02C part,
-  intended for a desoldered/standalone read (cleanest, no RC MCU contention on the bus).</td>
-  <td>Nano 5V→pin8 VCC, GND→pin4 GND (+ pin7 WP, pins1-3 A0-A2 → GND), A4→SDA, A5→SCL.</td>
+  serial connection/firmware from the nRF24 tools (drives the "ESP32" GUI tab, not "RC-Link").
+  No dedicated hub page yet — see the folder directly.</td>
+  <td>—</td>
 </tr>
 </tbody>
 </table>

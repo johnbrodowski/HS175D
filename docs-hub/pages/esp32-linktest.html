@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Link Test — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Link Test</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ ESP32 Tools ▸ Link Test</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_linktest/esp32_nrf24_linktest.ino</code> — a two-board wiring/link sanity check.
+  It answers exactly one question: "are my SPI wires seated and can two nRF24 radios hear each
+  other at all?" It has nothing to do with the real RC link's address/hop/params — it uses its own
+  throwaway addresses and a fixed channel, purely to validate hardware before spending time on the
+  RC-specific sketches (<a href="esp32-rc-listen.html" onclick="return hubNav('esp32-rc-listen.html', null)">RC Listen</a>,
+  the impersonator, etc).
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  The <em>same</em> sketch is flashed onto two boards; one line (<code>#define IS_PINGER</code>) is
+  flipped between them to select role. The pinger sends an incrementing <code>uint32_t</code> counter
+  every 500&nbsp;ms and waits up to 200&nbsp;ms for an echo; the ponger listens continuously and
+  bounces back whatever it receives, unmodified. Standard nRF24 auto-ack is left ON, so the pinger
+  also gets a hardware-level ACK confirmation independent of the echoed value — two independent
+  signals that the link is alive.
+</p>
+
+<h2 id="hardware">Hardware &amp; wiring</h2>
+<table>
+<thead><tr><th>Signal</th><th>Pin</th></tr></thead>
+<tbody>
+<tr><td>Board</td><td>ESP32 (NodeMCU-32S), two required (one per role)</td></tr>
+<tr><td>CE</td><td>GPIO4 (<code>RF24 radio(4, 5)</code>)</td></tr>
+<tr><td>CSN</td><td>GPIO5</td></tr>
+<tr><td>SPI bus</td><td>VSPI — SCK18 / MISO19 / MOSI23 (explicitly named in the header comment)</td></tr>
+<tr><td>Power</td><td>3V3 + decoupling cap across the module, common GND</td></tr>
+</tbody>
+</table>
+
+<h2 id="build">Build / flash</h2>
+<ul>
+  <li>Arduino IDE board: <strong>ESP32 Dev Module</strong> (NodeMCU-32S profile).</li>
+  <li>Libraries: <code>SPI.h</code> (ESP32 core) and <code>RF24.h</code> (TMRh20 <em>RF24</em> library).</li>
+  <li>Before flashing each board, set the role macro near the top of the file:
+    <pre><code>#define IS_PINGER 1        // 1 on one board, 0 on the other</code></pre>
+    Flash one board with <code>1</code>, the other with <code>0</code>, then power both.</li>
+</ul>
+
+<h2 id="usage">Running it</h2>
+<p>Serial monitor at <strong>115200 baud</strong> on both boards.</p>
+<p>Startup banner (role-dependent):</p>
+<pre><code>=== nRF24 LINK TEST  role: PINGER ===
+OK - nRF24 detected on SPI (wire is seated).
+Pinging every 500 ms... watching for echoes.</code></pre>
+<p>or on the ponger:</p>
+<pre><code>=== nRF24 LINK TEST  role: PONGER ===
+OK - nRF24 detected on SPI (wire is seated).
+Listening for pings... will echo them back.</code></pre>
+<p>
+  If <code>radio.begin()</code> fails (SPI not seated), setup loops forever printing:
+</p>
+<pre><code>&gt;&gt; SPI/wiring FAIL - nRF24 not responding.
+&gt;&gt; Check: CE=GPIO4, CSN=GPIO5, SCK18/MISO19/MOSI23, 3V3, GND, cap.
+&gt;&gt; SPI/wiring FAIL - radio.begin() returned false</code></pre>
+<p>No serial command interface exists — the sketch runs its role automatically. Steady-state output,
+pinger side:</p>
+<pre><code>sent #0   [ACK ok - THEY'RE TALKING]
+   &lt;- echo #0   (good packets: 1)
+sent #1   [ACK ok - THEY'RE TALKING]
+   &lt;- echo #1   (good packets: 2)</code></pre>
+<p>If no ponger is in range, the ACK line instead reads
+<code>[no ACK - no reply yet]</code> and no echo line follows. Ponger side:</p>
+<pre><code>got ping #0   (total: 1) - echoing back
+got ping #1   (total: 2) - echoing back</code></pre>
+
+<h2 id="protocol-constants">Protocol constants in this sketch</h2>
+<p><span class="badge conf-good">✅ read from source</span> — these are throwaway test values, not the real RC-link params (see
+<a href="rf-rc-link.html#link-parameters" onclick="return hubNav('rf-rc-link.html','link-parameters')">RF / RC-Link — Link parameters</a> for those).</p>
+<table>
+<thead><tr><th>Constant</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Pinger→Ponger address</td><td><code>"Ping1"</code> (ASCII bytes <code>P i n g 1</code>)</td></tr>
+<tr><td>Ponger→Pinger address</td><td><code>"Pong1"</code> (ASCII bytes <code>P o n g 1</code>)</td></tr>
+<tr><td>Channel</td><td>25 (fixed, no hopping)</td></tr>
+<tr><td>Data rate</td><td>1 Mbps</td></tr>
+<tr><td>PA level</td><td>LOW (chosen to avoid brownouts on a bench USB supply)</td></tr>
+<tr><td>Auto-ack</td><td>ON</td></tr>
+<tr><td>Payload size</td><td><code>sizeof(uint32_t)</code> = 4 bytes</td></tr>
+</tbody>
+</table>
+
+<p>
+  <a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">← back to ESP32 Tools</a>
+  &nbsp;·&nbsp;
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link (BK2425)</a>
+</p>
+
+</body>
+</html>
