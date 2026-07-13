@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>RF / RC-Link (BK2425) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>RF / RC-Link (BK2425)</h1>
+  <span class="crumbs">Flight controller side ▸ RF / RC-Link</span>
+</div>
+<p class="intro">
+  The 2.4 GHz RC243 remote link (BK2425, an nRF24L01+-compatible clone) that holds arm authority,
+  the impersonator that now replays it RC-free, and an inventory of the ESP32/nRF24/Arduino tools
+  built to get there. Assumes <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a>'s
+  high-level mention of "WiFi arm gesture under GPS lock" as background — this page covers the RC
+  link itself, not the WiFi-side gesture.
+</p>
+
+<h2 id="arm-gate-state-machine">Arm-gate state machine</h2>
+<p>
+  Two independent RC-free arm paths exist, and neither is a hard RC-only lock:
+</p>
+<table>
+<thead><tr><th>Path</th><th>Trigger</th><th>Requires</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr>
+  <td>RC-link impersonation (this page)</td>
+  <td>ESP32+nRF24 replays the RC's exact address/hop/frame set — neutral heartbeat, held optical
+  (byte6=<code>0x40</code>), discrete ARM burst</td>
+  <td>Decoded link params only, no physical RC</td>
+  <td><span class="badge conf-good">✅ resolved 2026-07-03/04 — working, confirmed over the air</span></td>
+</tr>
+<tr>
+  <td>WiFi arm gesture under GPS lock</td>
+  <td>Throttle dragged past ~240–245 then snapped back to 128 (mirrors the physical remote's
+  throttle-to-top-then-center), fired over WiFi with the RC never flipped to optical</td>
+  <td>Real GPS lock (13 sats confirmed in the capture)</td>
+  <td><span class="badge conf-warn">🔶 confirmed once</span> — GPS fix alone opens the WiFi arm
+  path, no BK2425 impersonation needed</td>
+</tr>
+</tbody>
+</table>
+<p>
+  A telemetry decoder bug is worth flagging here: the <code>fix</code> boolean on the
+  <code>0x8b</code> status frame reads the wrong bit and shows <code>false</code> even on a
+  confirmed 13-sat lock with valid lat/lon — don't trust that flag for a GPS-lock foil-drop test
+  until it's fixed. <span class="badge act-red">🔴 open — see ATTENTION.md A1</span>
+</p>
+<p>
+  Bind/pairing itself (drone-side of the handshake) is still not directly observed — the working
+  impersonator relays the steady-state control link, not a captured bind exchange; a dual-node
+  promiscuous capture of the drone's half of pairing was planned (<code>esp32_nrf24_pair_sniff</code>,
+  see inventory below) but its result isn't recorded as resolved.
+</p>
+
+<h2 id="link-parameters">Link parameters (confirmed over the air)</h2>
+<table>
+<thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Control-link address</td><td><code>2F 6D 23 58 A1</code> (RF24-lib order; on-air <code>A1 58 23 6D 2F</code>)</td></tr>
+<tr><td>Bind-burst address</td><td><code>AB AC AD AE AF</code>, from the RC's cold-boot SPI capture</td></tr>
+<tr><td>Hop set (control)</td><td>ch <code>0x19 / 0x29 / 0x39 / 0x49</code>, 2 packets/channel, ~4.4 ms apart (~227 pkt/s)</td></tr>
+<tr><td>Bind channels</td><td><code>09 / 20 / 30 / 40</code></td></tr>
+<tr><td>Radio config</td><td>1 Mbps, CRC-16, AutoAck OFF, address width 5, payload 10 bytes</td></tr>
+<tr><td>Steady-state SPI frame</td><td><code>25 &lt;ch&gt;  A0 &lt;10-byte payload&gt;</code> — only two commands seen in normal operation</td></tr>
+</tbody>
+</table>
+<p>
+  Payload byte layout (10-byte air frame): byte0 = heartbeat toggle (<code>7E↔7F</code>, checksum
+  tracks it) plus bit0 = a 2nd button; byte6 = optical-mode flag (<code>0x40</code> set). Example
+  captures: NEUTRAL <code>7E 00 00 00 00 20 00 00 00 B3</code>, OPTICAL
+  <code>7E 00 00 00 00 20 40 00 00 73</code>. The real RC only <em>pulses</em> byte6 momentarily at
+  the toggle edge (~17 frames / ~75 ms per the source capture, an earlier writeup's "~1.75 s" figure
+  is unreconciled); the impersonator instead <em>holds</em> it continuously and the drone accepts
+  both. <span class="badge conf-good">✅ reconciled 2026-07-11</span>
+</p>
+
+<h3 id="bk2425-command-bytes">nRF24 / BK2425 SPI command bytes</h3>
+<table>
+<thead><tr><th>Byte</th><th>Command</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>0x00–0x1F</code></td><td>R_REGISTER</td><td>read register</td></tr>
+<tr><td><code>0x20–0x3F</code></td><td>W_REGISTER (<code>0x20|reg</code>)</td><td>write register (boot config = RF channel, address, rate)</td></tr>
+<tr><td><code>0xA0</code></td><td>W_TX_PAYLOAD</td><td>outgoing air packet — the flight-control data</td></tr>
+<tr><td><code>0x61</code></td><td>R_RX_PAYLOAD</td><td>incoming payload</td></tr>
+<tr><td><code>0xE1</code> / <code>0xE2</code></td><td>FLUSH_TX / FLUSH_RX</td><td>flush FIFOs</td></tr>
+<tr><td><code>0xFF</code></td><td>NOP</td><td>status poll</td></tr>
+</tbody>
+</table>
+
+<h2 id="tooling">ESP32/nRF24/Pico/Arduino tool inventory</h2>
+<p>
+  <span class="badge conf-warn">🔶 synthesized for this page</span> — no existing doc has this table;
+  it's built directly from each folder's <code>.ino</code> top-of-file comments, not pulled from an
+  authoritative writeup. Verify against the source file before relying on wiring details.
+</p>
+<table>
+<thead><tr><th>Folder</th><th>Purpose</th><th>Pin/wiring notes</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>esp32_24c02_dump/</code></td>
+  <td>Reads the RC board's 24C02 I2C EEPROM (256 bytes) — suspected to hold the ground-truth
+  bind address, hop config, and stick calibration.</td>
+  <td>ESP32 3V3→pin8 VCC, GND→pin4 GND (+ pin7 WP→GND), GPIO21→SDA, GPIO22→SCL. In-circuit read
+  recommended first with RC battery removed.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_addr_listen/</code></td>
+  <td>Addressed (non-promiscuous) receive on the confirmed RC link address, printing only on
+  packet change so stick moves / mode toggles stand out.</td>
+  <td>CE=GPIO4, CSN=GPIO5, SCK=D18, MISO=D19, MOSI=D23, 3V3+cap. Per-board CHANNEL/ADDR_REVERSED
+  constants split the hop coverage across two boards.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_antenna_test/</code></td>
+  <td>Repeatable antenna A/B benchmark using the nRF24 RPD (received-power detector) as a
+  noise-floor-subtracted signal score.</td>
+  <td>CE=D4, CSN=D5, SCK=D18, MISO=D19, MOSI=D23, 3V3+cap.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_channel_scanner/</code></td>
+  <td><span class="badge conf-bad">❓ unclear</span> — no header comment; despite the folder name it
+  fixes channel 25 and address <code>AB..</code> and cycles the <em>data rate</em> (1M/250K/2M) every
+  4s, not the channel. Likely an early data-rate-assumption test, not a true channel scanner.</td>
+  <td>CE=GPIO4, CSN=GPIO5 (same as the other sketches).</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_linktest/</code></td>
+  <td>Wiring/link sanity check — flash the same sketch on two boards (pinger/ponger roles via a
+  <code>#define</code>) to confirm SPI wiring is seated and the radios hear each other.</td>
+  <td>CE=GPIO4, CSN=GPIO5, VSPI (SCK18/MISO19/MOSI23), 3V3+cap.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_loopback/</code></td>
+  <td>Listens on the impersonator's own TX address/channel to prove the transmitter radiates
+  correct, receivable packets (used to isolate TX-vs-params failures during the impersonation
+  debug).</td>
+  <td>CE=GPIO4, CSN=GPIO5.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_optical_tx/</code></td>
+  <td>The working RC-link impersonator: replays NEUTRAL heartbeat, holds OPTICAL, and fires the
+  discrete ARM/motor-idle burst — all captured byte-for-byte off the real link. Serial and
+  Bluetooth Classic SPP command set (<code>n</code>/<code>g</code>/<code>o</code>/<code>a</code>/<code>s</code>/<code>?</code>).</td>
+  <td>CE=GPIO4, CSN=GPIO5, VSPI, 3V3+cap. Drives the "RC-Link (nRF24)" GUI tab
+  (<code>Nrf24Panel.cs</code>) — see METHODS_PLAYBOOK.md §5.5.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_pair_sniff/</code></td>
+  <td>Dual-node promiscuous capture aimed at catching the drone's half of the bind handshake
+  (the impersonator's one-way announce doesn't reliably pair, so pairing is suspected two-way).</td>
+  <td>CE=GPIO4, CSN=GPIO5. Run on two boards simultaneously: NODE 0 covers bind channels
+  09/20/30/40 (preamble 0xAA), NODE 1 covers hop channels 19/29/39/49 (preamble 0x55).</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_promiscuous/</code></td>
+  <td>General promiscuous sniffer (byte/bit/count print modes, configurable buffer size,
+  heartbeat detection) — the base capture tool behind the free-running SPI decode work.</td>
+  <td>ESP32 CE=GPIO4/CSN=GPIO5; also has AVR (Mega2560, Uno/328P) pin variants compiled in.</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_rc_listen/</code></td>
+  <td>Confirms the captured RC link address over the air by parking on it and listening — this is
+  the sketch that resolved the byte-order mismatch (forward vs reversed address) that had
+  blocked impersonation.</td>
+  <td>CE=GPIO4, CSN=GPIO5, VSPI, 3V3+cap. Tests both forward (<code>A1 58 23 6D 2F</code>) and
+  reversed (<code>2F 6D 23 58 A1</code>) address byte order.</td>
+</tr>
+<tr>
+  <td><code>WiFiClientBasic/</code></td>
+  <td>Unrelated to the RC link — an ESP32 WiFi ground-station implementing the phone-app WiFi
+  protocol (TCP 4646 JSON commands, UDP 19798 control frames) over the drone's own AP. Separate
+  serial connection/firmware from the nRF24 tools (drives the "ESP32" GUI tab, not "RC-Link").</td>
+  <td>Props-off bench safety notice in the header; axis order for the 4 stick bytes flagged as
+  unverified.</td>
+</tr>
+<tr>
+  <td><code>arduino_nano_24c02_dump/</code></td>
+  <td>Arduino Nano variant of the 24C02 EEPROM dumper — native 5V reader for the 24C02C part,
+  intended for a desoldered/standalone read (cleanest, no RC MCU contention on the bus).</td>
+  <td>Nano 5V→pin8 VCC, GND→pin4 GND (+ pin7 WP, pins1-3 A0-A2 → GND), A4→SDA, A5→SCL.</td>
+</tr>
+</tbody>
+</table>
+<p>
+  Raw channel-scan capture logs (RC-on/off × drone-on/off combinations, plus the SPI/I2C
+  <code>.sr</code> sigrok sessions for boot, pairing, and config) live in
+  <code>scan_logs/</code> — no dedicated doc indexes them individually.
+</p>
+
+<h2 id="tooling-playbook">Where this fits in the methods playbook</h2>
+<p>
+  §5.5 of the playbook frames this as "impersonate the RC (arm, RC-free)": ESP32 + nRF24L01+
+  transmits arm/control with no RC present, confirmed working 2026-07-03/04. The address mismatch
+  that initially blocked it turned out to be a byte-order issue in the free-running SPI decode
+  (no CS# framing), not a wrong capture — resolved by listening on the reversed address rather than
+  by re-capturing with a CS#-framed decode.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a>
+  §8.1–8.2 (SPI decode, impersonation attempt + resolution), §11.1–11.5 (arm-gate state machine,
+  RC board topology, EEPROM plan) &nbsp;·&nbsp;
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §5.5
+  (nRF24 impersonation tooling) &nbsp;·&nbsp;
+  <a href="../../dumps/control_map_2026-07-01.txt" target="_blank">dumps/control_map_2026-07-01.txt</a>
+  (control-byte map) &nbsp;·&nbsp;
+  <a href="../../docs/WRITEUP.md" target="_blank">docs/WRITEUP.md</a> (full impersonator writeup)
+</div>
+
+<p>See also: <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a>
+for the SRAM-hold alternative to this RC-link path, and
+<a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a>
+for the WiFi-side arm gesture under GPS lock.</p>
+
+</body>
+</html>

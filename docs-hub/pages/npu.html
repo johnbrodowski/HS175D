@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>NPU — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>NPU</h1>
+  <span class="crumbs">SoC / Linux side ▸ NPU</span>
+</div>
+<p class="intro">
+  Quick-reference for the RV1109's onboard NPU: the framing for what it's likely for, and the
+  build/install/run commands for the one RKNN demo currently in-repo. This is exploration scaffolding,
+  not a finished capability map — see
+  <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a> for the full
+  two-brains framing this feeds into.
+</p>
+
+<h2 id="vision-not-flight">Vision, not flight <span class="badge conf-bad">❓ hypothesis</span></h2>
+<p>
+  The RV1109's ~1.2 TOPS NPU is presumed to handle <em>vision</em> tasks — follow-me/subject tracking,
+  gesture recognition, possibly optical-flow assist — while flight decisions (motor control, PID, arm
+  authority) stay owned by the separate MM32 flight MCU. This is an architectural hypothesis carried
+  over from the project's general framing, <strong>not something confirmed by RE against this specific
+  unit's NPU usage</strong> — no model has yet been pulled off the device or traced to a running
+  inference path here.
+</p>
+
+<h2 id="rknn-mobilenet-demo">RKNN mobilenet demo — commands</h2>
+<p>
+  The only NPU artifact in-repo so far is the vendor <code>rknn_mobilenet_demo</code> example
+  (image classification, not drone-specific) — useful as a known-good toolchain smoke test for the
+  RV1109/RV1126 target before attempting a real model.
+</p>
+<table>
+<thead><tr><th>Step</th><th>Command</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Build</td><td><code>./build.sh</code></td><td>set <code>GCC_COMPILER</code> in <code>build.sh</code> for the target platform first</td></tr>
+<tr><td>Install</td><td><code>adb push install/rknn_mobilenet_demo /userdata/</code></td><td>or <code>scp</code> if the board runs sshd</td></tr>
+<tr><td>Run</td><td><code>adb shell</code> → <code>cd /userdata/rknn_mobilenet_demo/</code></td><td>enter the pushed directory</td></tr>
+<tr><td>Run (our SoC)</td><td><code>./run_rv1109_rv1126.sh</code></td><td>RV1109/RV1126 variant — matches our SoC; <code>./run_rk180x.sh</code> is for RK1808/RK1806 boards instead</td></tr>
+</tbody>
+</table>
+<p>Expected output is a Top-5 label/score printout from the stock MobileNet-v1 classifier — confirms
+the toolchain + NPU driver path works, nothing more.</p>
+
+<div class="linkout">
+  Full detail: <a href="../../npu_poc/rknn_mobilenet_demo/README.md" target="_blank">npu_poc/rknn_mobilenet_demo/README.md</a>
+  (full vendor demo readme: model source, build/install/run, notes on cross-compiler mismatches)
+</div>
+
+</body>
+</html>

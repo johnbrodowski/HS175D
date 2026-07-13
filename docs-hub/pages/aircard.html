@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AirCard / AC797 — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>AirCard / AC797</h1>
+  <span class="crumbs">Other projects ▸ AirCard / AC797</span>
+</div>
+<p class="intro">
+  A NETGEAR AirCard 797S (Qualcomm MDM9640 LTE hotspot) rooted and repurposed as a
+  PC↔drone bench router. Self-contained sub-project, not part of the HS175D drone RE
+  chain itself — the AirCard is just the transport. State/command summary only; the
+  full replicable walkthrough (attack chain, dump tooling, don't-brick rules, prior-art
+  search) lives in the linked README.
+</p>
+
+<h2 id="device">Device</h2>
+<table>
+<thead><tr><th>Item</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Model</td><td>NETGEAR AirCard 797S, HW 1.0, FW <code>NTG9X40C_30.00.08.04</code> (2019‑11‑21)</td></tr>
+<tr><td>SoC</td><td>Qualcomm <strong>MDM9640</strong> (MDM9x40 family), ARMv7, Linux 3.10.49</td></tr>
+<tr><td>Attack chain</td><td>USB‑RNDIS → web admin API → AT‑command port (TCP 5510) → crack Sierra OEM lock → enable telnet → unauthenticated root shell</td></tr>
+<tr><td>Result</td><td>Full root, browsable filesystem + 11 raw partition images</td></tr>
+<tr><td>Reversible?</td><td><span class="badge conf-good">✅ yes</span> — set <code>TELNETENABLE</code>/<code>ADBENABLE</code> back to 0 and reboot; reads never write flash</td></tr>
+</tbody>
+</table>
+
+<h2 id="unlock-phases">Unlock process — phased</h2>
+<table>
+<thead><tr><th>Phase</th><th>Goal</th><th>State</th></tr></thead>
+<tbody>
+<tr><td>1 — Web admin &amp; hidden JSON API</td><td>Session-cookie login (<code>secToken</code> CSRF), read full device state</td><td><span class="badge conf-good">✅ done</span></td></tr>
+<tr><td>2 — AT‑command port (TCP 5510)</td><td>Confirm raw AT modem interface; read‑only <code>AT!</code> commands work unauthed</td><td><span class="badge conf-good">✅ done</span></td></tr>
+<tr><td>3 — Crack the Sierra OEM lock ⭐</td><td>Challenge/response <code>AT!OPENLOCK</code>, reimplemented Sierra MDM9x40 keygen (stock password <code>A710</code> does not work)</td><td><span class="badge conf-good">✅ done</span> — self-tested against known-answer vector</td></tr>
+<tr><td>4 — Enable telnet (+ adb) and reboot</td><td>Set <code>TELNETENABLE</code>/<code>ADBENABLE</code> engineering flags via unlocked <code>AT!CUSTOM=</code>, survives reboot (NV-stored)</td><td><span class="badge conf-good">✅ done</span></td></tr>
+<tr><td>5 — Root shell</td><td>Telnet drops straight to <code>uid=0(root)</code>, no password</td><td><span class="badge conf-good">✅ done</span></td></tr>
+<tr><td>6 — Firmware dump</td><td>Browsable rootfs tar + raw <code>mtdblockN</code> partition images over a PC-initiated <code>nc</code> pull</td><td><span class="badge conf-good">✅ done</span> — modem-owned partitions (<code>mibib</code>, <code>efs2</code>) watchdog-reboot the device on raw read, avoided by <code>pull.py safe</code></td></tr>
+<tr><td>7 — WiFi Offload (outward-to-drone) &amp; WiFi/USB coexistence ⭐</td><td>Make the AirCard join a drone AP as a station (QCMAP AP‑STA: <code>wlan1</code>=AP, <code>wlan0</code>=station), keep WiFi alive while on USB</td><td><span class="badge conf-good">✅ done</span> — dx offload record store is dead/gated, real path is driving <code>wpa_cli</code> directly; automated in the HS175D app's AirCard tab (Enable + Connect)</td></tr>
+<tr><td>8 — Multiple drones at once, non‑colliding ⭐</td><td>Every Holy Stone drone is <code>192.168.100.1</code>; per-drone station VAP + 1:1 NETMAP + fwmark policy routing gives each drone a private <code>10.9.N.1</code> subnet, drones never touched</td><td><span class="badge conf-warn">🔶 slot 1 verified end-to-end</span>; slot 2+ built but unverified until a 2nd drone is powered — automated in the app as One‑Click Bridge</td></tr>
+</tbody>
+</table>
+
+<h2 id="at-port">AT‑command port (TCP 5510)</h2>
+<p>
+  Port scan of <code>192.168.1.1</code> shows only <strong>53, 80, and 5510</strong>.
+  Port 5510 is a raw AT modem interface — literally <code>netcat</code> piping to the
+  AT channel (<code>/etc/init.d/atotcp.sh</code> → <code>runatotcp.sh</code>).
+</p>
+<table>
+<thead><tr><th>Command</th><th>Purpose</th><th>Auth</th></tr></thead>
+<tbody>
+<tr><td><code>ATI</code></td><td>Modem identity</td><td>none</td></tr>
+<tr><td><code>AT!GSTATUS?</code> / <code>AT!CUSTOM?</code> / <code>AT!BAND?</code></td><td>Read-only status queries</td><td>none</td></tr>
+<tr><td><code>AT!OPENLOCK?</code></td><td>Returns a 16 hex-char challenge (changes every query)</td><td>none</td></tr>
+<tr><td><code>AT!OPENLOCK="&lt;response&gt;"</code></td><td>Answer the challenge with the Sierra MDM9x40 keygen response → <code>OK</code>, unlocks engineering commands</td><td>keygen (reversed from <code>bkerler/edl</code> / <code>sierrakeygen.py</code>)</td></tr>
+<tr><td><code>AT!CUSTOM=?</code></td><td>Lists engineering flags once unlocked: <code>TELNETENABLE</code>, <code>ADBENABLE</code>, <code>NMEAENABLE</code>, <code>USBDMDISABLE</code> (DIAG), <code>LOGENABLE</code></td><td>requires OPENLOCK first</td></tr>
+<tr><td><code>AT!CUSTOM="TELNETENABLE",1</code> / <code>"ADBENABLE",1</code></td><td>Turn on telnet(23)/adb; NV-stored, survives reboot</td><td>requires OPENLOCK first</td></tr>
+<tr><td><code>AT!RESET</code></td><td>Reboot to apply flag changes (re-unlock required after, socket resets)</td><td>requires OPENLOCK first</td></tr>
+</tbody>
+</table>
+<p>The powerful writes (<code>AT!USBCOMP</code>, <code>AT!CUSTOM=</code>, band writes) are all gated behind the same OEM lock as <code>AT!OPENLOCK</code>.</p>
+
+<h3 id="http-admin-api">HTTP admin API (port 80)</h3>
+<table>
+<thead><tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>/Forms/config</code></td><td>POST</td><td>Login (<code>session.password</code>, <code>session.lang</code>, CSRF <code>token</code> from the home page's <code>secToken</code>)</td></tr>
+<tr><td><code>/model.json</code></td><td>GET</td><td>Entire device state tree</td></tr>
+<tr><td><code>/Forms/profile · pinChange · portCfg · portFilter · wifiACL · accesscontrol · SchedulerList</code></td><td>POST</td><td>Other control endpoints (not individually detailed here)</td></tr>
+<tr><td><code>/Forms/offloadNetwork</code></td><td>POST</td><td>Returns HTTP 204 but persists nothing — <span class="badge conf-warn">🔶 dead end</span>, confirmed by static RE of <code>NetgearWebApp</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="credentials">Access &amp; credentials (this unit)</h2>
+<table>
+<thead><tr><th>What</th><th>Value / location</th></tr></thead>
+<tbody>
+<tr><td>Device IP / host</td><td><code>192.168.1.1</code> / <code>mywebui</code></td></tr>
+<tr><td>Admin web password</td><td><code>7bLAKi2P</code> (also in <code>/mnt/userrw/ntgnv/ADMINPASS</code>)</td></tr>
+<tr><td>Root shell</td><td><code>telnet 192.168.1.1</code> (port 23, no password)</td></tr>
+<tr><td>AT port</td><td><code>nc 192.168.1.1 5510</code></td></tr>
+<tr><td>Config engine</td><td><code>dx &lt;group&gt;</code> read, <code>dx -c &lt;group.item&gt; &lt;val&gt;</code> write</td></tr>
+</tbody>
+</table>
+
+<h2 id="multi-drone-hub">Multi-drone hub architecture</h2>
+<p>
+  The end product of Phases 7–8: a rooted AirCard acts as a
+  <strong>concurrent multi-STA WiFi-to-USB gateway</strong> — a PC on USB reaches
+  several Holy Stone drones at once, each remapped off its colliding stock subnet
+  (<code>192.168.100.1</code>) onto its own private <code>10.9.N.1</code> address
+  via per-drone station VAP + 1:1 NETMAP + fwmark policy routing, without modifying
+  a single drone (their only recovery path is their own WiFi — no SWD/UART fallback
+  exists, so they're treated as untouchable endpoints). The README frames this as a
+  novel combination — overlapping-IP carrier-grade NAT applied to unmodifiable
+  consumer drones on repurposed cellular hardware — rather than an established
+  pattern; a prior-art search on 2026‑07‑11 found the individual pieces (drone
+  swarms, overlapping-IP NAT, single-drone WiFi RE, rooted-hotspot repeaters) but
+  not this combination.
+  <span class="badge conf-warn">🔶 novel/exploratory per source doc</span>
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../aircard_dump/README.md" target="_blank">aircard_dump/README.md</a>
+  (§3 Phases 1–8, §6 credentials, §8 don't-brick rules, §9 prior art, §11 multi-drone hub) &nbsp;·&nbsp;
+  helper scripts in <code>aircard_dump/tools/</code> (<code>openlock.py</code>, <code>unlock.py</code>,
+  <code>setflags.py</code>, <code>sh.py</code>, <code>pull.py</code>, <code>multidrone.sh</code>) &nbsp;·&nbsp;
+  captured filesystem/partition dumps in <code>aircard_dump/AC797/</code>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HS175D + AC797 Docs Hub</title>
+<link rel="stylesheet" href="style.css">
+<script src="hub.js" defer></script>
+</head>
+<body>
+<header id="topbar">
+  <span class="brand">HS175D + AC797</span>
+  <span class="subtitle">Documentation Hub — fast-lookup summaries, linking out to the full RE docs</span>
+</header>
+<div id="layout">
+  <nav id="sidenav">
+    <details open>
+      <summary>Overview</summary>
+      <a href="#page=pages/overview.html" data-page="pages/overview.html">Architecture &amp; Two Brains</a>
+    </details>
+    <details open>
+      <summary>SoC / Linux side</summary>
+      <a href="#page=pages/wifi-protocol.html" data-page="pages/wifi-protocol.html">WiFi Control Protocol</a>
+      <a href="#page=pages/device-access.html" data-page="pages/device-access.html">Device / OS Access</a>
+      <a href="#page=pages/sensors.html" data-page="pages/sensors.html">Sensors &amp; Hardware</a>
+      <a href="#page=pages/npu.html" data-page="pages/npu.html">NPU</a>
+    </details>
+    <details open>
+      <summary>Flight controller side</summary>
+      <a href="#page=pages/flight-controller.html" data-page="pages/flight-controller.html">Flight Controller / MM32 / SWD</a>
+      <a href="#page=pages/rf-rc-link.html" data-page="pages/rf-rc-link.html">RF / RC-Link (BK2425)</a>
+    </details>
+    <details open>
+      <summary>Other projects</summary>
+      <a href="#page=pages/aircard.html" data-page="pages/aircard.html">AirCard / AC797</a>
+      <a href="#page=pages/apk-app-re.html" data-page="pages/apk-app-re.html">APK / App RE</a>
+    </details>
+    <details open>
+      <summary>Reference</summary>
+      <a href="#page=pages/methods.html" data-page="pages/methods.html">Methods / Techniques</a>
+      <a href="#page=pages/status.html" data-page="pages/status.html">Status &amp; Open Items</a>
+    </details>
+    <div class="navfoot">
+      <a href="../DOCS_INDEX.md" target="_blank">Full flat doc index →</a><br>
+      <a href="CONVENTIONS.md" target="_blank">Hub authoring conventions →</a>
+    </div>
+  </nav>
+  <iframe id="content" name="content" title="Documentation content"></iframe>
+</div>
+</body>
+</html>

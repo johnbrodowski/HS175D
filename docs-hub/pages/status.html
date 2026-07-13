@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Status &amp; Open Items — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Status &amp; Open Items</h1>
+  <span class="crumbs">Reference ▸ Status &amp; Open Items</span>
+</div>
+<p class="intro">
+  Where the project actually stands right now, the tag conventions used throughout this hub,
+  and where the open loose ends and historical/superseded documents live.
+</p>
+
+<h2 id="badge-legend">Tag legend</h2>
+<p>Every page in this hub uses two independent badge systems — don't conflate them:</p>
+<table>
+<thead><tr><th>System</th><th>Meaning</th><th>Badges</th></tr></thead>
+<tbody>
+<tr>
+  <td>RE-confidence</td>
+  <td>How solid a <em>fact</em> is (from <code>DRONE_ARCHITECTURE.md</code>)</td>
+  <td>
+    <span class="badge conf-good">✅ confirmed</span>
+    <span class="badge conf-warn">🔶 inferred / typical</span>
+    <span class="badge conf-bad">❓ hypothesis</span>
+  </td>
+</tr>
+<tr>
+  <td>Action-status</td>
+  <td>Whether an <em>item</em> is still a live loose end (from <code>ATTENTION.md</code>)</td>
+  <td>
+    <span class="badge act-red">🔴 open</span>
+    <span class="badge act-yellow">🟡 verify</span>
+    <span class="badge act-green">🟢 resolved</span>
+  </td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="one-line-summary">Where things stand</h2>
+<p>
+  The FC's flight firmware is locked (read-protected, real per-batch silicon lock — not a
+  measurement artifact), so the project steers it from the outside instead of dumping it. One
+  RC-free path is already proven: holding the FC's full SRAM mode-state set over SWD while
+  sending WiFi throttle spins the motors with no RC and no GPS. A second, independent path
+  (WiFi throttle gesture under a real GPS lock) also arms with no RC and no SWD. Current work is
+  about turning the brute-force SWD win into something precise and permanent — see
+  <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a>
+  and <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link</a>.
+</p>
+
+<h2 id="open-items">Known open items (tracked in ATTENTION.md)</h2>
+<table>
+<thead><tr><th>Item</th><th>What</th><th>Status</th></tr></thead>
+<tbody>
+<tr>
+  <td>A1</td>
+  <td><code>fix:false</code> decoder bug — telemetry misreports GPS lock even with a valid 13-sat fix</td>
+  <td><span class="badge act-red">🔴 open</span></td>
+</tr>
+<tr>
+  <td>A3</td>
+  <td>Battery voltage↔<code>BatVal</code> table is bench-only (GPS unplugged, no load) — byte math is solid, voltage numbers provisional</td>
+  <td><span class="badge act-yellow">🟡 verify</span></td>
+</tr>
+<tr>
+  <td>A4</td>
+  <td><code>0x20000bad</code> has per-boot variance, meaning not settled; <code>0x2000021C</code> is an un-promoted clean arm-latch candidate worth cross-checking (see <a href="flight-controller.html#arm-latch-candidates" onclick="return hubNav('flight-controller.html', 'arm-latch-candidates')">state-candidate table</a>)</td>
+  <td><span class="badge act-red">🔴 open</span></td>
+</tr>
+<tr>
+  <td>A6</td>
+  <td>Several unverified leads (UDP 1563 second video path, CMD 89 telemetry-enable, discrete <code>payload[6]</code> wire values) are worded like near-facts in the source docs</td>
+  <td><span class="badge act-yellow">🟡 verify</span></td>
+</tr>
+</tbody>
+</table>
+<div class="linkout">Full list, including AC797-side items: <a href="../../ATTENTION.md" target="_blank">ATTENTION.md</a></div>
+
+<h2 id="narrative-status">Narrative / dated status docs</h2>
+<table>
+<thead><tr><th>Doc</th><th>Scope</th></tr></thead>
+<tbody>
+<tr><td><code>PROJECT_STATUS.md</code></td><td>The "story so far" — an 11-step journey table from rooting the Linux side through the WiFi-arm-under-GPS-lock discovery, plus the current phase roadmap</td></tr>
+<tr><td><code>docs/STATUS_2026-07-07.md</code></td><td>Dated correlation review of one capture session — cross-checks pcaps against the docs, flags what's newly confirmed/corrected/open that night</td></tr>
+</tbody>
+</table>
+<div class="linkout">
+  <a href="../../PROJECT_STATUS.md" target="_blank">PROJECT_STATUS.md</a> &nbsp;·&nbsp;
+  <a href="../../docs/STATUS_2026-07-07.md" target="_blank">docs/STATUS_2026-07-07.md</a>
+</div>
+
+<h2 id="historical">Historical / superseded documents</h2>
+<p class="intro">Kept for structure and traceability, not current guidance:</p>
+<table>
+<thead><tr><th>Doc</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td class="superseded"><code>PLAN_TOMORROW.md</code></td><td>2026-06-29 phase-by-phase action plan, superseded by later RC-link work</td></tr>
+<tr><td class="superseded"><code>Bench_Plan_2026-06-28.md</code></td><td>Historical bench-day plan (chip IDs, pin maps), kept with inline corrections for later findings</td></tr>
+<tr><td class="superseded"><code>RESUME.md</code></td><td>Historical session note on the SWD/SRAM "staircase" findings and the <code>0x20000bad</code> counter — content absorbed into <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a></td></tr>
+</tbody>
+</table>
+
+<h2 id="archive">Archive</h2>
+<p>Superseded/redundant inputs (old APKs, the jadx tool distribution, duplicate scripts) have been
+decluttered out of the active area — nothing deleted, just moved.
+See <a href="../../archive/README.md" target="_blank">archive/README.md</a>.</p>
+
+<div class="linkout">
+  See also: <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a> for the architecture map this status builds on.
+</div>
+
+</body>
+</html>
