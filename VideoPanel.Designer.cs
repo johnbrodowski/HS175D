@@ -8,7 +8,7 @@ namespace HS175D
         {
             if (disposing)
             {
-                Cleanup();                       // release LibVLC before the control goes away
+                Cleanup();                       // release the mpv player before the control goes away
                 components?.Dispose();
             }
             base.Dispose(disposing);

@@ -125,7 +125,13 @@ namespace HS175D
         readonly byte[] _tailBuf  = new byte[7];     // command region payload[6..12], cleared/set each tick
 
         // ---- UI rate-limiting ----
-        long _lastRawUpdateTick;         // throttles the raw-telemetry label to ≤10 Hz
+        // Telemetry frames arrive fast; pushing every one to the UI thread (BeginInvoke) competes with
+        // the mpv video render and adds noticeable latency while streaming. So decode always updates the
+        // cached strings below, but the labels are FLUSHED to the UI at most once per _telUiIntervalMs —
+        // user-adjustable via the grpTel "UI rate" combo (10/5/2/1 Hz). Default 100 ms = 10 Hz.
+        long _lastTelFlushTick;
+        int _telUiIntervalMs = 100;
+        string? _telModelText, _telSatsText, _telBattText, _telGpsText;
 
         public Form1()
         {
@@ -1529,7 +1535,7 @@ namespace HS175D
                     {
                         string model = Encoding.ASCII.GetString(f, 3, 8).TrimEnd('\0', ' ');
                         _telModel = model;
-                        Ui(() => _lblModel.Text = "Model: " + model);
+                        _telModelText = "Model: " + model;
                     }
                     break;
                 case 0x8b:  // attitude + GPS quality + positioning mode
@@ -1565,8 +1571,8 @@ namespace HS175D
                         int lowBatLevel = (battRaw >> 7) | ((f[12] & 1) << 1);
                         int battBars = Math.Clamp(battVal / 20, 0, 4);
                         _telBattRaw = battVal; _telBattBars = battBars; _telLowBat = lowBatLevel != 0;
-                        Ui(() => _lblSats.Text = $"Sats: {sats}   Fix: {(fix == 1 ? "yes" : "no")}");
-                        Ui(() => _lblBattery.Text = $"Batt: {battBars} bar (val={battVal}, lowBatLvl={lowBatLevel})");
+                        _telSatsText = $"Sats: {sats}   Fix: {(fix == 1 ? "yes" : "no")}";
+                        _telBattText = $"Batt: {battBars} bar (val={battVal}, lowBatLvl={lowBatLevel})";
                     }
                     break;
                 case 0x8c:  // gps coords  lon=int32LE@3, lat=int32LE@7
@@ -1577,18 +1583,43 @@ namespace HS175D
                         _tel8cRaw = Hex(f);   // tail bytes [11..] undecoded (altitude/speed?) — surfaced raw in the HUD
                         double lon = lonRaw / 1e7;
                         double lat = latRaw / 1e7;
-                        Ui(() => _lblGps.Text = $"GPS: {lat.ToString("F6", CultureInfo.InvariantCulture)}, " +
-                                                $"{lon.ToString("F6", CultureInfo.InvariantCulture)}");
+                        _telGpsText = $"GPS: {lat.ToString("F6", CultureInfo.InvariantCulture)}, " +
+                                      $"{lon.ToString("F6", CultureInfo.InvariantCulture)}";
                     }
                     break;
             }
             _telLastRaw = "58" + f[1].ToString("x2") + ": " + Hex(f);
+            // Coalesced flush: one UI-thread hop per interval, no matter how fast frames arrive.
             long nowMs = Environment.TickCount64;
-            if (nowMs - _lastRawUpdateTick >= 100)
+            if (nowMs - _lastTelFlushTick >= _telUiIntervalMs)
             {
-                _lastRawUpdateTick = nowMs;
-                Ui(() => _lblRaw.Text = "last " + _telLastRaw);
+                _lastTelFlushTick = nowMs;
+                Ui(FlushTelemetryLabels);
             }
+        }
+
+        // Push the latest cached telemetry strings to their labels in ONE UI-thread hop.
+        // Null = that field hasn't been seen yet, so leave its label at the "—" placeholder.
+        void FlushTelemetryLabels()
+        {
+            if (_telModelText != null) _lblModel.Text = _telModelText;
+            if (_telSatsText != null) _lblSats.Text = _telSatsText;
+            if (_telBattText != null) _lblBattery.Text = _telBattText;
+            if (_telGpsText != null) _lblGps.Text = _telGpsText;
+            if (_telLastRaw != null) _lblRaw.Text = "last " + _telLastRaw;
+        }
+
+        // grpTel "UI rate" combo: how often telemetry labels refresh. Slower = less UI-thread contention
+        // with the video render while streaming. Data decode/logging is unaffected — only the label push.
+        void cboTelRate_Changed(object? sender, EventArgs e)
+        {
+            _telUiIntervalMs = cboTelRate.SelectedIndex switch
+            {
+                1 => 200,    // 5 Hz
+                2 => 500,    // 2 Hz
+                3 => 1000,   // 1 Hz
+                _ => 100,    // 10 Hz
+            };
         }
 
         // Pull complete top-level {...} objects out of the reassembly buffer (TCP may split/merge them).

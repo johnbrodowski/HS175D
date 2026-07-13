@@ -49,8 +49,8 @@ namespace HS175D
 
             InitializeComponent();
 
-            // Custom panels live OUTSIDE the Designer file (VideoPanel needs LibVLC + the drone IP,
-            // which don't exist at design time) — added here at runtime, the same way Form1 fills its
+            // Custom panels live OUTSIDE the Designer file (VideoPanel needs the mpv engine + the drone
+            // IP, which don't exist at design time) — added here at runtime, the same way Form1 fills its
             // video panel in OnLoad. This is what lets the Designer open the form.
             var videoPanel = new VideoPanel();
             videoPanel.SetIpProvider(() => _ip);

@@ -27,6 +27,8 @@ namespace HS175D
         private System.Windows.Forms.Label _lblBattery;
         private System.Windows.Forms.Label _lblMode;
         private System.Windows.Forms.Label _lblRaw;
+        private System.Windows.Forms.Label lblTelRate;
+        private System.Windows.Forms.ComboBox cboTelRate;
 
         // ---- Camera / JSON ----
         private System.Windows.Forms.Panel grpCam;
@@ -174,6 +176,8 @@ namespace HS175D
             _lblBattery = new Label();
             _lblMode = new Label();
             _lblRaw = new Label();
+            lblTelRate = new Label();
+            cboTelRate = new ComboBox();
             grpCam = new Panel();
             _btnTime = new Button();
             _btnRecOn = new Button();
@@ -387,6 +391,8 @@ namespace HS175D
             grpTel.Controls.Add(_lblBattery);
             grpTel.Controls.Add(_lblMode);
             grpTel.Controls.Add(_lblRaw);
+            grpTel.Controls.Add(lblTelRate);
+            grpTel.Controls.Add(cboTelRate);
             grpTel.Location = new Point(6, 70);
             grpTel.Name = "grpTel";
             grpTel.Size = new Size(448, 168);
@@ -456,9 +462,28 @@ namespace HS175D
             _lblRaw.Size = new Size(43, 15);
             _lblRaw.TabIndex = 5;
             _lblRaw.Text = "last: —";
-            // 
+            //
+            // lblTelRate
+            //
+            lblTelRate.AutoSize = true;
+            lblTelRate.Location = new Point(250, 24);
+            lblTelRate.Name = "lblTelRate";
+            lblTelRate.Size = new Size(48, 15);
+            lblTelRate.Text = "UI rate:";
+            //
+            // cboTelRate
+            //
+            cboTelRate.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboTelRate.Items.AddRange(new object[] { "10 Hz", "5 Hz", "2 Hz", "1 Hz" });
+            cboTelRate.Location = new Point(304, 20);
+            cboTelRate.Name = "cboTelRate";
+            cboTelRate.Size = new Size(90, 23);
+            cboTelRate.TabIndex = 7;
+            cboTelRate.SelectedIndex = 0;
+            cboTelRate.SelectedIndexChanged += cboTelRate_Changed;
+            //
             // grpCam
-            // 
+            //
             grpCam.Controls.Add(_btnTime);
             grpCam.Controls.Add(_btnRecOn);
             grpCam.Controls.Add(_btnRecOff);
