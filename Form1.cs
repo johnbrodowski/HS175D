@@ -109,7 +109,7 @@ namespace HS175D
         volatile bool _telHasGps;
         volatile string? _telLastRaw;
         volatile string? _tel8bRaw, _tel8cRaw;   // full raw 0x8b / 0x8c frames (hex) for the browser HUD's "everything" panel
-        volatile int _telYawRaw; volatile bool _telHasAttitude;   // 0x8b f[7,8]: signed int16 LE, /100 = yaw degrees (bench-confirmed 2026-07-13)
+        volatile int _telRollRaw, _telPitchRaw, _telYawRaw; volatile bool _telHasAttitude;   // 0x8b f[3,4]/f[5,6]/f[7,8]: signed int16 LE, /100 = degrees (bench-confirmed 2026-07-13)
 
         // ---- pre-allocated send buffers (no per-tick heap allocation) ----
         // Stick packet layout (21 bytes): outer[0..3]=48 00 04 11, inner[4..20]=68 01 0D roll pitch thr yaw 20 18 00 tail[6] XOR
@@ -132,7 +132,7 @@ namespace HS175D
         // user-adjustable via the grpTel "UI rate" combo (10/5/2/1 Hz). Default 100 ms = 10 Hz.
         long _lastTelFlushTick;
         int _telUiIntervalMs = 100;
-        string? _telModelText, _telSatsText, _telBattText, _telGpsText;
+        string? _telModelText, _telSatsText, _telBattText, _telGpsText, _telYawText, _telRollText, _telPitchText;
 
         public Form1()
         {
@@ -378,6 +378,8 @@ namespace HS175D
             battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
             battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
             lowBat = _telLowBat,
+            rollDeg = _telHasAttitude ? _telRollRaw / 100.0 : (double?)null,
+            pitchDeg = _telHasAttitude ? _telPitchRaw / 100.0 : (double?)null,
             yawDeg = _telHasAttitude ? _telYawRaw / 100.0 : (double?)null,
             lastRaw = _telLastRaw
         };
@@ -814,6 +816,9 @@ namespace HS175D
             battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
             battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
             lowBat = _telLowBat,
+            rollDeg = _telHasAttitude ? _telRollRaw / 100.0 : (double?)null,
+            pitchDeg = _telHasAttitude ? _telPitchRaw / 100.0 : (double?)null,
+            yawDeg = _telHasAttitude ? _telYawRaw / 100.0 : (double?)null,
             sticks = new { throttle = _a0, yaw = _a1, pitch = _a2, roll = _a3 },
             control = ControlArbiter.Status(),
             lastRaw = _telLastRaw,
@@ -1564,8 +1569,13 @@ namespace HS175D
                         // Attitude triplet f[3,4]=roll, f[5,6]=pitch, f[7,8]=yaw: signed int16 LE, /100 = degrees.
                         // Bench-confirmed 2026-07-13 (rotate N/E/S/W: yaw deltas closed to 360°; nose-up/down
                         // flipped pitch sign with mirrored magnitude, roll stayed near-zero).
+                        _telRollRaw = BitConverter.ToInt16(f, 3);
+                        _telPitchRaw = BitConverter.ToInt16(f, 5);
                         _telYawRaw = BitConverter.ToInt16(f, 7);
                         _telHasAttitude = true;
+                        _telRollText = $"Roll: {(_telRollRaw / 100.0).ToString("F1", CultureInfo.InvariantCulture)}°";
+                        _telPitchText = $"Pitch: {(_telPitchRaw / 100.0).ToString("F1", CultureInfo.InvariantCulture)}°";
+                        _telYawText = $"Yaw: {(_telYawRaw / 100.0).ToString("F1", CultureInfo.InvariantCulture)}°";
 
                         // Battery: BatVal = byte[11]&0x7F, LowBat = 2-bit level (byte[11] bit7 | byte[12] bit0<<1).
                         // Confirmed 2026-07-07 by disassembling the official Syma AIR app's libmain.so
@@ -1615,8 +1625,32 @@ namespace HS175D
             if (_telSatsText != null) _lblSats.Text = _telSatsText;
             if (_telBattText != null) _lblBattery.Text = _telBattText;
             if (_telGpsText != null) _lblGps.Text = _telGpsText;
+            if (_telYawText != null) _lblYaw.Text = _telYawText;
+            if (_telRollText != null) _lblRoll.Text = _telRollText;
+            if (_telPitchText != null) _lblPitch.Text = _telPitchText;
             if (_telLastRaw != null) _lblRaw.Text = "last " + _telLastRaw;
+            if (_telHasAttitude) { _dialRoll.Invalidate(); _dialPitch.Invalidate(); _dialYaw.Invalidate(); }
         }
+
+        // Small rotating-needle dial next to each attitude readout — needle points in the direction
+        // of the current angle (0° = up), so the eye can read "which way" at a glance.
+        static void PaintDial(Graphics g, Size size, double degrees)
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float cx = size.Width / 2f, cy = size.Height / 2f;
+            float r = Math.Min(cx, cy) - 1f;
+            using var ring = new Pen(Theme.Border, 1f);
+            g.DrawEllipse(ring, cx - r, cy - r, r * 2, r * 2);
+            g.TranslateTransform(cx, cy);
+            g.RotateTransform((float)degrees);
+            using var needle = new SolidBrush(Theme.Accent);
+            g.FillPolygon(needle, new PointF[] { new(0, -r), new(-r * 0.3f, r * 0.6f), new(r * 0.3f, r * 0.6f) });
+            g.ResetTransform();
+        }
+
+        void DialRoll_Paint(object? sender, PaintEventArgs e) => PaintDial(e.Graphics, _dialRoll.Size, _telHasAttitude ? _telRollRaw / 100.0 : 0);
+        void DialPitch_Paint(object? sender, PaintEventArgs e) => PaintDial(e.Graphics, _dialPitch.Size, _telHasAttitude ? _telPitchRaw / 100.0 : 0);
+        void DialYaw_Paint(object? sender, PaintEventArgs e) => PaintDial(e.Graphics, _dialYaw.Size, _telHasAttitude ? _telYawRaw / 100.0 : 0);
 
         // grpTel "UI rate" combo: how often telemetry labels refresh. Slower = less UI-thread contention
         // with the video render while streaming. Data decode/logging is unaffected — only the label push.

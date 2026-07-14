@@ -25,6 +25,12 @@ namespace HS175D
         private System.Windows.Forms.Label _lblGps;
         private System.Windows.Forms.Label _lblSats;
         private System.Windows.Forms.Label _lblBattery;
+        private System.Windows.Forms.Label _lblYaw;
+        private System.Windows.Forms.Label _lblRoll;
+        private System.Windows.Forms.Label _lblPitch;
+        private System.Windows.Forms.Panel _dialYaw;
+        private System.Windows.Forms.Panel _dialRoll;
+        private System.Windows.Forms.Panel _dialPitch;
         private System.Windows.Forms.Label _lblMode;
         private System.Windows.Forms.Label _lblRaw;
         private System.Windows.Forms.Label lblTelRate;
@@ -174,6 +180,12 @@ namespace HS175D
             _lblGps = new Label();
             _lblSats = new Label();
             _lblBattery = new Label();
+            _lblYaw = new Label();
+            _lblRoll = new Label();
+            _lblPitch = new Label();
+            _dialYaw = new Panel();
+            _dialRoll = new Panel();
+            _dialPitch = new Panel();
             _lblMode = new Label();
             _lblRaw = new Label();
             lblTelRate = new Label();
@@ -389,6 +401,12 @@ namespace HS175D
             grpTel.Controls.Add(_lblGps);
             grpTel.Controls.Add(_lblSats);
             grpTel.Controls.Add(_lblBattery);
+            grpTel.Controls.Add(_lblYaw);
+            grpTel.Controls.Add(_lblRoll);
+            grpTel.Controls.Add(_lblPitch);
+            grpTel.Controls.Add(_dialYaw);
+            grpTel.Controls.Add(_dialRoll);
+            grpTel.Controls.Add(_dialPitch);
             grpTel.Controls.Add(_lblMode);
             grpTel.Controls.Add(_lblRaw);
             grpTel.Controls.Add(lblTelRate);
@@ -443,7 +461,58 @@ namespace HS175D
             _lblBattery.Size = new Size(59, 15);
             _lblBattery.TabIndex = 6;
             _lblBattery.Text = "Batt: —";
-            // 
+            //
+            // _lblYaw
+            //
+            _lblYaw.AutoSize = true;
+            _lblYaw.Location = new Point(220, 72);
+            _lblYaw.Name = "_lblYaw";
+            _lblYaw.Size = new Size(52, 15);
+            _lblYaw.TabIndex = 7;
+            _lblYaw.Text = "Yaw: —";
+            //
+            // _lblRoll
+            //
+            _lblRoll.AutoSize = true;
+            _lblRoll.Location = new Point(220, 24);
+            _lblRoll.Name = "_lblRoll";
+            _lblRoll.Size = new Size(52, 15);
+            _lblRoll.TabIndex = 8;
+            _lblRoll.Text = "Roll: —";
+            //
+            // _lblPitch
+            //
+            _lblPitch.AutoSize = true;
+            _lblPitch.Location = new Point(220, 48);
+            _lblPitch.Name = "_lblPitch";
+            _lblPitch.Size = new Size(56, 15);
+            _lblPitch.TabIndex = 9;
+            _lblPitch.Text = "Pitch: —";
+            //
+            // _dialRoll
+            //
+            _dialRoll.Location = new Point(290, 22);
+            _dialRoll.Name = "_dialRoll";
+            _dialRoll.Size = new Size(20, 20);
+            _dialRoll.TabIndex = 10;
+            _dialRoll.Paint += DialRoll_Paint;
+            //
+            // _dialPitch
+            //
+            _dialPitch.Location = new Point(290, 46);
+            _dialPitch.Name = "_dialPitch";
+            _dialPitch.Size = new Size(20, 20);
+            _dialPitch.TabIndex = 11;
+            _dialPitch.Paint += DialPitch_Paint;
+            //
+            // _dialYaw
+            //
+            _dialYaw.Location = new Point(290, 70);
+            _dialYaw.Name = "_dialYaw";
+            _dialYaw.Size = new Size(20, 20);
+            _dialYaw.TabIndex = 12;
+            _dialYaw.Paint += DialYaw_Paint;
+            //
             // _lblMode
             // 
             _lblMode.AutoSize = true;
