@@ -23,6 +23,8 @@ namespace HS175D
         [DllImport(Lib)] static extern int mpv_set_option(IntPtr ctx, byte[] name, int format, ref long data);
         [DllImport(Lib)] static extern int mpv_set_option_string(IntPtr ctx, byte[] name, byte[] data);
         [DllImport(Lib)] static extern int mpv_set_property_string(IntPtr ctx, byte[] name, byte[] data);
+        [DllImport(Lib)] static extern IntPtr mpv_get_property_string(IntPtr ctx, byte[] name);
+        [DllImport(Lib)] static extern void mpv_free(IntPtr data);
         [DllImport(Lib)] static extern int mpv_command(IntPtr ctx, IntPtr[] args);
 
         static MpvClient()
@@ -88,6 +90,25 @@ namespace HS175D
         {
             if (_ctx != IntPtr.Zero) mpv_set_property_string(_ctx, Utf8(name), Utf8(value));
         }
+
+        /// <summary>Read an mpv property as a string (null if unavailable). Caller-agnostic; libmpv owns the buffer.</summary>
+        public string? GetProperty(string name)
+        {
+            if (_ctx == IntPtr.Zero) return null;
+            IntPtr p = mpv_get_property_string(_ctx, Utf8(name));
+            if (p == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUTF8(p); }
+            finally { mpv_free(p); }
+        }
+
+        /// <summary>Read a numeric mpv property (NaN if unavailable/unparsable). Used by the latency watchdog.</summary>
+        public double GetDouble(string name) =>
+            double.TryParse(GetProperty(name), System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out double d) ? d : double.NaN;
+
+        /// <summary>Flush demuxer + decoder buffers and resume from fresh data — jumps back to the live edge
+        /// without a reconnect (the low-latency "don't try to catch up, skip to now" reset).</summary>
+        public void DropBuffers() => Command("drop-buffers");
 
         /// <summary>Start (or switch) playback of an RTSP/file URL.</summary>
         public void Load(string url) => Command("loadfile", url);

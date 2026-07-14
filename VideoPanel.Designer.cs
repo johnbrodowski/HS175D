@@ -26,6 +26,9 @@ namespace HS175D
             _codec = new ComboBox();
             _scaleMode = new ComboBox();
             btnProbe = new Button();
+            btnLowLat = new Button();
+            _chkFlush = new CheckBox();
+            btnCam = new Button();
             _status = new Label();
             _videoHost = new Panel();
             _tip = new ToolTip(components);
@@ -40,10 +43,13 @@ namespace HS175D
             _bar.Controls.Add(_codec);
             _bar.Controls.Add(_scaleMode);
             _bar.Controls.Add(btnProbe);
+            _bar.Controls.Add(btnLowLat);
+            _bar.Controls.Add(_chkFlush);
+            _bar.Controls.Add(btnCam);
             _bar.Controls.Add(_status);
             _bar.Dock = DockStyle.Top;
             _bar.Name = "_bar";
-            _bar.Size = new Size(448, 60);
+            _bar.Size = new Size(448, 86);
             //
             // btnPlay
             //
@@ -96,12 +102,36 @@ namespace HS175D
             btnProbe.Text = "Probe 1563 (raw)";
             btnProbe.Click += btnProbe_Click;
             //
+            // btnLowLat  (toggles 2.7K@25 ⇄ 2K_L@50 — text shows the mode a tap switches TO)
+            //
+            btnLowLat.Location = new Point(144, 32);
+            btnLowLat.Name = "btnLowLat";
+            btnLowLat.Size = new Size(140, 26);
+            btnLowLat.Text = "⚡ → 2K@50";
+            btnLowLat.Click += btnLowLat_Click;
+            //
+            // _chkFlush  (latency watchdog — drop buffered frames and jump to live when delay builds)
+            //
+            _chkFlush.Location = new Point(8, 62);
+            _chkFlush.Name = "_chkFlush";
+            _chkFlush.Size = new Size(300, 20);
+            _chkFlush.Text = "Auto-flush when latency builds (skip to live)";
+            _chkFlush.Checked = true;
+            //
+            // btnCam  (CMD 75 CSI_SWITCH — cycles csi_num 0→1→2 so you can find front vs bottom on this unit)
+            //
+            btnCam.Location = new Point(312, 60);
+            btnCam.Name = "btnCam";
+            btnCam.Size = new Size(128, 24);
+            btnCam.Text = "Cam csi:0";
+            btnCam.Click += btnCam_Click;
+            //
             // _status
             //
             _status.AutoEllipsis = true;
-            _status.Location = new Point(146, 36);
+            _status.Location = new Point(290, 36);
             _status.Name = "_status";
-            _status.Size = new Size(298, 18);
+            _status.Size = new Size(154, 18);
             _status.Text = "idle";
             //
             // _videoHost
@@ -119,6 +149,9 @@ namespace HS175D
             _tip.SetToolTip(_scaleMode, "Fit = letterbox (whole frame). Fill = crop to fill the box.");
             _tip.SetToolTip(_codec, "Which RTSP stream path to request (H.264 or H.265).");
             _tip.SetToolTip(btnProbe, "Probe the raw UDP-1563 video-transport candidate directly (bypasses RTSP).");
+            _tip.SetToolTip(btnLowLat, "While the stream is LIVE, toggle the camera between 2.7K@25 and 2K_L@50 (CMD 127). Sending it live is safe; sending it with no stream up wedges the drone's video until reboot. Text shows the mode a tap switches TO.");
+            _tip.SetToolTip(_chkFlush, "When buffered latency exceeds ~0.5 s, drop the demuxer/decoder buffers and jump to the live edge instead of playing catch-up (mpv 'drop-buffers'). Keeps the feed near real-time.");
+            _tip.SetToolTip(btnCam, "Switch camera source (CMD 75 CSI_SWITCH). Cycles csi_num 0→1→2 — click while streaming until you get the front/main camera. The number shows the current csi_num sent.");
             //
             // VideoPanel
             //
@@ -139,6 +172,9 @@ namespace HS175D
         private ComboBox _codec;
         private ComboBox _scaleMode;
         private Button btnProbe;
+        private Button btnLowLat;
+        private CheckBox _chkFlush;
+        private Button btnCam;
         private Label _status;
         private Panel _videoHost;
         private ToolTip _tip;

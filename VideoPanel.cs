@@ -24,8 +24,12 @@ namespace HS175D
         const string RtspPass = "ls155633";
 
         Func<string>? _ipProvider;
+        Action<int, string>? _cmdSender;   // set by the host → sends a {"CMD":n,"PARAM":p} on TCP 4646
         MpvClient? _mpv;
         bool _runtimeReady;
+        bool _lowLat;                      // camera mode toggle: false = 2.7K@25 (default), true = 2K_L@50
+        int _csi;                          // current CMD 75 csi_num (0/1/2) — camera source
+        System.Windows.Forms.Timer? _flushTimer;   // latency watchdog (drop-to-live)
 
         // The ONLY thing the ctor does is build the Designer controls, so this drops cleanly onto
         // Form1's surface and shows its buttons AT DESIGN TIME with zero side effects — no theming,
@@ -57,7 +61,16 @@ namespace HS175D
             btnPlay.FlatAppearance.MouseOverBackColor = Theme.Accent;
             _status.ForeColor = Theme.Muted;
             _videoHost.BackColor = Color.Black;
+
+            // Latency watchdog — polls the demuxer cache and drops-to-live when it builds up (see FlushWatchdog_Tick).
+            _flushTimer = new System.Windows.Forms.Timer { Interval = 500 };
+            _flushTimer.Tick += FlushWatchdog_Tick;
+            _flushTimer.Start();
         }
+
+        // Called once at RUNTIME by the host to supply the TCP-4646 JSON command sender (Form1.SendJson),
+        // so the video panel can issue camera commands (e.g. the 2K low-latency mode) on the live session.
+        public void SetCmdSender(Action<int, string> sender) => _cmdSender = sender;
 
         // ── event handlers (wired in VideoPanel.Designer.cs) ─────────────────────────────
         void btnPlay_Click(object? sender, EventArgs e) => Play();
@@ -65,6 +78,48 @@ namespace HS175D
         void btnSnap_Click(object? sender, EventArgs e) => Snapshot();
         void btnProbe_Click(object? sender, EventArgs e) => ProbeUdp1563();
         void scaleMode_Changed(object? sender, EventArgs e) => ApplyScaleMode();
+
+        // Toggle the camera between 2.7K@25 (default) and 2K_L@50 (low-latency) via CMD 127.
+        // CMD 127 is ONLY safe while a stream is already live: the running session re-keyframes into the new
+        // mode, exactly like toggling it in the phone app. Sent cold (no active RTSP session) it wedges the
+        // drone's video until a reboot — so we hard-guard on _mpv being up and never reload.
+        void btnLowLat_Click(object? sender, EventArgs e)
+        {
+            if (_mpv == null) { SetStatus("hit ▶ Play first — sending CMD 127 with no live stream wedges the drone", Theme.Warn); return; }
+            if (_cmdSender == null) { SetStatus("no command channel — connect in the main window first", Theme.Warn); return; }
+            _lowLat = !_lowLat;
+            _cmdSender(127, _lowLat ? "{\"camera\":0,\"reso\":\"2K_L\",\"fps\":50}"
+                                    : "{\"camera\":0,\"reso\":\"2.7K\",\"fps\":25}");
+            btnLowLat.Text = _lowLat ? "⚡ → 2.7K@25" : "⚡ → 2K@50";
+            SetStatus(_lowLat ? "switched to 2K_L@50 (low-latency)" : "switched to 2.7K@25 (default)", Theme.Accent);
+        }
+
+        // Switch camera source (CMD 75 CSI_SWITCH). The wire value is csi_num ∈ {0,1,2} (from the Syma app's
+        // PERSPECTIVE → "csi_num" payload); the front/bottom mapping isn't documented for this unit, so we
+        // cycle 0→1→2 and let the operator stop on the one they want. Guarded live like CMD 127 to be safe.
+        void btnCam_Click(object? sender, EventArgs e)
+        {
+            if (_mpv == null) { SetStatus("hit ▶ Play first, then switch camera", Theme.Warn); return; }
+            if (_cmdSender == null) { SetStatus("no command channel — connect in the main window first", Theme.Warn); return; }
+            _csi = (_csi + 1) % 3;
+            _cmdSender(75, $"{{\"csi_num\":{_csi}}}");
+            btnCam.Text = $"Cam csi:{_csi}";
+            SetStatus($"switched camera → csi_num {_csi}", Theme.Accent);
+        }
+
+        // Latency watchdog: every tick, if the demuxer has buffered more than ~0.5 s ahead (we're falling
+        // behind the live edge), drop all buffers and jump to "now" instead of playing catch-up. Keeps the
+        // feed near real-time after a network/decode hiccup. Toggled by the _chkFlush checkbox.
+        void FlushWatchdog_Tick(object? sender, EventArgs e)
+        {
+            if (_mpv == null || !_chkFlush.Checked) return;
+            double buffered = _mpv.GetDouble("demuxer-cache-duration");   // seconds queued ahead of playback
+            if (!double.IsNaN(buffered) && buffered > 0.5)
+            {
+                _mpv.DropBuffers();
+                SetStatus($"latency {buffered:F2}s → flushed to live", Theme.Warn);
+            }
+        }
 
         // Resolve the Drone IP fresh each time (falls back to the drone's factory AP IP).
         string Ip()
@@ -189,6 +244,8 @@ namespace HS175D
 
         void Cleanup()
         {
+            try { _flushTimer?.Stop(); _flushTimer?.Dispose(); } catch { }
+            _flushTimer = null;
             try { _mpv?.Dispose(); } catch { }
             _mpv = null;
         }

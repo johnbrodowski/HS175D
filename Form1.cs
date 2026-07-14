@@ -109,6 +109,7 @@ namespace HS175D
         volatile bool _telHasGps;
         volatile string? _telLastRaw;
         volatile string? _tel8bRaw, _tel8cRaw;   // full raw 0x8b / 0x8c frames (hex) for the browser HUD's "everything" panel
+        volatile int _telYawRaw; volatile bool _telHasAttitude;   // 0x8b f[7,8]: signed int16 LE, /100 = yaw degrees (bench-confirmed 2026-07-13)
 
         // ---- pre-allocated send buffers (no per-tick heap allocation) ----
         // Stick packet layout (21 bytes): outer[0..3]=48 00 04 11, inner[4..20]=68 01 0D roll pitch thr yaw 20 18 00 tail[6] XOR
@@ -377,6 +378,7 @@ namespace HS175D
             battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
             battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
             lowBat = _telLowBat,
+            yawDeg = _telHasAttitude ? _telYawRaw / 100.0 : (double?)null,
             lastRaw = _telLastRaw
         };
 
@@ -517,6 +519,7 @@ namespace HS175D
             // Live video is a Designer control inside pnlVideo (visible at design time); it only
             // needs the live Drone IP wired in at runtime so Play/Probe follow the IP box.
             _videoPanel.SetIpProvider(() => _txtIp.Text.Trim());
+            _videoPanel.SetCmdSender((cmd, param) => SendJson(cmd, param));   // lets the "2K LowLat" button issue CMD 127
 
             AddTooltips();
             BuildMenuAndTray();
@@ -1557,6 +1560,12 @@ namespace HS175D
                         int fix = (q >> 7) & 1;
                         _telSats = sats; _telFix = fix;
                         _tel8bRaw = Hex(f);   // attitude/quality region — undecoded, surfaced raw in the HUD
+
+                        // Attitude triplet f[3,4]=roll, f[5,6]=pitch, f[7,8]=yaw: signed int16 LE, /100 = degrees.
+                        // Bench-confirmed 2026-07-13 (rotate N/E/S/W: yaw deltas closed to 360°; nose-up/down
+                        // flipped pitch sign with mirrored magnitude, roll stayed near-zero).
+                        _telYawRaw = BitConverter.ToInt16(f, 7);
+                        _telHasAttitude = true;
 
                         // Battery: BatVal = byte[11]&0x7F, LowBat = 2-bit level (byte[11] bit7 | byte[12] bit0<<1).
                         // Confirmed 2026-07-07 by disassembling the official Syma AIR app's libmain.so
