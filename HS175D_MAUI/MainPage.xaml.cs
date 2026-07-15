@@ -40,9 +40,14 @@ namespace HS175D_MAUI
 
         void AppendLog(string line) => EditorLog.Text += line + "\n";
 
-        // Opened as a plain modal (not a Shell tab) so it's never subject to Shell's tab-transition
-        // animations - those don't apply correctly to the native SurfaceView the video renders into,
-        // which was leaving it stranded off-position after every transition.
-        async void OnOpenDroneClicked(object? sender, EventArgs e) => await Navigation.PushModalAsync(new DronePage(), animated: false);
+        // Opened as a regular (non-modal) page push, NOT a Shell tab and NOT PushModalAsync.
+        // - Not a Shell tab: avoids Shell's tab-transition animation, which doesn't apply correctly
+        //   to the native SurfaceView the video renders into (left it stranded off-position).
+        // - Not PushModalAsync: on Android that routes through an internal ModalNavigationManager/
+        //   ModalContainer that doesn't properly inherit the Activity's fullscreen/status-bar state -
+        //   a confirmed, still-open dotnet/maui framework bug (github.com/dotnet/maui/issues/18033,
+        //   /26867, /6214), not something fixable from app code. Regular PushAsync doesn't go through
+        //   that path.
+        async void OnOpenDroneClicked(object? sender, EventArgs e) => await Navigation.PushAsync(new DronePage(), animated: false);
     }
 }

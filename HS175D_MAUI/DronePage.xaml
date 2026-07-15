@@ -4,7 +4,9 @@
              xmlns:lib="clr-namespace:LibVLCSharp.MAUI;assembly=LibVLCSharp.MAUI"
              xmlns:local="clr-namespace:HS175D_MAUI"
              x:Class="HS175D_MAUI.DronePage"
-             Title="Drone">
+             Title="Drone"
+             Shell.NavBarIsVisible="False"
+             Shell.TabBarIsVisible="False">
 
     <ContentPage.Resources>
         <!-- clean/flat button look everywhere on this page - no solid fill, no border, no shadow -->
@@ -65,6 +67,7 @@
             <HorizontalStackLayout Grid.Column="2" Spacing="4">
                 <Button x:Name="BtnHorizon" Text="Horizon" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnToggleHorizonClicked" />
                 <Button x:Name="BtnSticks" Text="Sticks" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnToggleSticksClicked" />
+                <Button x:Name="BtnSettings" Text="⚙" FontSize="12" HeightRequest="26" Padding="6,0" Clicked="OnSettingsClicked" />
                 <Button x:Name="BtnClose" Text="Close" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnCloseClicked" />
             </HorizontalStackLayout>
         </Grid>
@@ -80,10 +83,35 @@
             <Button x:Name="BtnCam" Text="Cam:0" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnCamClicked" />
         </VerticalStackLayout>
 
+        <!-- collapsible panel: per-element transparency controls, hidden until BtnSettings is tapped.
+             Sits just above the bottom bar, right side. -->
+        <VerticalStackLayout x:Name="SettingsPanel" IsVisible="False" HorizontalOptions="End" VerticalOptions="End"
+                              Margin="0,0,6,32" Spacing="2" Padding="10" WidthRequest="190" BackgroundColor="#A0000000">
+            <Label Text="Transparency" TextColor="White" FontSize="10" FontAttributes="Bold" />
+
+            <Label Text="Bars" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldBars" Minimum="0" Maximum="1" Value="0.5" ValueChanged="OnBarsOpacityChanged" HeightRequest="24" />
+
+            <Label Text="Joystick ring" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldStickRing" Minimum="0" Maximum="1" Value="0.15" ValueChanged="OnStickRingOpacityChanged" HeightRequest="24" />
+
+            <Label Text="Joystick knob" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldStickKnob" Minimum="0" Maximum="1" Value="0.55" ValueChanged="OnStickKnobOpacityChanged" HeightRequest="24" />
+
+            <Label Text="Horizon panel" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldHorizonBacking" Minimum="0" Maximum="1" Value="0.28" ValueChanged="OnHorizonBackingOpacityChanged" HeightRequest="24" />
+
+            <Label Text="Horizon lines" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldHorizonLines" Minimum="0" Maximum="1" Value="0.6" ValueChanged="OnHorizonLinesOpacityChanged" HeightRequest="24" />
+
+            <Label Text="Menu panel" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldMenuPanel" Minimum="0" Maximum="1" Value="0.63" ValueChanged="OnMenuPanelOpacityChanged" HeightRequest="24" />
+        </VerticalStackLayout>
+
         <!-- joysticks: bottom corners, semi-transparent, toggled via BtnSticks. Bottom margin
              cleared to sit above BottomBar (32px) plus the usual 12px inset. -->
-        <local:Joystick x:Name="StickLeft" HorizontalOptions="Start" VerticalOptions="End" Margin="76,0,0,44" />
-        <local:Joystick x:Name="StickRight" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,76,44" />
+        <local:Joystick x:Name="StickLeft" HorizontalOptions="Start" VerticalOptions="End" Margin="48,0,0,44" />
+        <local:Joystick x:Name="StickRight" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,48,44" />
 
     </Grid>
 

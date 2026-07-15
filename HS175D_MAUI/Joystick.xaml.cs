@@ -72,16 +72,30 @@ namespace HS175D_MAUI
             ValueChanged?.Invoke(bx, by);
         }
 
+        /// <summary>0-1 opacity of the outer ring / knob, independently adjustable.</summary>
+        public double RingOpacity
+        {
+            get => _drawable.RingAlpha;
+            set { _drawable.RingAlpha = (float)value; Canvas.Invalidate(); }
+        }
+        public double KnobOpacity
+        {
+            get => _drawable.KnobAlpha;
+            set { _drawable.KnobAlpha = (float)value; Canvas.Invalidate(); }
+        }
+
         sealed class JoystickDrawable : IDrawable
         {
             public float KnobX, KnobY;
+            public float RingAlpha = 0.15f;
+            public float KnobAlpha = 0.55f;
 
             public void Draw(ICanvas canvas, RectF bounds)
             {
                 float cx = bounds.Width / 2, cy = bounds.Height / 2;
-                canvas.FillColor = new Color(1, 1, 1, 0.15f);
+                canvas.FillColor = new Color(1, 1, 1, RingAlpha);
                 canvas.FillCircle(cx, cy, Radius);
-                canvas.FillColor = new Color(1, 1, 1, 0.55f);
+                canvas.FillColor = new Color(1, 1, 1, KnobAlpha);
                 canvas.FillCircle(cx + KnobX, cy + KnobY, KnobRadius);
             }
         }

@@ -13,6 +13,14 @@ namespace HS175D_MAUI
         bool _lowLat;
         int _csi;
 
+        // Bars alpha is user-adjustable (Settings panel) independent of the armed/disarmed colour -
+        // ApplyBarsColor() re-combines both any time either changes.
+        double _barsAlpha = 0.5;
+
+#if ANDROID
+        CancellationTokenSource? _immersiveCts;
+#endif
+
         // rtsp-tcp: the drone's video is RTP interleaved over the RTSP TCP connection
         // (docs/COMMANDS.md), so force TCP transport rather than let VLC try UDP RTP first.
         const string RtspPath = "hy_syma:ls155633@{0}:19200/HYSymaH264VideoSMS";
@@ -44,6 +52,11 @@ namespace HS175D_MAUI
             base.OnAppearing();
 #if ANDROID
             MainActivity.ApplyImmersiveMode();
+            // A one-off (or even an 8-shot burst) re-apply wasn't enough - something keeps bringing the
+            // bars back for as long as this page is open, not just once near the start. Keep reasserting
+            // continuously until the page closes instead of trying to pin the exact trigger/timing.
+            _immersiveCts = new CancellationTokenSource();
+            _ = ReassertImmersiveModeAsync(_immersiveCts.Token);
 #endif
             if (_libVLC == null)
             {
@@ -55,7 +68,13 @@ namespace HS175D_MAUI
                 _mediaPlayer.EncounteredError += (s, e) =>
                     MainThread.BeginInvokeOnMainThread(() => LblVideoStatus.Text = "Video: ERROR (see logcat [VLC])");
                 _mediaPlayer.Playing += (s, e) =>
-                    MainThread.BeginInvokeOnMainThread(() => LblVideoStatus.Text = "Video: playing");
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        LblVideoStatus.Text = "Video: playing";
+#if ANDROID
+                        MainActivity.ApplyImmersiveMode();
+#endif
+                    });
                 _mediaPlayer.Buffering += (s, e) =>
                     MainThread.BeginInvokeOnMainThread(() => LblVideoStatus.Text = $"Video: buffering {e.Cache:F0}%");
                 _mediaPlayer.EndReached += (s, e) =>
@@ -130,7 +149,17 @@ namespace HS175D_MAUI
         void OnArmToggled(object? sender, ToggledEventArgs e)
         {
             _control.SetArmed(e.Value);
-            TopBar.BackgroundColor = e.Value ? Color.FromArgb("#AACC0000") : Color.FromArgb("#80000000");
+            ApplyBarsColor();
+        }
+
+        // Recombines the armed/disarmed base colour with the user's Bars-opacity slider value -
+        // called any time either input changes, so neither one silently overwrites the other.
+        void ApplyBarsColor()
+        {
+            int a = (int)Math.Clamp(_barsAlpha * 255, 0, 255);
+            Color c = SwArm.IsToggled ? Color.FromRgba(204, 0, 0, a) : Color.FromRgba(0, 0, 0, a);
+            TopBar.BackgroundColor = c;
+            BottomBar.BackgroundColor = c;
         }
 
         void OnToggleSticksClicked(object? sender, EventArgs e)
@@ -144,7 +173,33 @@ namespace HS175D_MAUI
 
         void OnToggleHorizonClicked(object? sender, EventArgs e) => Horizon.IsVisible = !Horizon.IsVisible;
 
-        async void OnCloseClicked(object? sender, EventArgs e) => await Navigation.PopModalAsync(animated: false);
+        void OnSettingsClicked(object? sender, EventArgs e) => SettingsPanel.IsVisible = !SettingsPanel.IsVisible;
+
+        // ---- Settings panel: live opacity controls for the overlay chrome ----
+        void OnBarsOpacityChanged(object? sender, ValueChangedEventArgs e)
+        {
+            _barsAlpha = e.NewValue;
+            ApplyBarsColor();
+        }
+        void OnStickRingOpacityChanged(object? sender, ValueChangedEventArgs e)
+        {
+            StickLeft.RingOpacity = e.NewValue;
+            StickRight.RingOpacity = e.NewValue;
+        }
+        void OnStickKnobOpacityChanged(object? sender, ValueChangedEventArgs e)
+        {
+            StickLeft.KnobOpacity = e.NewValue;
+            StickRight.KnobOpacity = e.NewValue;
+        }
+        void OnHorizonBackingOpacityChanged(object? sender, ValueChangedEventArgs e) => Horizon.BackingOpacity = e.NewValue;
+        void OnHorizonLinesOpacityChanged(object? sender, ValueChangedEventArgs e) => Horizon.LineOpacity = e.NewValue;
+        void OnMenuPanelOpacityChanged(object? sender, ValueChangedEventArgs e)
+        {
+            int a = (int)Math.Clamp(e.NewValue * 255, 0, 255);
+            MenuPanel.BackgroundColor = Color.FromRgba(0, 0, 0, a);
+        }
+
+        async void OnCloseClicked(object? sender, EventArgs e) => await Navigation.PopAsync(animated: false);
 
         // Photo has no confirmed JSON command in the working WinForms app - the only implemented
         // path is this UDP stick pulse (payload[8]=0x01), labeled "Photo?" there too. Mirrored as-is.
@@ -183,9 +238,28 @@ namespace HS175D_MAUI
             catch (Exception ex) { LblStatus.Text = $"CMD {cmd} failed: {ex.Message}"; }
         }
 
+#if ANDROID
+        async Task ReassertImmersiveModeAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    await Task.Delay(500, ct);
+                    MainActivity.ApplyImmersiveMode();
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+#endif
+
         protected override void OnDisappearing()
         {
             base.OnDisappearing();
+#if ANDROID
+            _immersiveCts?.Cancel();
+            _immersiveCts = null;
+#endif
             _control.Disconnect();
             _json.Disconnect();
             _mediaPlayer?.Stop();

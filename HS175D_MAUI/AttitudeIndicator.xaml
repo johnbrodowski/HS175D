@@ -4,6 +4,6 @@
              x:Class="HS175D_MAUI.AttitudeIndicator"
              InputTransparent="True" BackgroundColor="Transparent">
 
-    <GraphicsView x:Name="Canvas" WidthRequest="220" HeightRequest="220" BackgroundColor="Transparent" />
+    <GraphicsView x:Name="Canvas" WidthRequest="170" HeightRequest="170" BackgroundColor="Transparent" />
 
 </ContentView>

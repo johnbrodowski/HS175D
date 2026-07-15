@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Android App (MAUI) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Android App (MAUI)</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ Android App (MAUI)</span>
+</div>
+<p class="intro">
+  A standalone .NET MAUI phone app (Android target so far) that drives the drone directly, in
+  parallel with the WinForms desktop app — same wire protocols, reimplemented from scratch rather
+  than shared, since the two apps don't share a project. This page covers what exists, how it's
+  wired, and what's still a guess. The protocol facts themselves live in
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a> —
+  this page is about the app, not the drone.
+</p>
+
+<h2 id="location">Project location</h2>
+<p><code>HS175D_MAUI/</code> at the repo root — a separate <code>.csproj</code>, own git history
+within the mono-repo, not part of the WinForms app's build. Multi-targets
+<code>net10.0-android</code>/<code>-ios</code>/<code>-maccatalyst</code>/<code>-windows</code>, but
+only Android has been built/tested so far. <span class="badge conf-good">✅ confirmed</span></p>
+
+<h2 id="pages">Three pages, one purpose each</h2>
+<table>
+<thead><tr><th>Page</th><th>Purpose</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Network</td><td>Generic raw TCP connect/send/receive test client — not drone-specific, used to validate connectivity independent of any drone protocol</td><td><span class="badge conf-good">✅ working</span></td></tr>
+<tr><td>Serial</td><td>USB-OTG serial via Android's USB Host API, CDC-ACM only (native-USB boards like Pico/ESP32-S2/S3 with <code>USB CDC On Boot</code> enabled) — does <strong>not</strong> handle CP2102/CH340 bridge chips</td><td><span class="badge conf-good">✅ working</span> on a real phone; the emulator has no USB passthrough at all</td></tr>
+<tr><td>Drone Control</td><td>The actual point of the app — video + full stick/gimbal/camera control</td><td><span class="badge conf-good">✅ working</span> end to end</td></tr>
+</tbody>
+</table>
+<p>Drone Control is opened as a <strong>plain modal page</strong>
+(<code>Navigation.PushModalAsync(new DronePage(), animated: false)</code>) from a button on the
+Network page, not as a Shell <code>TabBar</code> tab. See <a href="#surfaceview-gotchas">SurfaceView
+gotchas</a> for why.</p>
+
+<h2 id="video">Video: LibVLCSharp + RTSP</h2>
+<p>
+  <code>LibVLCSharp.MAUI</code> (NuGet <code>LibVLCSharp.MAUI</code> +
+  <code>VideoLAN.LibVLC.Android</code>), pointed at the same RTSP URL/credentials the WinForms app
+  uses: <code>rtsp://hy_syma:ls155633@&lt;ip&gt;:19200/HYSymaH264VideoSMS</code>, with
+  <code>--rtsp-tcp</code> forced since the drone's video is RTP interleaved over the RTSP TCP
+  connection, not separate UDP RTP. This is a deliberate step down from the WinForms app's mpv
+  engine (chosen for desktop latency) — LibVLCSharp is the pragmatic cross-platform starting point
+  for mobile; swap later if latency demands it. <span class="badge conf-warn">🔶 works, not latency-tuned</span>
+</p>
+
+<h3 id="surfaceview-gotchas">Three SurfaceView gotchas (all fixed, all worth knowing if this breaks again)</h3>
+<table>
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr>
+  <td>App crashes opening the video page</td>
+  <td><code>VideoLAN.LibVLC.Android</code>'s own <code>.targets</code> only adds its native libs
+  (<code>libvlc.so</code>/<code>libc++_shared.so</code>) when the (now-deprecated)
+  <code>AndroidSupportedAbis</code> or plural <code>RuntimeIdentifiers</code> MSBuild property is
+  set — neither is used here (single-RID <code>-p:RuntimeIdentifier=android-arm</code> builds for
+  fast per-device deploys)</td>
+  <td>Added explicit <code>&lt;AndroidNativeLibrary&gt;</code> items in the <code>.csproj</code>
+  pointing straight at the NuGet cache paths, bypassing the vendor's broken condition</td>
+</tr>
+<tr>
+  <td>Video decodes fine (confirmed via logcat: buffers to 100%, "Received first picture",
+  continuous frames) but nothing visible on screen</td>
+  <td><code>BackgroundColor="Black"</code> set directly on the <code>VideoView</code> — a
+  <code>SurfaceView</code> is a hole punched through the window for hardware compositing, not a
+  normally-drawn view, and an opaque background painted on it hides the video underneath</td>
+  <td>Removed the <code>VideoView</code>'s own background entirely; moved the black backdrop to the
+  parent <code>Grid</code> instead (a normal view, safe to paint)</td>
+</tr>
+<tr>
+  <td>Video renders in the wrong screen position — visible only mid-rotation as it "smears" past,
+  settling off-screen</td>
+  <td><code>SurfaceView</code> doesn't participate in view animations/transforms. Shell's tab-switch
+  transition animates everything else correctly but leaves the hardware-composited video hole
+  wherever the animation last left it</td>
+  <td>Moved Drone Control out of the <code>TabBar</code> entirely, into a plain
+  <code>PushModalAsync(..., animated: false)</code> page — no Shell transition, no transform ever
+  applied to it</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="control">Control: UDP 19798 stick frames</h2>
+<p>
+  <code>DroneControl.cs</code> reimplements the WinForms app's <code>MakeStickBuf</code>/
+  <code>Session23333Loop</code>/<code>ControlLoopThread</code> wire format exactly — same 21-byte
+  frame, same checksum, same axis order. <span class="badge conf-good">✅ confirmed</span> See
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control
+  Protocol</a> for the byte-level layout.
+</p>
+<table>
+<thead><tr><th>Feature</th><th>Mechanism</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Session keepalive</td><td>Replays the captured 23333 token, byte[23] incrementing per packet at ~10Hz — gates WiFi control entirely</td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+<tr><td>Arm safety gate</td><td>Mirrors <code>_flightArmed</code> exactly: while disarmed, axes are forced to neutral (128) every tick regardless of stored slider/joystick position; re-arming doesn't lose position</td><td><span class="badge conf-good">✅ confirmed</span> (arm/throttle/all axes bench-verified by the operator)</td></tr>
+<tr><td>Throttle behaviour</td><td>Self-centres to 128=HOLD (climb-rate request), not a raw power stick — matches this airframe's documented behaviour</td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+<tr><td>Gimbal tilt</td><td><code>payload[7]</code> = <code>0x40</code>/<code>0x80</code> while held, <code>0x00</code> released — independent of the arm gate, works with or without it</td><td><span class="badge conf-good">✅ confirmed working</span>; which byte value is physically "up" vs "down" was determined by bench test (Up=<code>0x80</code>, Down=<code>0x40</code>)</td></tr>
+<tr><td>Photo trigger</td><td><code>payload[8]=0x01</code> pulsed ~1.2s, mirroring <code>BtnPhoto_Click</code> exactly</td><td><span class="badge conf-warn">🔶 unconfirmed</span> — labeled <code>"Photo?"</code> in both apps; no JSON-based alternative was ever wired up in the working app either</td></tr>
+<tr><td>Telemetry receive</td><td><code>58 8a/8b/8c</code> frames parsed off the same connected UDP socket telemetry rides back on — model, sats/fix, battery, yaw/pitch/roll (int16 LE /100 = degrees), GPS lat/lon</td><td><span class="badge conf-good">✅ confirmed</span> — byte offsets bench-verified earlier this project; this was <strong>new</strong> work, the app previously only sent, never received</td></tr>
+</tbody>
+</table>
+<p><strong>Not implemented:</strong> the discrete flight-maneuver commands (Takeoff/Land/RTH/Stop/
+Flip/Headless/AltHold, <code>payload[6]</code> flags) — all but Takeoff are explicitly UNCONFIRMED
+guesses in the WinForms source itself, and were deliberately left out of the phone app pending a
+real bench attribution pass. <span class="badge act-yellow">🟡 open</span></p>
+
+<h2 id="commands">Commands: TCP 4646 JSON channel</h2>
+<p>
+  <code>DroneJsonClient.cs</code> — same <code>{"CMD":n,"PARAM":…}\n</code> wire format as
+  <code>Form1.cs</code>'s <code>SendJson</code>, including the exact init handshake order observed
+  in capture (CMD 0 → 138 → 126 → time sync). <span class="badge conf-good">✅ confirmed</span>
+</p>
+<table>
+<thead><tr><th>Command</th><th>CMD</th><th>PARAM</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Record on/off</td><td>100</td><td><code>"1"</code> / <code>"0"</code></td><td>Matches the WinForms buttons exactly. <strong>Not</strong> CMD 98/99 (<code>CMD_VID_RC_START/STOP</code>) — those are documented in COMMANDS.md but were never actually wired to a tested button anywhere</td></tr>
+<tr><td>Resolution/FPS toggle</td><td>127</td><td><code>{"camera":0,"reso":"2K_L","fps":50}</code> ⇄ <code>{"camera":0,"reso":"2.7K","fps":25}</code></td><td><span class="badge act-red">🔴 only safe while a stream is already playing</span> — sent cold it wedges the drone's video until reboot. The app hard-guards on <code>MediaPlayer.IsPlaying</code> before sending, mirroring <code>VideoPanel.cs</code>'s guard exactly</td></tr>
+<tr><td>Camera source switch</td><td>75</td><td><code>{"csi_num":n}</code>, cycling 0→1→2</td><td>Same live-stream guard as above. Front/bottom mapping for this unit is undocumented — cycle and observe</td></tr>
+</tbody>
+</table>
+<p>A deliberate scope decision: <strong>no generic "send any CMD" box</strong> was added (the
+WinForms app has one, <code>BtnSendCustom_Click</code>) — per the operator's direction, the phone
+app only exposes commands that are individually wired to a real, mirrored behaviour.</p>
+
+<h2 id="ui">UI notes</h2>
+<ul>
+<li><strong>Virtual joysticks</strong> — custom <code>GraphicsView</code>-drawn (not
+<code>BoxView</code>+<code>CornerRadius</code>, which rendered as solid opaque boxes instead of
+alpha-blending correctly when sitting near the video's <code>SurfaceView</code>). Self-centering,
+Mode 2 convention (left = throttle+yaw, right = pitch+roll) — a default guess, swap in
+<code>DronePage.xaml.cs</code>'s constructor if it's backwards for how you fly.
+<span class="badge conf-warn">🔶 Mode 2 assumed, not confirmed against the reference apps</span></li>
+<li><strong>Telemetry HUD</strong> — small shadowed text floating directly on the video (battery,
+sats/fix, yaw/pitch/roll), no boxed panel, FPV-OSD style.</li>
+<li><strong>Electronic horizon</strong> — optional overlay (toggle in the bottom bar), classic
+attitude-indicator: a horizon line that banks with roll and shifts with pitch around a fixed centre
+reticle. Cosmetic only, doesn't feed back into control.</li>
+<li><strong>Collapsible menu panel</strong> — secondary camera actions (photo/record/resolution/
+camera-switch) tucked behind a <code>☰ More</code> toggle instead of being permanently on screen.</li>
+<li><strong>Immersive fullscreen</strong> — <code>MainActivity</code> hides the Android status/nav
+bars via <code>WindowInsetsController</code> (API 30+) or the legacy <code>SystemUiFlags</code>
+path (older). Re-asserted from <code>DronePage.OnAppearing</code> too, since pushing the modal page
+resets the system bars in a way the Activity's own <code>OnWindowFocusChanged</code> doesn't
+reliably catch.</li>
+</ul>
+
+<div class="linkout">
+  Full detail: <a href="../../Form1.cs" target="_blank">Form1.cs</a> (the WinForms reference
+  implementation every mirrored command/frame is checked against) &nbsp;·&nbsp;
+  <a href="../../VideoPanel.cs" target="_blank">VideoPanel.cs</a> (source of the resolution/camera-switch
+  live-stream guards) &nbsp;·&nbsp;
+  <a href="../../docs/PROTOCOL.md" target="_blank">docs/PROTOCOL.md</a> (byte-level wire format) &nbsp;·&nbsp;
+  <a href="../../docs/COMMANDS.md" target="_blank">docs/COMMANDS.md</a> (full CMD table)
+</div>
+
+</body>
+</html>
