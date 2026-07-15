@@ -48,10 +48,33 @@ gotchas</a> for why.</p>
   <code>--rtsp-tcp</code> forced since the drone's video is RTP interleaved over the RTSP TCP
   connection, not separate UDP RTP. This is a deliberate step down from the WinForms app's mpv
   engine (chosen for desktop latency) — LibVLCSharp is the pragmatic cross-platform starting point
-  for mobile; swap later if latency demands it. <span class="badge conf-warn">🔶 works, not latency-tuned</span>
+  for mobile; swap later if latency demands it. <span class="badge conf-warn">🔶 works, tuned but still ~1s behind mpv</span>
+</p>
+<p>
+  <strong>Low-latency tuning:</strong> LibVLC's defaults assume a jittery WAN and buffer well over a
+  second before showing a frame — pure added delay on this direct local link. Mirrors
+  <code>MpvClient.cs</code>'s low-latency recipe as closely as LibVLC's knobs allow:
+  <code>--network-caching=100</code>, <code>--clock-jitter=0</code>, <code>--clock-synchro=0</code>
+  (no audio track to sync to - the stream is video-only), <code>--no-audio</code>.
+  <span class="badge conf-good">✅ confirmed: ~1s end-to-end, down from ~2-3s untuned</span> Still
+  not at mpv/commercial-app "near real-time" level - LibVLC's general-purpose demux→decode→convert→
+  vout pipeline has stages mpv's low-latency profile skips entirely. Replacing the engine (e.g. a
+  Media3/ExoPlayer RTSP-extension binding, the closest Android equivalent of the desktop's LibVLC→mpv
+  swap) is the option if tighter latency is needed. <span class="badge act-yellow">🟡 open</span>
+</p>
+<p>
+  <strong>Auto-reconnect:</strong> the RTSP video session reliably times out after ~30s-60s even
+  though the UDP control link (gimbal etc.) stays healthy throughout - the classic signature of an
+  embedded RTSP server's session timeout (commonly 30-60s) not being kept alive by LibVLC's
+  <code>live555</code> client for this particular non-standard server. A fresh SETUP/PLAY always
+  recovers instantly, so <code>EncounteredError</code>/<code>EndReached</code> now automatically
+  re-run just the video half (<code>PlayVideo</code>/<code>TriggerVideoReconnect</code> in
+  <code>DronePage.xaml.cs</code>) rather than requiring the operator to notice and manually hit
+  Disconnect/Connect. <span class="badge conf-good">✅ confirmed root cause</span>
+  <span class="badge act-yellow">🟡 fix deployed, not yet soak-tested</span>
 </p>
 
-<h3 id="surfaceview-gotchas">Three SurfaceView gotchas (all fixed, all worth knowing if this breaks again)</h3>
+<h3 id="surfaceview-gotchas">Four SurfaceView gotchas (all fixed, all worth knowing if this breaks again)</h3>
 <table>
 <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
 <tbody>
@@ -83,6 +106,19 @@ gotchas</a> for why.</p>
   <td>Moved Drone Control out of the <code>TabBar</code> entirely, into a plain
   <code>PushModalAsync(..., animated: false)</code> page — no Shell transition, no transform ever
   applied to it</td>
+</tr>
+<tr>
+  <td>Whole screen goes solid black (camera feed invisible) whenever the ☰ More or ⚙ Settings
+  popup panel is open, even though the panel itself renders fine</td>
+  <td>The full-screen invisible tap-to-dismiss scrim behind those panels (see
+  <a href="#ui">UI notes</a>) was a <code>BoxView</code> — same class of bug as the joystick
+  rendering gotcha below: a <code>BoxView</code> with <code>Color="Transparent"</code> still
+  rasterizes as an opaque fill next to the <code>SurfaceView</code> instead of blending</td>
+  <td>Swapped the scrim from <code>BoxView</code> to a plain <code>Grid</code> with
+  <code>BackgroundColor="Transparent"</code> — Grids/Layouts composite correctly here (proven by
+  <code>TopBar</code>/<code>BottomBar</code>, which already used semi-transparent Grid/StackLayout
+  backgrounds successfully). Rule of thumb: never use <code>BoxView</code> for an overlay on this
+  page, use a Layout instead</td>
 </tr>
 </tbody>
 </table>
@@ -121,8 +157,8 @@ real bench attribution pass. <span class="badge act-yellow">🟡 open</span></p>
 <thead><tr><th>Command</th><th>CMD</th><th>PARAM</th><th>Note</th></tr></thead>
 <tbody>
 <tr><td>Record on/off</td><td>100</td><td><code>"1"</code> / <code>"0"</code></td><td>Matches the WinForms buttons exactly. <strong>Not</strong> CMD 98/99 (<code>CMD_VID_RC_START/STOP</code>) — those are documented in COMMANDS.md but were never actually wired to a tested button anywhere</td></tr>
-<tr><td>Resolution/FPS toggle</td><td>127</td><td><code>{"camera":0,"reso":"2K_L","fps":50}</code> ⇄ <code>{"camera":0,"reso":"2.7K","fps":25}</code></td><td><span class="badge act-red">🔴 only safe while a stream is already playing</span> — sent cold it wedges the drone's video until reboot. The app hard-guards on <code>MediaPlayer.IsPlaying</code> before sending, mirroring <code>VideoPanel.cs</code>'s guard exactly</td></tr>
-<tr><td>Camera source switch</td><td>75</td><td><code>{"csi_num":n}</code>, cycling 0→1→2</td><td>Same live-stream guard as above. Front/bottom mapping for this unit is undocumented — cycle and observe</td></tr>
+<tr><td>Resolution/FPS toggle</td><td>127</td><td><code>{"camera":0,"reso":"2K_L","fps":50}</code> ⇄ <code>{"camera":0,"reso":"2.7K","fps":25}</code></td><td><span class="badge conf-good">✅ confirmed working on-device</span> — toggled back and forth repeatedly with no wedge/reboot needed. Sending it with no live stream still wedges the drone's video until reboot, so <code>BtnLowLat</code> is now <code>IsEnabled="False"</code> until <code>MediaPlayer.Playing</code> fires (and disabled again on error/end/disconnect) — physically untappable beforehand, rather than tappable-but-rejected</td></tr>
+<tr><td>Camera source switch</td><td>75</td><td><code>{"csi_num":n}</code>, cycling 0→1→2</td><td>Same Playing-gated <code>IsEnabled</code> as above. Front/bottom mapping for this unit is undocumented — cycle and observe</td></tr>
 </tbody>
 </table>
 <p>A deliberate scope decision: <strong>no generic "send any CMD" box</strong> was added (the
@@ -144,6 +180,20 @@ attitude-indicator: a horizon line that banks with roll and shifts with pitch ar
 reticle. Cosmetic only, doesn't feed back into control.</li>
 <li><strong>Collapsible menu panel</strong> — secondary camera actions (photo/record/resolution/
 camera-switch) tucked behind a <code>☰ More</code> toggle instead of being permanently on screen.</li>
+<li><strong>Settings panel (⚙)</strong> — per-element transparency sliders (bars, joystick ring/knob,
+horizon backing/lines, menu panel) plus two stick-layout sliders: edge gap (how close together/apart
+the two joysticks sit) and height (how far up/down the screen they sit). Wrapped in a
+<code>ScrollView</code> clamped between the HUD and bottom bar, since the panel's content can run
+longer than the visible area on some screens/orientations. Every slider value is persisted via
+<code>Preferences</code> and reloaded on next launch, so the layout/transparency you leave it in is
+where it comes back. <span class="badge conf-good">✅ confirmed on-device</span></li>
+<li><strong>Popup layering + dismiss</strong> — both popup panels (☰ More, ⚙ Settings) are declared
+<em>after</em> the joysticks in the page's <code>Grid</code>, so they sit above them in
+z-order/hit-testing; previously the joysticks were declared last and silently ate taps meant for
+whatever popup control overlapped their (large) touch area. A full-screen invisible scrim (see the
+BoxView gotcha above) appears behind whichever panel is open and closes it on an outside tap — lets
+you get back to flying quickly without hunting for a close button.
+<span class="badge conf-good">✅ confirmed on-device</span></li>
 <li><strong>Immersive fullscreen</strong> — <code>MainActivity</code> hides the Android status/nav
 bars via <code>WindowInsetsController</code> (API 30+) or the legacy <code>SystemUiFlags</code>
 path (older). Re-asserted from <code>DronePage.OnAppearing</code> too, since pushing the modal page

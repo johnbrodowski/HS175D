@@ -72,6 +72,26 @@
             </HorizontalStackLayout>
         </Grid>
 
+        <!-- joysticks: bottom corners, semi-transparent, toggled via BtnSticks. Bottom margin
+             cleared to sit above BottomBar (32px) plus the usual 12px inset. Declared BEFORE the
+             popup panels below so the panels sit above them in z-order/hit-testing - otherwise a
+             tap on a panel control that overlaps a stick's (large, invisible) touch area was
+             getting captured by the stick instead of the panel. -->
+        <local:Joystick x:Name="StickLeft" HorizontalOptions="Start" VerticalOptions="End" Margin="48,0,0,44" />
+        <local:Joystick x:Name="StickRight" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,48,44" />
+
+        <!-- full-screen invisible scrim, shown only while a popup panel is open. Sits above the
+             joysticks/video but below the panels themselves, so a tap anywhere outside the open
+             panel is caught here and closes it, instead of falling through to the stick underneath.
+             Must be a Grid, not a BoxView - BoxView renders as an opaque solid instead of blending
+             next to the video's native SurfaceView (same issue noted in Joystick.xaml.cs), which
+             blacked out the whole camera feed whenever a panel was open. -->
+        <Grid x:Name="Scrim" IsVisible="False" BackgroundColor="Transparent" InputTransparent="False">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnScrimTapped" />
+            </Grid.GestureRecognizers>
+        </Grid>
+
         <!-- collapsible panel: camera/photo/record actions, hidden until BtnMenu is tapped. Sits
              just above the bottom bar. -->
         <VerticalStackLayout x:Name="MenuPanel" IsVisible="False" HorizontalOptions="Start" VerticalOptions="End"
@@ -79,14 +99,17 @@
             <Button x:Name="BtnPhoto" Text="Photo?" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnPhotoClicked" />
             <Button x:Name="BtnRecOn" Text="Rec On" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnRecOnClicked" />
             <Button x:Name="BtnRecOff" Text="Rec Off" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnRecOffClicked" />
-            <Button x:Name="BtnLowLat" Text="⚡2K" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnLowLatClicked" />
-            <Button x:Name="BtnCam" Text="Cam:0" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnCamClicked" />
+            <Button x:Name="BtnLowLat" Text="⚡2K" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnLowLatClicked" IsEnabled="False" />
+            <Button x:Name="BtnCam" Text="Cam:0" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnCamClicked" IsEnabled="False" />
         </VerticalStackLayout>
 
         <!-- collapsible panel: per-element transparency controls, hidden until BtnSettings is tapped.
-             Sits just above the bottom bar, right side. -->
-        <VerticalStackLayout x:Name="SettingsPanel" IsVisible="False" HorizontalOptions="End" VerticalOptions="End"
-                              Margin="0,0,6,32" Spacing="2" Padding="10" WidthRequest="190" BackgroundColor="#A0000000">
+             Sits right side, clamped between the HUD and the bottom bar (not just "End", which let
+             it grow taller than the screen once the stick-layout sliders were added, pushing the
+             bottom sliders off-screen) and scrollable so nothing is ever unreachable. -->
+        <ScrollView x:Name="SettingsPanel" IsVisible="False" HorizontalOptions="End" VerticalOptions="Fill"
+                    Margin="0,60,6,32" WidthRequest="190" BackgroundColor="#A0000000">
+        <VerticalStackLayout Spacing="2" Padding="10">
             <Label Text="Transparency" TextColor="White" FontSize="10" FontAttributes="Bold" />
 
             <Label Text="Bars" TextColor="White" FontSize="9" />
@@ -106,12 +129,16 @@
 
             <Label Text="Menu panel" TextColor="White" FontSize="9" />
             <Slider x:Name="SldMenuPanel" Minimum="0" Maximum="1" Value="0.63" ValueChanged="OnMenuPanelOpacityChanged" HeightRequest="24" />
-        </VerticalStackLayout>
 
-        <!-- joysticks: bottom corners, semi-transparent, toggled via BtnSticks. Bottom margin
-             cleared to sit above BottomBar (32px) plus the usual 12px inset. -->
-        <local:Joystick x:Name="StickLeft" HorizontalOptions="Start" VerticalOptions="End" Margin="48,0,0,44" />
-        <local:Joystick x:Name="StickRight" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,48,44" />
+            <Label Text="Stick layout" TextColor="White" FontSize="10" FontAttributes="Bold" Margin="0,6,0,0" />
+
+            <Label Text="Stick edge gap (drag: together/apart)" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldStickSpacing" Minimum="10" Maximum="220" Value="48" ValueChanged="OnStickSpacingChanged" HeightRequest="24" />
+
+            <Label Text="Stick height (up/down)" TextColor="White" FontSize="9" />
+            <Slider x:Name="SldStickHeight" Minimum="10" Maximum="320" Value="44" ValueChanged="OnStickHeightChanged" HeightRequest="24" />
+        </VerticalStackLayout>
+        </ScrollView>
 
     </Grid>
 
