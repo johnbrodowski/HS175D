@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 Tools — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 Tools</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ ESP32 Tools</span>
+</div>
+<p class="intro">
+  Index of every ESP32/Arduino sketch built for the BK2425 RC-link work, grouped by role. Each tool
+  has its own page with wiring, build/flash notes, serial commands, and sample output — all pulled
+  from a full read of the actual <code>.ino</code> source, not just header comments, so a few entries
+  here correct assumptions made earlier in the project. See
+  <a href="rf-rc-link.html#tooling" onclick="return hubNav('rf-rc-link.html', 'tooling')">RF / RC-Link</a>
+  for the protocol these tools target, and
+  <a href="pi-pico.html" onclick="return hubNav('pi-pico.html', null)">Pi Pico</a> for the
+  logic-analyzer tap that produced the first SPI decode these sketches build on.
+</p>
+
+<h2 id="sniffing">Sniffing &amp; analysis</h2>
+<table>
+<thead><tr><th>Tool</th><th>One-line purpose</th><th>Status</th></tr></thead>
+<tbody>
+<tr>
+  <td><a href="esp32-promiscuous-sniff.html" onclick="return hubNav('esp32-promiscuous-sniff.html', null)">Promiscuous Sniffer</a></td>
+  <td>General-purpose raw-packet catcher (preamble-match, byte/bit/count print modes) — the base capture tool behind the free-running SPI decode work</td>
+  <td><span class="badge conf-good">✅ working</span></td>
+</tr>
+<tr>
+  <td><a href="esp32-rc-listen.html" onclick="return hubNav('esp32-rc-listen.html', null)">RC Listen</a></td>
+  <td>Parks on the confirmed control-link address across all 8 candidate channels — the sketch that resolved the forward-vs-reversed byte-order mismatch</td>
+  <td><span class="badge conf-good">✅ confirmed, resolved the address</span></td>
+</tr>
+<tr>
+  <td><a href="esp32-addr-listen.html" onclick="return hubNav('esp32-addr-listen.html', null)">Addr Listen</a></td>
+  <td>Addressed (non-promiscuous) receive, print-on-change</td>
+  <td><span class="badge conf-bad">❓ stale hardcoded address, needs updating</span></td>
+</tr>
+<tr>
+  <td><a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">Pair Sniff</a></td>
+  <td>Dual-node capture aimed at the drone's half of the bind handshake</td>
+  <td><span class="badge conf-bad">❓ likely unfinished (NODE 1 channel bug)</span></td>
+</tr>
+<tr>
+  <td><a href="esp32-channel-scanner.html" onclick="return hubNav('esp32-channel-scanner.html', null)">Channel Scanner</a></td>
+  <td>Actually a data-rate prober against the bind-burst address, not a channel scanner</td>
+  <td><span class="badge conf-good">✅ confirmed via source read</span></td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="impersonation">Impersonation</h2>
+<table>
+<thead><tr><th>Tool</th><th>One-line purpose</th><th>Status</th></tr></thead>
+<tbody>
+<tr>
+  <td><a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">Optical TX (impersonator)</a></td>
+  <td>The working RC-free impersonator — NEUTRAL heartbeat, held OPTICAL, ARM/motor-idle burst, cold-start bind, brute-force pairing scan, dual serial+Bluetooth control</td>
+  <td><span class="badge conf-good">✅ confirmed working over the air</span></td>
+</tr>
+<tr>
+  <td><a href="esp32-loopback.html" onclick="return hubNav('esp32-loopback.html', null)">Loopback</a></td>
+  <td>Listens on the impersonator's own TX address to confirm it actually radiates a receivable signal</td>
+  <td><span class="badge conf-good">✅ working diagnostic</span></td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="bench-test">Bench / hardware test</h2>
+<table>
+<thead><tr><th>Tool</th><th>One-line purpose</th><th>Status</th></tr></thead>
+<tbody>
+<tr>
+  <td><a href="esp32-linktest.html" onclick="return hubNav('esp32-linktest.html', null)">Link Test</a></td>
+  <td>Two-board pinger/ponger sanity check — confirms SPI wiring and radio-to-radio link before trusting anything else</td>
+  <td><span class="badge conf-good">✅ working</span></td>
+</tr>
+<tr>
+  <td><a href="esp32-antenna-test.html" onclick="return hubNav('esp32-antenna-test.html', null)">Antenna Test</a></td>
+  <td>RPD-based antenna A/B benchmark against noise-floor reference channels</td>
+  <td><span class="badge conf-warn">🔶 works, but documented serial UI is dead code</span></td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="eeprom">EEPROM dump</h2>
+<table>
+<thead><tr><th>Tool</th><th>One-line purpose</th><th>Status</th></tr></thead>
+<tbody>
+<tr>
+  <td><a href="eeprom-dump.html" onclick="return hubNav('eeprom-dump.html', null)">EEPROM Dump (24C02)</a></td>
+  <td>Two hardware variants (ESP32 in-circuit-safe / Arduino Nano native-5V standalone) for reading the RC board's 24C02 I2C EEPROM — suspected bind address, hop config, stick calibration</td>
+  <td><span class="badge conf-warn">🔶 reads work, contents not yet correlated to the confirmed link params</span></td>
+</tr>
+</tbody>
+</table>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §5.5 (nRF24 impersonation tooling) &nbsp;·&nbsp;
+  <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a> (full sniffing log this tooling grew out of)
+</div>
+
+</body>
+</html>

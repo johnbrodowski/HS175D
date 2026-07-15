@@ -1,3 +1,5 @@
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 
 namespace HS175D
@@ -132,26 +134,47 @@ esac
             droneSsid = droneSsid.Trim();
             if (droneSsid.Length == 0) { log("STOP: no drone SSID entered."); return false; }
 
-            // [1/5] root shell reachable?
-            log(">>> [1/5] Checking AirCard root shell (telnet 23 @ " + aircardIp + ") ...");
-            string id;
-            try { id = sh.RunCmd("id"); }
-            catch (Exception ex) { log("STOP: cannot reach root telnet — " + ex.Message); return false; }
-            if (!id.Contains("uid=0"))
+            // [0/7] preflight — before you click, these must be true. Also fail fast if
+            // the AirCard itself isn't reachable, so we never plow ahead blind (or pop a
+            // UAC prompt) when the USB cable is out or the device is off.
+            log(">>> [0/7] Preflight — what must already be ON:");
+            log("      • AC797 powered on + USB-connected (PC has a 192.168.1.x adapter).");
+            log("      • Drone powered on, PROPS OFF, in Wi-Fi range, on 2.4 GHz.");
+            log("      • Drone Wi-Fi SSID entered ('" + droneSsid + "').");
+            log("    Checking the AC797 is reachable at " + aircardIp + " ...");
+            if (!TcpReachable(aircardIp, 23) && !TcpReachable(aircardIp, 80))
             {
-                log("STOP: not a root shell. Got: " + id);
-                log("      (Is TELNETENABLE on? See aircard_dump/README.md Phase 4.)");
+                log("STOP: AC797 not reachable at " + aircardIp + ". Is it powered on and connected");
+                log("      by USB? The PC should show a 192.168.1.x RNDIS network adapter.");
                 return false;
             }
-            log("    OK: " + id);
+            log("    AC797 reachable.");
 
-            // [2/5] keep the Wi-Fi radio awake (best-effort; non-fatal)
-            log(">>> [2/5] Keeping Wi-Fi radio up (standby timers -> 0) ...");
-            try { log("    " + OneLine(sh.RunCmd("dx -c Wlan.WifiEnabled 1 2>&1; dx -c Power.StandbyOnUsbIdleTimer 0 2>&1"))); }
+            // [1/7] root shell — auto-enable telnet (AT!OPENLOCK -> TELNETENABLE -> reset)
+            // if it isn't already up, so this is genuinely one-click even from a stock unit.
+            log(">>> [1/7] Ensuring AirCard root shell (telnet 23 @ " + aircardIp + ") ...");
+            if (!AircardRoot.EnsureRoot(aircardIp, log))
+            {
+                log("STOP: no root shell (see the AT transcript above).");
+                return false;
+            }
+
+            // [2/7] keep the Wi-Fi radio awake (best-effort; non-fatal). Zero ALL THREE
+            // idle-standby timers (USB / AC / battery) + WifiEnabled — any one left at
+            // 300 lets the radio sleep and the station drop (README Phase 7).
+            log(">>> [2/7] Keeping Wi-Fi radio up (all standby timers -> 0) ...");
+            try
+            {
+                log("    " + OneLine(sh.RunCmd(
+                    "dx -c Wlan.WifiEnabled 1 2>&1; " +
+                    "dx -c Power.StandbyOnUsbIdleTimer 0 2>&1; " +
+                    "dx -c Power.StandbyOnAcIdleTimer 0 2>&1; " +
+                    "dx -c Power.StandbyOnBattIdleTimer 0 2>&1")));
+            }
             catch (Exception ex) { log("    (non-fatal) " + ex.Message); }
 
-            // [3/5] install the proven bridge script to /tmp (streamed, paced — see PushFile)
-            log(">>> [3/5] Installing bridge script to /tmp/multidrone.sh ...");
+            // [3/7] install the proven bridge script to /tmp (streamed, paced — see PushFile)
+            log(">>> [3/7] Installing bridge script to /tmp/multidrone.sh ...");
             int expected = MultiDroneSh.Replace("\r", "").Length + 1;   // +1 for heredoc's trailing newline
             string wc;
             try
@@ -171,10 +194,10 @@ esac
                 return false;
             }
 
-            // [4/5] join the drone (slot 1 / wlan0). Script sleeps ~6s + DHCP, so wait it out.
+            // [4/7] join the drone (slot 1 / wlan0). Script sleeps ~6s + DHCP, so wait it out.
             // Cold association can take longer than the script's one-shot wait, so on a
             // "got no IP" (association still settling) retry once — it persists between tries.
-            log(">>> [4/5] Joining drone '" + droneSsid + "' on wlan0 (~10-15s) ...");
+            log(">>> [4/7] Joining drone '" + droneSsid + "' on wlan0 (~10-15s) ...");
             string Join()
             {
                 try { return sh.RunCmd("sh /tmp/multidrone.sh add 1 \"" + droneSsid + "\"", timeoutMs: 20000, idleGapMs: 9000); }
@@ -195,22 +218,71 @@ esac
                 return false;
             }
 
-            // [5/5] verify reachability through the bridge
-            log(">>> [5/5] Verifying drone at 10.9.1.1 from the AirCard ...");
+            // [5/7] verify the drone LINK from the AirCard by pinging the REAL drone
+            // gateway (192.168.100.1) out wlan0. NOTE: do NOT ping 10.9.1.1 here — the
+            // NETMAP remap lives in nat PREROUTING, which locally-generated packets skip
+            // (they go via OUTPUT), so 10.9.1.1 is only reachable from the PC (stage 7).
+            // A DHCP lease at [4] already proves association; this is a soft confirm, so
+            // a missed local ICMP does not abort the run.
+            log(">>> [5/7] Confirming the drone link from the AirCard (ping 192.168.100.1) ...");
             string ping;
-            try { ping = sh.RunCmd("ping -c 2 -W 2 10.9.1.1 2>&1", timeoutMs: 9000, idleGapMs: 3000); }
+            try { ping = sh.RunCmd("ping -c 2 -W 2 192.168.100.1 2>&1", timeoutMs: 9000, idleGapMs: 3000); }
             catch (Exception ex) { ping = "(ping failed: " + ex.Message + ")"; }
             log(OneLine(ping));
-            bool ok = ping.Contains("bytes from") || ping.Contains(" 0% packet loss");
-            if (ok)
+            if (ping.Contains("bytes from") || ping.Contains(" 0% packet loss"))
+                log("    Drone link alive (192.168.100.1 answers on wlan0).");
+            else
+                log("    (drone didn't answer ICMP locally, but DHCP already associated — continuing.)");
+
+            // [6/7] PC side — static RNDIS IP + 10.9.0.0/16 route (elevated, only if not
+            // already set). This is the half that used to be a manual fix-ac797-route.ps1.
+            log(">>> [6/7] Configuring the PC side (RNDIS static IP + route) ...");
+            if (!PcNet.Ensure(log))
             {
-                log("BRIDGE UP. Drone is reachable at 10.9.1.1.");
-                log("PC route 10.9.0.0/16 -> 192.168.1.1 is persistent (fix-ac797-route.ps1).");
+                log("STOP: the AirCard→drone bridge is up, but the PC route/adapter is not set,");
+                log("      so this laptop can't reach 10.9.1.1 yet. Fix the PC side and re-run.");
+                return false;
+            }
+
+            // [7/7] the real success test: can THIS PC reach the drone at 10.9.1.1?
+            log(">>> [7/7] Verifying the drone at 10.9.1.1 from this PC ...");
+            if (PcReachable("10.9.1.1"))
+            {
+                log("BRIDGE UP ✅  This PC reaches the drone at 10.9.1.1.");
                 log("Point the drone app / RTSP at 10.9.1.1 (e.g. rtsp://hy_syma:ls155633@10.9.1.1:19200/HYSymaH264VideoSMS).");
                 return true;
             }
-            log("Join reported ready but 10.9.1.1 did not answer. Check PC-side route or QCMAP re-grab (ATTENTION.md B6).");
+            log("STOP: PC route is set but 10.9.1.1 did not answer from this PC. If the drone");
+            log("      just associated, give it a few seconds and click again (it's idempotent).");
             return false;
+        }
+
+        // TCP connect test with a short timeout (device liveness without needing root).
+        private static bool TcpReachable(string ip, int port, int timeoutMs = 2500)
+        {
+            try
+            {
+                using var c = new TcpClient();
+                var task = c.ConnectAsync(ip, port);
+                return task.Wait(timeoutMs) && c.Connected;
+            }
+            catch { return false; }
+        }
+
+        // ICMP echo from the PC (proves the RNDIS route actually carries traffic).
+        private static bool PcReachable(string ip)
+        {
+            try
+            {
+                using var p = new Ping();
+                for (int i = 0; i < 3; i++)
+                {
+                    var r = p.Send(ip, 2000);
+                    if (r.Status == IPStatus.Success) return true;
+                }
+                return false;
+            }
+            catch { return false; }
         }
 
         private static string OneLine(string s) =>

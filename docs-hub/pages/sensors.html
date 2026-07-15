@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Sensors & Hardware — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Sensors & Hardware</h1>
+  <span class="crumbs">SoC / Linux side ▸ Sensors & Hardware</span>
+</div>
+<p class="intro">
+  What's physically on the drone, by sensor domain, and how each piece is reached. Anchored in the
+  pulled firmware descriptors (<code>DroneID.json</code> / <code>ProtocolDesc.json</code>), cross-checked
+  against live behavior. Frame-level byte layouts and camera command tables are not reproduced here —
+  see the linkouts.
+</p>
+
+<h2 id="onboard-hardware">Onboard hardware by domain</h2>
+<table>
+<thead><tr><th>Domain</th><th>Component</th><th>Identity / access</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr>
+  <td>Camera (front)</td>
+  <td>GalaxyCore GC1064 (1.3 MP, gimbal FPV/record)</td>
+  <td>DroneID <code>0003</code>, driver <code>gc1064mipi</code>, i2c <code>0x78</code>, 2 MIPI lanes</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Camera (down)</td>
+  <td>GalaxyCore GC0328 (VGA-class, feeds optical flow)</td>
+  <td>DroneID <code>0015</code>, driver <code>gc0328</code></td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Optical flow</td>
+  <td>Down-cam-derived flow frame on the MCU link</td>
+  <td>9-byte frame, head <code>0x68</code>, additive checksum, 25 Hz (<code>delay_us 40000</code>)</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>GPS</td>
+  <td>PT-GPS-SYMA flight MCU</td>
+  <td>telemetry <code>58 8c</code> (lon/lat, ×1e7) &amp; <code>58 8b</code> (sats/fix); zero indoors</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>IMU (gyro/accel)</td>
+  <td>PT-GPS-SYMA flight MCU</td>
+  <td>no raw telemetry; calibrate via stick flag <code>payload[7]=0x04</code></td>
+  <td><span class="badge conf-warn">🔶 inferred</span></td>
+</tr>
+<tr>
+  <td>Compass</td>
+  <td>PT-GPS-SYMA flight MCU</td>
+  <td>calibrate via stick flag <code>payload[7]=0x08</code></td>
+  <td><span class="badge conf-warn">🔶 inferred</span></td>
+</tr>
+<tr>
+  <td>WiFi</td>
+  <td>MediaTek MT7663 (SDIO id <code>0x7663</code>)</td>
+  <td>iface <code>ap0</code>, dual-band 2.4/5 GHz</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Crypto chip</td>
+  <td><code>sw2001</code></td>
+  <td><code>/dev/hy2001_enc</code> — present but control path doesn't hard-validate it</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Flash (SPI-NOR)</td>
+  <td><code>XT25F128F-W</code>, 128 Mbit / 16 MiB</td>
+  <td>holds the SoC's MTD partitions; dump via adb <code>/dev/mtd</code> — see
+    <a href="device-access.html" onclick="return hubNav('device-access.html', null)">device-access.html</a></td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>SoC</td>
+  <td>Rockchip RV1109 ("A17", armv7l)</td>
+  <td>Buildroot Linux, kernel 4.19.111</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Flight MCU</td>
+  <td>MM32F103CBT6 (clone of STM32F103CBT6, 128 KB flash)</td>
+  <td>UART <code>/dev/ttyS1</code>; firmware ID PT-GPS-SYMA / "YT"</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>SD card</td>
+  <td>removable</td>
+  <td><code>CARD_INFO_GET</code> (63) / <code>FORMAT</code> (62) over TCP 4646</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="camera-settings-surface">Camera settings surface (TCP 4646)</h2>
+<p>
+  Image tuning is exposed as <code>*_SET</code> commands on the JSON channel:
+  <code>AUTO_AWB_SET</code> (17), <code>AE_SET</code> (18), <code>AG_SET</code> (19),
+  <code>HUE_SET</code> (20), <code>SATURATION_SET</code> (21), <code>BRIGHTNESS_SET</code> (22),
+  <code>CONTRAST_SET</code> (23), <code>SHAPNESS_SET</code> (24), <code>ISO_SET</code> (25),
+  <code>FLIP_SET</code> (26), <code>AUTO_FOCUS_SET</code> (27), <code>FRM_RATE_SET</code> (28),
+  <code>RESOLUTION_SET</code> (16), <code>CAMERA_RESO_FPS_SET</code> (127).
+</p>
+<p>
+  <span class="badge conf-warn">🔶 caution</span> The low-range hardware setters (≈13–30) and
+  <strong>127</strong> are <em>poison</em> — a bad PARAM resets the command server. See
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">wifi-protocol.html</a>
+  for the wire-level frame format these ride on.
+</p>
+
+<h3 id="camera-settings-detail">Full setting-by-setting reference</h3>
+<p>
+  Message shape on all of these: <code>{"CMD":&lt;n&gt;,"PARAM":&lt;value|object&gt;}</code>
+  (newline-terminated). Value ranges are listed only where actually recovered by RE — everything else
+  is the constant name only, unconfirmed shape. <strong>Never send <code>-1</code> or another
+  out-of-range value to a poison-flagged row</strong> — that's what resets the command server, not the
+  command itself.
+</p>
+<table>
+<thead><tr><th>Setting</th><th>CMD</th><th>Constant</th><th>Value / options</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Resolution (legacy setter)</td><td>16</td><td><code>RESOLUTION_SET</code></td><td>unrecovered — superseded by 127</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto white balance</td><td>17</td><td><code>AUTO_AWB_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto exposure</td><td>18</td><td><code>AE_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto gain</td><td>19</td><td><code>AG_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Hue</td><td>20</td><td><code>HUE_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Saturation</td><td>21</td><td><code>SATURATION_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Brightness</td><td>22</td><td><code>BRIGHTNESS_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Contrast</td><td>23</td><td><code>CONTRAST_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Sharpness</td><td>24</td><td><code>SHAPNESS_SET</code> <em>(sic, firmware typo)</em></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>ISO</td><td>25</td><td><code>ISO_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Image flip</td><td>26</td><td><code>FLIP_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Auto focus</td><td>27</td><td><code>AUTO_FOCUS_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Frame rate (legacy setter)</td><td>28</td><td><code>FRM_RATE_SET</code></td><td>unrecovered — superseded by 127</td><td><span class="badge conf-bad">❓ poison-range, PARAM shape unknown</span></td></tr>
+<tr><td>Resolution + FPS (query)</td><td>126</td><td><code>CMD_CAMERA_RESO_FPS_GET</code></td><td>req <code>{"camera":n}</code> → reply <code>{"reso":["2K_L","2.7K"],"2K_L":[50],"2.7K":[25],"cur_reso":…,"cur_fps":…}</code></td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+<tr><td>Resolution + FPS (set)</td><td>127</td><td><code>CMD_CAMERA_RESO_FPS_SET</code></td><td><code>{"camera":n,"reso":"2.7K"|"2K_L","fps":25|50}</code> — <strong>only these two legal pairs</strong> (2K_L@50fps, 2.7K@25fps); replies with two <code>RESULT:0</code> frames (accepted → applied)</td><td><span class="badge conf-good">✅ confirmed safe with valid PARAM</span> / <span class="badge conf-bad">❓ poison on bad PARAM (e.g. <code>-1</code>)</span></td></tr>
+<tr><td>Camera source switch (front/down)</td><td>75</td><td><code>PERSPECTIVE</code> / fw <code>CMD_CSI_SWITCH</code></td><td>PARAM shape TBD; flips <code>cur_csi</code> (read back via CMD 0)</td><td><span class="badge conf-warn">🔶 inferred</span></td></tr>
+<tr><td>Digital / pseudo zoom</td><td>151</td><td><code>CMD_PSEUDO_ZOOM_CONF</code></td><td>sent <strong>by string name</strong>, not int: <code>{"CMD":"CMD_PSEUDO_ZOOM_CONF","PARAM":{"operation":0,"camera":0,"zoom":1}}</code> — 720p sensor, so this is a digital crop, not optical</td><td><span class="badge conf-good">✅ confirmed (Syma-app captured)</span></td></tr>
+<tr><td>Pseudo-color mode</td><td>150</td><td><code>CMD_PSEUDO_COLOR_CONF</code></td><td><code>{"pseudo":n}</code> — returns RESULT -1 when inactive/unsupported on this unit</td><td><span class="badge conf-warn">🔶 inferred</span></td></tr>
+<tr><td>Main-camera pixel/FPS (query)</td><td>143</td><td><code>CMD_MAINCAMERA_PIXEL_FPS_GET</code></td><td>unrecovered PARAM shape</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Main-camera pixel/FPS (set)</td><td>144</td><td><code>CMD_MAINCAMERA_PIXEL_FPS_SET</code></td><td>unrecovered PARAM shape</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Camera zoom (alt setter)</td><td>164</td><td><code>CMD_SET_CAMERA_ZOOM_CONF</code></td><td>unrecovered — likely overlaps 151</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Adaptive bitrate</td><td>152</td><td><code>CMD_ADAPTIVE_BIT_RATE_CONF</code></td><td>unrecovered PARAM shape — the only bitrate-control lead found so far</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Stream / encode format</td><td>138</td><td><code>CMD_STREAM_FORMAT</code> / fw <code>CMD_VIDEO_ENCODE_FORMAT</code></td><td>negotiates H.264 vs H.265 (both present in firmware per video pipeline table above)</td><td><span class="badge conf-good">✅ confirmed (negotiation happens)</span></td></tr>
+<tr><td>Video watermark (timestamp)</td><td>31</td><td><code>TIME_WATER_MARK_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>LED indicator</td><td>32</td><td><code>LED_IND_SET</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Anti-flicker frequency (50/60 Hz)</td><td>33</td><td><code>LIGHT_FREQ_SET</code></td><td>unrecovered — name implies mains-frequency selector</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Screen flip</td><td>34</td><td><code>SCREEN_FLIP_SET</code></td><td>unrecovered — likely app-preview orientation, not sensor</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Flash / status LED control</td><td>112</td><td>fw <code>CMD_FLASH_CTRL</code> (app <code>TMP_112</code>)</td><td>unrecovered PARAM shape</td><td><span class="badge conf-warn">🔶 inferred (real handler exists)</span></td></tr>
+<tr><td>Flash LED (alt)</td><td>131</td><td><code>CMD_FLASH_LED</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>RGB lights</td><td>116</td><td><code>CMD_RGB_LIGHTS_SET</code></td><td>unrecovered — this airframe has no known RGB LEDs, may be shared-platform dead code</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Optical-flow param set</td><td>111</td><td><code>CMD_OPTICAL_PARAM_SET</code></td><td>unrecovered — likely maps to <code>flowCorrection</code>/<code>flowDir</code>/etc. fields in <code>DroneID.json</code> (§3 above)</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Binocular (stereo) param</td><td>140</td><td><code>CMD_BINOCULAR_PARAM</code></td><td>unrecovered — this unit has 2 cameras but they're front+down, not stereo-paired; platform-catalog leftover?</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>Binocular obstacle avoidance</td><td>153</td><td><code>CMD_BINOCULAR_OBSTACLE_CONF</code></td><td>unrecovered</td><td><span class="badge conf-bad">❓ hypothesis</span></td></tr>
+<tr><td>CPU temperature report</td><td>136</td><td><code>CMD_RK_CPU_TEMP_REPORT</code></td><td>req <code>{"control":0}</code> → reply <code>{"data":"96.0"}</code> (°C, seen ~95–97°C) — not an image setting but rides the same channel and is useful for thermal-throttle correlation</td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-warn">🔶 caution</span> Rows marked <em>unrecovered</em> mean the constant
+  name is known (from the APK enum / firmware dispatch table) but the actual PARAM JSON shape has not
+  been captured from a live app session — do not guess-send integers or negative values into these,
+  several neighboring commands in this same numeric range are the ones already confirmed to reset the
+  command server on a bad PARAM.
+</p>
+
+<h2 id="sensor-init-health">Sensor init / health — the "ready" flags</h2>
+<p>Telemetry booleans (<code>0x58</code> family) reporting whether each subsystem has initialized:</p>
+<table>
+<thead><tr><th>Flag</th><th>Subsystem</th></tr></thead>
+<tbody>
+<tr><td><code>BaroInitOk</code></td><td>Barometer</td></tr>
+<tr><td><code>FlowInitOk</code></td><td>Optical flow</td></tr>
+<tr><td><code>GpsInitOk</code></td><td>GPS</td></tr>
+<tr><td><code>InsInitOk</code></td><td>Inertial (IMU)</td></tr>
+<tr><td><code>MagInitOk</code></td><td>Magnetometer / compass</td></tr>
+<tr><td><code>TofInitOk</code></td><td>Time-of-flight / altitude</td></tr>
+<tr><td><code>nav_initializing</code></td><td>Overall nav-stack init in progress</td></tr>
+</tbody>
+</table>
+<p>
+  Related calibration-progress fields (<code>CalibProgress</code>, <code>imuCalib</code>, <code>InsCalib</code>,
+  <code>MagXYCalib</code>, <code>MagZCalib</code>, <code>magstatus</code>, <code>magError</code>, <code>maggus</code>)
+  are not reproduced here — see the REFERENCE.md linkout.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/SENSORS.md" target="_blank">docs/SENSORS.md</a> (full sensor catalog,
+  camera IQ tuning paths, follow-me PID vectors) &nbsp;·&nbsp;
+  <a href="../../docs/REFERENCE.md" target="_blank">docs/REFERENCE.md</a> §7 (complete telemetry field
+  list: flight state, calibration, power/faults, GPS/position, camera state) &nbsp;·&nbsp;
+  <a href="../../docs/PROTOCOL.md" target="_blank">docs/PROTOCOL.md</a> (telemetry frame wire layout)
+</div>
+
+</body>
+</html>

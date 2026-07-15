@@ -220,6 +220,13 @@ supplicant, so `wpa_cli`‑added networks may need to coexist with / beat QCMAP'
 own reconfig. `QCMAP_StaInterface` (8 KB ELF) is only event‑notify glue
 (→ `/etc/qcmap_sta_uds_file`), not where networks are set.
 
+> **Automated in the HS175D app.** The AirCard tab's **Enable + Connect** button
+> (`OffloadStation.Connect` → `/tmp/offload-connect.sh`) drives exactly this
+> `wpa_cli` station path — **not** the dead `Wlan.Offload.*` dx keys — and first
+> calls `AircardRoot.EnsureRoot`, which auto‑runs Phase 3–4 (AT!OPENLOCK keygen →
+> `TELNETENABLE`/`ADBENABLE` → `AT!RESET`) if telnet isn't already up. Leave the
+> passphrase blank for an open AP (a drone), fill it for a WPA2 AP.
+
 **WiFi + USB at the same time — it's a power‑save behavior, not a lock.**
 Two flags already permit WiFi on USB (`Power.WiFiOffOnPCUsb=0`,
 `Power.WiFiOffOnTethered=0`), but `<WLANEnableAtBootup>0` (off at boot) plus the
@@ -276,6 +283,15 @@ Status 2026-07-11: **slot 1 verified end-to-end** (PC `ping 10.9.1.1` → TTL 63
 0% loss). Slot 2+ (VAP + dedicated supplicant) is built but **unverified until a
 2nd drone is powered**; QCMAP may contend for extra VAPs. Not persistent (RAM +
 QCMAP-owned) — re-run after a reboot or drone sleep.
+
+> **Automated in the HS175D app (slot 1).** The AirCard tab's **One-Click Bridge**
+> (`DroneBridge.Run`) now does the whole slot-1 path as staged, fail-fast steps:
+> preflight reachability → auto-root → keep the radio awake (all three standby
+> timers) → push `multidrone.sh` + join → verify from the AirCard → **run the PC
+> side itself** (`PcNet.Ensure` applies this Phase-8 static-IP + route setup,
+> elevated, only if not already present) → **verify 10.9.1.1 answers from the PC**.
+> So `fix-ac797-route.ps1` no longer has to be run by hand; it remains the manual
+> reference (and `PcNet` embeds its exact logic).
 
 ---
 

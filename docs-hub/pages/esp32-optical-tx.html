@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Optical/Arm Impersonator (TX) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Optical/Arm Impersonator (TX)</h1>
+  <span class="crumbs">Tools &#9656; ESP32 Tools &#9656; Optical/Arm Impersonator</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino</code> — the working RC243/HS175D
+  link <strong>impersonator</strong>. This is the highest-value tool in the ESP32/nRF24
+  inventory: it replays the real remote's control link byte-for-byte with no physical RC
+  present at all — neutral heartbeat, held OPTICAL mode, and a discrete ARM/motor-idle burst —
+  confirmed over the air 2026-07-03/04. It also carries a cold-start bind sweep and a
+  brute-force address scan for the still-unresolved two-way pairing question (see
+  <a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">esp32-pair-sniff.html</a>).
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  Drives an nRF24L01+ as a full transmit-side clone of the RC243 remote on the confirmed
+  control-link address and 4-channel hop set. Three control states: <strong>NEUTRAL</strong>
+  (idle heartbeat, byte6=<code>0x00</code>), <strong>OPTICAL</strong> (byte6=<code>0x40</code>,
+  held continuously rather than pulsed like the real RC — the drone accepts both), and a
+  discrete <strong>ARM burst</strong> (precursor frame once, then 6 repetitions of a flag+cmd
+  pair across the hop set) that arms/motor-idles the drone. It also implements a
+  <strong>cold-start</strong> mode that interleaves the bind-channel announce with the control
+  stream to act like a remote that just powered on, a continuous bind-only mode, and a
+  brute-force pairing scan that walks 4 candidate addresses with auto-ack on, watching for ACKs
+  (or the drone's LED flashing red) to find an unconfirmed bind address.
+</p>
+
+<h2 id="hardware-wiring">Hardware &amp; wiring</h2>
+<table>
+<thead><tr><th>Part</th><th>Pin/role</th></tr></thead>
+<tbody>
+<tr><td>ESP32 (NodeMCU-32S per source comment)</td><td>CE=GPIO4, CSN=GPIO5, VSPI (default SCK18/MISO19/MOSI23), 3.3V + decoupling cap</td></tr>
+<tr><td>nRF24L01+ (or BK2425-compatible clone)</td><td>Radio module on the SPI bus above; PA level set high in software (<code>RF24_PA_HIGH</code>)</td></tr>
+<tr><td>Bluetooth Classic SPP</td><td>No extra hardware — uses the ESP32's built-in Classic Bluetooth radio, device name <code>"HS175D-ESP32"</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="build-flash">Build / flash</h2>
+<ul>
+<li>Arduino IDE, ESP32 board target with Classic Bluetooth (Bluedroid) enabled. The source
+  itself enforces this:
+  <pre><code>#if !defined(CONFIG_BT_ENABLED) || !defined(CONFIG_BLUEDROID_ENABLED)
+#error Bluetooth is not enabled in this build of the ESP32 Arduino core.
+#endif</code></pre>
+  A standard "ESP32 Dev Module" board selection with default settings has Classic BT enabled;
+  BLE-only or Classic-BT-less variants (e.g. ESP32-S2/S3/C3, which don't have a Classic BT
+  radio at all) will fail this check and won't compile.</li>
+<li>Libraries: <code>RF24</code> (TMRh20/RF24) and <code>BluetoothSerial</code> (bundled with
+  the ESP32 Arduino core, no separate install), plus <code>printf.h</code> from RF24.</li>
+<li><code>ci.yml</code> in this folder requires <code>CONFIG_SOC_WIFI_SUPPORTED=y</code> or
+  <code>CONFIG_ESP_WIFI_REMOTE_ENABLED=y</code> — any real ESP32 variant satisfies this, but
+  combined with the Classic-BT <code>#error</code> above, the practical target is a
+  classic dual-mode ESP32 (not S2/S3/C3).</li>
+</ul>
+
+<h2 id="usage">Usage</h2>
+<p>
+  Two independent transports accept the <strong>same</strong> single-character command set,
+  dispatched from a shared handler: USB Serial at <span class="badge conf-good">✅ 115200 baud</span>,
+  and Bluetooth Classic SPP as <code>"HS175D-ESP32"</code> — pair once in Windows Bluetooth
+  settings and it then behaves like a normal COM port, same as USB.
+</p>
+<table>
+<thead><tr><th>Key</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>c</code></td><td><strong>COLD START</strong>: interleave the bind-channel announce with the control stream, imitating a remote that just powered on. Press this <em>before</em> powering the drone; watch for a red LED blink = paired to us.</td></tr>
+<tr><td><code>b</code></td><td>Continuous bind-only sweep (channels <code>09/20/30/40</code>), no control stream.</td></tr>
+<tr><td><code>n</code> / <code>g</code></td><td>Stream NEUTRAL control (byte6=<code>0x00</code>).</td></tr>
+<tr><td><code>o</code></td><td>Stream OPTICAL control (byte6=<code>0x40</code>, held).</td></tr>
+<tr><td><code>a</code></td><td>Fire the discrete ARM/motor-idle burst once, then resume whatever streaming mode was active. <strong>&#9888; PROPS OFF, drone secured, before pressing this.</strong></td></tr>
+<tr><td><code>x</code></td><td>Brute-force pairing scan: tries 4 candidate addresses with auto-ack ON across bind+hop channels, ~2.5s each, reporting ACK counts.</td></tr>
+<tr><td><code>s</code></td><td>Pause / resume the current stream.</td></tr>
+<tr><td><code>?</code></td><td>Print radio config details (<code>radio.printDetails()</code>).</td></tr>
+</tbody>
+</table>
+<p><strong>Sample boot output:</strong></p>
+<pre><code>HS175D impersonator (addr 2F 6D 23 58 A1).
+  Bluetooth SPP: "HS175D-ESP32" — pair once, then it's a COM port same as USB.
+  COLD START (no RC): press 'c', THEN power the drone on. Watch for RED blink = paired to US.
+  After it pairs (back to green), press n/o/a to control.
+  c=COLD START(bind+control)  x=BRUTE-FORCE pair scan  b=bind-only  n/g=neutral  o=optical  a=ARM burst  s=pause
+  &gt;&gt;&gt; PROPS OFF before 'a' &lt;&lt;&lt;</code></pre>
+<p>Brute-force scan sample line: <code>[3/4] trying addr A1 58 23 6D 2F  -&gt; ACKs 0 / 812</code>
+(non-zero ACK count is flagged inline with <code>&lt;&lt;&lt; SOMETHING ACKED — likely the drone!</code>).</p>
+<p>Note the implementation detail in the source comment: the streaming/binding loops use
+<code>delayMicroseconds()</code> for inter-packet gaps, which busy-waits without yielding to
+FreeRTOS; every gap is paired with an explicit <code>yield()</code> call because omitting it
+lets the idle-task watchdog panic and reboot the whole chip (killing USB and Bluetooth
+together) after about 5 seconds of continuous streaming.</p>
+
+<h2 id="protocol-constants">Protocol constants baked into the code</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Control-link address (<code>LINK_ADDR</code>)</td><td><code>2F 6D 23 58 A1</code> (RF24-lib order; on-air <code>A1 58 23 6D 2F</code> reversed) &mdash; confirmed over the air 2026-07-03</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Bind address (<code>BIND_ADDR</code>)</td><td><code>AB AC AD AE AF</code> &mdash; read directly off the RC's cold-boot SPI capture 2026-07-04</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Hop set (control)</td><td><code>0x19 / 0x29 / 0x39 / 0x49</code>, 2 packets/channel, ~4.4ms apart (<code>PKT_US=4400</code>)</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Bind hop set</td><td><code>0x09 / 0x20 / 0x30 / 0x40</code></td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Radio config</td><td>address width 5, 1 Mbps, CRC-16, auto-ack off, retries 0/0, payload 10 bytes, PA HIGH</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>NEUTRAL frames</td><td><code>7E 00 00 00 00 20 00 00 00 B3</code> / <code>7F 00 00 00 00 20 00 00 00 B4</code></td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>OPTICAL frames</td><td><code>7E 00 00 00 00 20 40 00 00 73</code> / <code>7F 00 00 00 00 20 40 00 00 74</code> (byte6=<code>0x40</code>)</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>ARM burst frames</td><td>precursor <code>9D 00 00 00 00 20 00 00 00 12</code>; flag <code>FF 00 00 00 00 20 00 00 01 33</code>; cmd <code>53 10 02 03 04 05 06 07 08 9F</code></td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Bind announce frames</td><td><code>BIND_ANN</code> <code>A1 58 23 6D 2F AA AA BB B1 E7</code>; <code>BIND_ALT</code> <code>0A 1A 2A 3A 12 22 32 42 B1 46</code></td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Brute-force candidate addresses</td><td><code>E7E7E7E7E7</code>, <code>C2C2C2C2C2</code>, <code>A1 58 23 6D 2F</code>, <code>2F 6D 23 58 A1</code></td><td><span class="badge conf-warn">🔶 unconfirmed candidates</span> — this scan mode exists precisely because none of these is confirmed as the bind address</td></tr>
+</tbody>
+</table>
+
+<p>
+  This sketch drives the "RC-Link (nRF24)" GUI tab (<code>Nrf24Panel.cs</code>) in the
+  project's C# app &mdash; see <code>docs/METHODS_PLAYBOOK.md</code> &sect;5.5.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a>
+  &sect;8.1&ndash;8.2 (SPI decode, impersonation attempt + resolution) &middot;
+  <a href="../../docs/WRITEUP.md" target="_blank">docs/WRITEUP.md</a> (full impersonator writeup) &middot;
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> &sect;5.5.
+</div>
+
+<p>See also:
+<a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools index</a> &middot;
+<a href="rf-rc-link.html#arm-gate-state-machine" onclick="return hubNav('rf-rc-link.html','arm-gate-state-machine')">RF / RC-Link (BK2425)</a> &middot;
+<a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">ESP32 — Pair Sniff</a>,
+the tool aimed at the two-way bind handshake this impersonator's one-way announce doesn't
+reliably complete.</p>
+
+</body>
+</html>

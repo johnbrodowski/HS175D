@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>RF / RC-Link (BK2425) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>RF / RC-Link (BK2425)</h1>
+  <span class="crumbs">Flight controller side ▸ RF / RC-Link</span>
+</div>
+<p class="intro">
+  The 2.4 GHz RC243 remote link (BK2425, an nRF24L01+-compatible clone) that holds arm authority,
+  the impersonator that now replays it RC-free, and an inventory of the ESP32/nRF24/Arduino tools
+  built to get there. Assumes <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a>'s
+  high-level mention of "WiFi arm gesture under GPS lock" as background — this page covers the RC
+  link itself, not the WiFi-side gesture.
+</p>
+
+<h2 id="arm-gate-state-machine">Arm-gate state machine</h2>
+<p>
+  Two independent RC-free arm paths exist, and neither is a hard RC-only lock:
+</p>
+<table>
+<thead><tr><th>Path</th><th>Trigger</th><th>Requires</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr>
+  <td>RC-link impersonation (this page)</td>
+  <td>ESP32+nRF24 replays the RC's exact address/hop/frame set — neutral heartbeat, held optical
+  (byte6=<code>0x40</code>), discrete ARM burst</td>
+  <td>Decoded link params only, no physical RC</td>
+  <td><span class="badge conf-good">✅ resolved 2026-07-03/04 — working, confirmed over the air</span></td>
+</tr>
+<tr>
+  <td>WiFi arm gesture under GPS lock</td>
+  <td>Throttle dragged past ~240–245 then snapped back to 128 (mirrors the physical remote's
+  throttle-to-top-then-center), fired over WiFi with the RC never flipped to optical</td>
+  <td>Real GPS lock (13 sats confirmed in the capture)</td>
+  <td><span class="badge conf-warn">🔶 confirmed once</span> — GPS fix alone opens the WiFi arm
+  path, no BK2425 impersonation needed</td>
+</tr>
+</tbody>
+</table>
+<p>
+  A telemetry decoder bug is worth flagging here: the <code>fix</code> boolean on the
+  <code>0x8b</code> status frame reads the wrong bit and shows <code>false</code> even on a
+  confirmed 13-sat lock with valid lat/lon — don't trust that flag for a GPS-lock foil-drop test
+  until it's fixed. <span class="badge act-red">🔴 open — see ATTENTION.md A1</span>
+</p>
+<p>
+  Bind/pairing itself (drone-side of the handshake) is still not directly observed — the working
+  impersonator relays the steady-state control link, not a captured bind exchange; a dual-node
+  promiscuous capture of the drone's half of pairing was planned (<code>esp32_nrf24_pair_sniff</code>,
+  see inventory below) but its result isn't recorded as resolved.
+</p>
+
+<h2 id="link-parameters">Link parameters (confirmed over the air)</h2>
+<table>
+<thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Control-link address</td><td><code>2F 6D 23 58 A1</code> (RF24-lib order; on-air <code>A1 58 23 6D 2F</code>)</td></tr>
+<tr><td>Bind-burst address</td><td><code>AB AC AD AE AF</code>, from the RC's cold-boot SPI capture</td></tr>
+<tr><td>Hop set (control)</td><td>ch <code>0x19 / 0x29 / 0x39 / 0x49</code>, 2 packets/channel, ~4.4 ms apart (~227 pkt/s)</td></tr>
+<tr><td>Bind channels</td><td><code>09 / 20 / 30 / 40</code></td></tr>
+<tr><td>Radio config</td><td>1 Mbps, CRC-16, AutoAck OFF, address width 5, payload 10 bytes</td></tr>
+<tr><td>Steady-state SPI frame</td><td><code>25 &lt;ch&gt;  A0 &lt;10-byte payload&gt;</code> — only two commands seen in normal operation</td></tr>
+</tbody>
+</table>
+<p>
+  Payload byte layout (10-byte air frame): byte0 = heartbeat toggle (<code>7E↔7F</code>, checksum
+  tracks it) plus bit0 = a 2nd button; byte6 = optical-mode flag (<code>0x40</code> set). Example
+  captures: NEUTRAL <code>7E 00 00 00 00 20 00 00 00 B3</code>, OPTICAL
+  <code>7E 00 00 00 00 20 40 00 00 73</code>. The real RC only <em>pulses</em> byte6 momentarily at
+  the toggle edge (~17 frames / ~75 ms per the source capture, an earlier writeup's "~1.75 s" figure
+  is unreconciled); the impersonator instead <em>holds</em> it continuously and the drone accepts
+  both. <span class="badge conf-good">✅ reconciled 2026-07-11</span>
+</p>
+<p>
+  This SPI frame decode was originally captured by tapping the MM32⇄BK2425 bus with a Raspberry Pi
+  Pico flashed as a <code>sigrok-pico</code> logic analyzer — wiring, gotchas (contiguous-channel
+  capture requirement, the CE/CSN-kills-the-RC fix), and the capture command are on
+  <a href="pi-pico.html#logic-analyzer" onclick="return hubNav('pi-pico.html', 'logic-analyzer')">Pi Pico — Logic Analyzer</a>.
+</p>
+
+<h3 id="bk2425-command-bytes">nRF24 / BK2425 SPI command bytes</h3>
+<table>
+<thead><tr><th>Byte</th><th>Command</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>0x00–0x1F</code></td><td>R_REGISTER</td><td>read register</td></tr>
+<tr><td><code>0x20–0x3F</code></td><td>W_REGISTER (<code>0x20|reg</code>)</td><td>write register (boot config = RF channel, address, rate)</td></tr>
+<tr><td><code>0xA0</code></td><td>W_TX_PAYLOAD</td><td>outgoing air packet — the flight-control data</td></tr>
+<tr><td><code>0x61</code></td><td>R_RX_PAYLOAD</td><td>incoming payload</td></tr>
+<tr><td><code>0xE1</code> / <code>0xE2</code></td><td>FLUSH_TX / FLUSH_RX</td><td>flush FIFOs</td></tr>
+<tr><td><code>0xFF</code></td><td>NOP</td><td>status poll</td></tr>
+</tbody>
+</table>
+
+<h2 id="tooling">ESP32/nRF24/Pico/Arduino tool inventory</h2>
+<p>
+  Each tool below now has its own page (full source read, not just header comments — see
+  <a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools</a> for
+  the grouped index) with wiring, build/flash notes, serial commands, and sample output. This table
+  is the compact cross-reference; several rows below correct assumptions made before the source was
+  read in full.
+</p>
+<table>
+<thead><tr><th>Folder</th><th>Purpose</th><th>Details</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>esp32_24c02_dump/</code> +<br><code>arduino_nano_24c02_dump/</code></td>
+  <td>Reads the RC board's 24C02 I2C EEPROM (256 bytes) — suspected to hold the ground-truth
+  bind address, hop config, and stick calibration. Two hardware variants, different safety posture
+  (ESP32 3.3V in-circuit-safe with a bus-health check vs. Nano 5V native, standalone-read
+  recommended).</td>
+  <td><a href="eeprom-dump.html" onclick="return hubNav('eeprom-dump.html', null)">EEPROM Dump (24C02) →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_addr_listen/</code></td>
+  <td><span class="badge conf-bad">❓ stale address</span> — its hardcoded "ground-truth" address
+  (<code>0A C1 1B 69</code>, 4-byte width) predates the byte-order fix and does <strong>not</strong>
+  match the now-confirmed 5-byte control-link address above; won't hear real control-link traffic
+  as-is. Start-on-connect / print-on-change mechanics are still useful as a base.</td>
+  <td><a href="esp32-addr-listen.html" onclick="return hubNav('esp32-addr-listen.html', null)">ESP32 — Addr Listen →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_antenna_test/</code></td>
+  <td>Repeatable antenna A/B benchmark using the nRF24 RPD (received-power detector) as a
+  noise-floor-subtracted signal score. <span class="badge conf-warn">🔶 dead code</span> — the header
+  comment describes a serial START-ON-CONNECT / Mark-labeling workflow, but that gating block is
+  commented out in <code>loop()</code>; the sketch actually free-runs immediately.</td>
+  <td><a href="esp32-antenna-test.html" onclick="return hubNav('esp32-antenna-test.html', null)">ESP32 — Antenna Test →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_channel_scanner/</code></td>
+  <td><span class="badge conf-good">✅ confirmed</span> — despite the folder name it fixes channel 25
+  and address <code>AB AC AD AE AF</code> (the confirmed bind-burst address) and cycles the
+  <em>data rate</em> (1M/250K/2M) every 4s, not the channel — an early rate-probe against the bind
+  burst, not a spatial scanner.</td>
+  <td><a href="esp32-channel-scanner.html" onclick="return hubNav('esp32-channel-scanner.html', null)">ESP32 — Channel Scanner →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_linktest/</code></td>
+  <td>Wiring/link sanity check, unrelated to the real RC link — same sketch flashed to two boards
+  with a role <code>#define</code> (pinger/ponger), throwaway addresses, fixed channel 25.</td>
+  <td><a href="esp32-linktest.html" onclick="return hubNav('esp32-linktest.html', null)">ESP32 — Link Test →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_loopback/</code></td>
+  <td>No header comment at all — listens on the impersonator's own TX/bind-burst address
+  (<code>AB AC AD AE AF</code>) at channel 25, dumping every received frame as raw hex, to prove the
+  transmitter radiates a receivable signal.</td>
+  <td><a href="esp32-loopback.html" onclick="return hubNav('esp32-loopback.html', null)">ESP32 — Loopback →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_optical_tx/</code></td>
+  <td>The working RC-link impersonator (highest-value tool here): replays NEUTRAL heartbeat, holds
+  OPTICAL, fires the discrete ARM/motor-idle burst, cold-start bind, brute-force pairing scan — dual
+  transport (USB serial + Bluetooth Classic SPP "HS175D-ESP32").</td>
+  <td><a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">ESP32 — Optical TX (impersonator) →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_pair_sniff/</code></td>
+  <td><span class="badge conf-bad">❓ likely unfinished</span> — dual-node capture meant to catch
+  the drone's half of the bind handshake, but the actual code gives NODE 1 the <strong>same</strong>
+  <code>CHANS[]</code> as NODE 0 (bind channels only) despite the header comment claiming hop-channel
+  coverage — only the preamble differs. Looks like an unfinished edit.</td>
+  <td><a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">ESP32 — Pair Sniff →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_promiscuous/</code></td>
+  <td>General-purpose raw-packet catcher (cross-compiles for ESP32 + two AVR boards), preamble-match
+  promiscuous listen, byte/bit/count print modes. <span class="badge conf-warn">🔶 bug</span> — the
+  count print mode is reachable via serial command but has no <code>case</code> in the switch, so it
+  silently prints nothing.</td>
+  <td><a href="esp32-promiscuous-sniff.html" onclick="return hubNav('esp32-promiscuous-sniff.html', null)">ESP32 — Promiscuous Sniffer →</a></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_rc_listen/</code></td>
+  <td>Confirms the captured RC link address over the air by parking on it (both byte orders
+  simultaneously, across all 8 candidate channels) and printing only on payload change — this is the
+  sketch that actually resolved the byte-order mismatch that had blocked impersonation.</td>
+  <td><a href="esp32-rc-listen.html" onclick="return hubNav('esp32-rc-listen.html', null)">ESP32 — RC Listen →</a></td>
+</tr>
+<tr>
+  <td><code>WiFiClientBasic/</code></td>
+  <td>Unrelated to the RC link — an ESP32 WiFi ground-station implementing the phone-app WiFi
+  protocol (TCP 4646 JSON commands, UDP 19798 control frames) over the drone's own AP. Separate
+  serial connection/firmware from the nRF24 tools (drives the "ESP32" GUI tab, not "RC-Link").
+  No dedicated hub page yet — see the folder directly.</td>
+  <td>—</td>
+</tr>
+</tbody>
+</table>
+<p>
+  Raw channel-scan capture logs (RC-on/off × drone-on/off combinations, plus the SPI/I2C
+  <code>.sr</code> sigrok sessions for boot, pairing, and config) live in
+  <code>scan_logs/</code> — no dedicated doc indexes them individually.
+</p>
+
+<h2 id="tooling-playbook">Where this fits in the methods playbook</h2>
+<p>
+  §5.5 of the playbook frames this as "impersonate the RC (arm, RC-free)": ESP32 + nRF24L01+
+  transmits arm/control with no RC present, confirmed working 2026-07-03/04. The address mismatch
+  that initially blocked it turned out to be a byte-order issue in the free-running SPI decode
+  (no CS# framing), not a wrong capture — resolved by listening on the reversed address rather than
+  by re-capturing with a CS#-framed decode.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a>
+  §8.1–8.2 (SPI decode, impersonation attempt + resolution), §11.1–11.5 (arm-gate state machine,
+  RC board topology, EEPROM plan) &nbsp;·&nbsp;
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §5.5
+  (nRF24 impersonation tooling) &nbsp;·&nbsp;
+  <a href="../../dumps/control_map_2026-07-01.txt" target="_blank">dumps/control_map_2026-07-01.txt</a>
+  (control-byte map) &nbsp;·&nbsp;
+  <a href="../../docs/WRITEUP.md" target="_blank">docs/WRITEUP.md</a> (full impersonator writeup)
+</div>
+
+<p>See also: <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a>
+for the SRAM-hold alternative to this RC-link path, and
+<a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a>
+for the WiFi-side arm gesture under GPS lock.</p>
+
+</body>
+</html>

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:lib="clr-namespace:LibVLCSharp.MAUI;assembly=LibVLCSharp.MAUI"
+             xmlns:local="clr-namespace:HS175D_MAUI"
+             x:Class="HS175D_MAUI.DronePage"
+             Title="Drone">
+
+    <ContentPage.Resources>
+        <!-- clean/flat button look everywhere on this page - no solid fill, no border, no shadow -->
+        <Style TargetType="Button">
+            <Setter Property="BackgroundColor" Value="Transparent" />
+            <Setter Property="TextColor" Value="White" />
+            <Setter Property="BorderWidth" Value="0" />
+            <Setter Property="Shadow" Value="{x:Null}" />
+        </Style>
+    </ContentPage.Resources>
+
+    <Grid BackgroundColor="Black">
+
+        <!-- video fills the entire page. No BackgroundColor on the VideoView itself - SurfaceView is
+             a hole punched through the window for hardware compositing, an opaque background painted
+             on it hides the video underneath. -->
+        <lib:VideoView x:Name="VideoView" />
+
+        <!-- optional electronic-horizon overlay, centred, toggled via the bottom bar -->
+        <local:AttitudeIndicator x:Name="Horizon" IsVisible="False" HorizontalOptions="Center" VerticalOptions="Center" />
+
+        <!-- top bar: connection controls -->
+        <HorizontalStackLayout x:Name="TopBar" VerticalOptions="Start" HorizontalOptions="Fill"
+                                BackgroundColor="#80000000" Padding="6,3" Spacing="6">
+            <Entry x:Name="EntryHost" Text="192.168.100.1" Keyboard="Url" TextColor="White"
+                   FontSize="11" HeightRequest="26" WidthRequest="120" VerticalOptions="Center" />
+            <Button x:Name="BtnConnect" Text="Connect" Clicked="OnConnectClicked" FontSize="11" HeightRequest="26" Padding="8,0" />
+            <Label Text="Arm" TextColor="White" FontSize="11" VerticalOptions="Center" />
+            <Switch x:Name="SwArm" Toggled="OnArmToggled" HeightRequest="26" Scale="0.8" />
+            <Label x:Name="LblStatus" Text="Disconnected" TextColor="White" FontSize="10" VerticalOptions="Center" />
+            <Label x:Name="LblVideoStatus" Text="Video: -" TextColor="White" FontSize="10" VerticalOptions="Center" />
+        </HorizontalStackLayout>
+
+        <!-- HUD: FPV-style telemetry readout, floats directly on the video just below the top bar.
+             No boxed panel - just text with a subtle shadow for readability against any background. -->
+        <Grid VerticalOptions="Start" HorizontalOptions="Fill" Margin="8,34,8,0" ColumnDefinitions="Auto,Auto,*">
+            <Label Grid.Column="0" x:Name="HudBatt" Text="Batt: --" TextColor="White" FontSize="11" FontAttributes="Bold">
+                <Label.Shadow><Shadow Brush="Black" Offset="1,1" Opacity="0.9" Radius="2" /></Label.Shadow>
+            </Label>
+            <Label Grid.Column="1" x:Name="HudGps" Text="Sats: --" TextColor="White" FontSize="11" FontAttributes="Bold" Margin="16,0,0,0">
+                <Label.Shadow><Shadow Brush="Black" Offset="1,1" Opacity="0.9" Radius="2" /></Label.Shadow>
+            </Label>
+            <Label Grid.Column="2" x:Name="HudAttitude" Text="Y/P/R: --" TextColor="White" FontSize="11" FontAttributes="Bold" HorizontalOptions="End">
+                <Label.Shadow><Shadow Brush="Black" Offset="1,1" Opacity="0.9" Radius="2" /></Label.Shadow>
+            </Label>
+        </Grid>
+
+        <!-- bottom bar: everything else, one semi-transparent strip instead of loose floating buttons -->
+        <Grid x:Name="BottomBar" VerticalOptions="End" HorizontalOptions="Fill"
+              BackgroundColor="#80000000" Padding="6,3" ColumnDefinitions="Auto,*,Auto">
+            <HorizontalStackLayout Grid.Column="0" Spacing="4">
+                <Button x:Name="BtnGimbalUp" Text="Gim+" FontSize="10" HeightRequest="26" Padding="6,0"
+                        Pressed="OnGimbalUpPressed" Released="OnGimbalReleased" />
+                <Button x:Name="BtnGimbalDown" Text="Gim-" FontSize="10" HeightRequest="26" Padding="6,0"
+                        Pressed="OnGimbalDownPressed" Released="OnGimbalReleased" />
+                <Button x:Name="BtnMenu" Text="☰ More" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnMenuClicked" />
+            </HorizontalStackLayout>
+            <HorizontalStackLayout Grid.Column="2" Spacing="4">
+                <Button x:Name="BtnHorizon" Text="Horizon" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnToggleHorizonClicked" />
+                <Button x:Name="BtnSticks" Text="Sticks" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnToggleSticksClicked" />
+                <Button x:Name="BtnClose" Text="Close" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnCloseClicked" />
+            </HorizontalStackLayout>
+        </Grid>
+
+        <!-- collapsible panel: camera/photo/record actions, hidden until BtnMenu is tapped. Sits
+             just above the bottom bar. -->
+        <VerticalStackLayout x:Name="MenuPanel" IsVisible="False" HorizontalOptions="Start" VerticalOptions="End"
+                              Margin="6,0,0,32" Spacing="4" Padding="8" BackgroundColor="#A0000000">
+            <Button x:Name="BtnPhoto" Text="Photo?" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnPhotoClicked" />
+            <Button x:Name="BtnRecOn" Text="Rec On" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnRecOnClicked" />
+            <Button x:Name="BtnRecOff" Text="Rec Off" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnRecOffClicked" />
+            <Button x:Name="BtnLowLat" Text="⚡2K" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnLowLatClicked" />
+            <Button x:Name="BtnCam" Text="Cam:0" FontSize="10" HeightRequest="26" Padding="6,0" Clicked="OnCamClicked" />
+        </VerticalStackLayout>
+
+        <!-- joysticks: bottom corners, semi-transparent, toggled via BtnSticks. Bottom margin
+             cleared to sit above BottomBar (32px) plus the usual 12px inset. -->
+        <local:Joystick x:Name="StickLeft" HorizontalOptions="Start" VerticalOptions="End" Margin="76,0,0,44" />
+        <local:Joystick x:Name="StickRight" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,76,44" />
+
+    </Grid>
+
+</ContentPage>

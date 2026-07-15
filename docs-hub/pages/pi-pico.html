@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pi Pico — Debug Probe / Logic Analyzer — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Pi Pico — Debug Probe / Logic Analyzer</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ Pi Pico</span>
+</div>
+<p class="intro">
+  One physical Raspberry Pi Pico, two unrelated jobs on this project — which one it does
+  depends entirely on which firmware is flashed on it at the time. Keep them straight: same
+  board, different <code>.uf2</code>, different wiring, different target.
+</p>
+
+<table>
+<thead><tr><th>Role</th><th>Firmware</th><th>Used for</th><th>Wiring target</th></tr></thead>
+<tbody>
+<tr>
+  <td><a href="#debug-probe">SWD debug probe</a></td>
+  <td><code>debugprobe</code> (raspberrypi/debugprobe, <code>debugprobe_on_pico.uf2</code>)</td>
+  <td>OpenOCD ↔ MM32 flight-controller SRAM (read/write, the RC-free hold)</td>
+  <td>FC SWD pads (<code>DAT</code>/<code>CLK</code>/<code>GND</code>)</td>
+</tr>
+<tr>
+  <td><a href="#logic-analyzer">Logic analyzer</a></td>
+  <td><code>sigrok-pico</code></td>
+  <td>Passive SPI tap, MM32 ⇄ BK2425 RC radio link protocol capture</td>
+  <td>BK2425 module SPI header (CSN/SCLK/MOSI pads)</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="debug-probe">Pico as SWD debug probe (CMSIS-DAP)</h2>
+<p>
+  Flash the Pico with <strong><code>debugprobe</code></strong> (the
+  <a href="https://github.com/raspberrypi/debugprobe" target="_blank">raspberrypi/debugprobe</a>
+  project's CMSIS-DAP firmware, <code>debugprobe_on_pico.uf2</code>) via BOOTSEL → drag-and-drop.
+  It then acts as a standard CMSIS-DAP SWD probe for <strong>OpenOCD</strong> against the
+  MM32F103CBT6 flight controller. This is the probe behind the RC-free SRAM-hold breakthrough —
+  see <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a>
+  for what's actually found in SRAM; this page is only the connection mechanics.
+</p>
+
+<h3 id="probe-wiring">Wiring — hard-won, do not reverse</h3>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> This mapping cost ~7 hours to a reversed-wire
+  bug once — the <code>debugprobe</code> firmware's pin assignment is the <em>opposite</em> of the
+  intuitive "2 = data, 3 = clock" guess.
+</p>
+<table>
+<thead><tr><th>Pico pin (silkscreen)</th><th>FC SWD pad</th><th>Signal</th></tr></thead>
+<tbody>
+<tr><td><strong>GP2</strong></td><td><strong>CLK</strong></td><td>SWCLK (PA14)</td></tr>
+<tr><td><strong>GP3</strong></td><td><strong>DAT</strong></td><td>SWDIO (PA13)</td></tr>
+<tr><td>GND</td><td>GND</td><td>shared ground (mandatory)</td></tr>
+</tbody>
+</table>
+<p>
+  Always wire by <strong>silkscreen label</strong> (GP2/GP3/GND), never by physical pin number.
+  NRST is not broken out to a usable pad — use <code>reset_config none</code> + <code>halt</code>,
+  not <code>reset halt</code>. Braided, short signal leads matter: a marginal cable presents as
+  "MEM-AP not found" or a bit-shifted DPIDR, not an obvious wiring fault.
+  <span class="badge conf-warn">🔶 symptom → cause</span>
+</p>
+<table>
+<thead><tr><th>Symptom</th><th>Cause</th></tr></thead>
+<tbody>
+<tr><td><code>Error connecting DP: cannot read IDR</code>, DAT idles at 3.3V</td><td>DAT/CLK swapped — fix wire order</td></tr>
+<tr><td>DPIDR reads but <code>Could not find MEM-AP</code> / <code>Examination failed</code>, or a bit-shifted DPIDR (<code>0x15d00877</code> vs correct <code>0x2ba01477</code>), or "works once then dead"</td><td>Cable/signal quality — use braided/short leads + a short good USB cable</td></tr>
+</tbody>
+</table>
+
+<h3 id="probe-commands">OpenOCD commands</h3>
+<p>Known-good connect + verify (props off, FC on its own battery):</p>
+<pre><code>openocd -f interface/cmsis-dap.cfg -c "transport select swd" -c "reset_config none" \
+        -f target/stm32f1x.cfg -c "adapter speed 400" -c init -c halt \
+        -c "mdw 0x20000000 4" -c shutdown</code></pre>
+<p>Expect <code>Cortex-M3 r2p1</code> detected, <code>DPIDR 0x2ba01477</code>, and a clean SRAM word
+dump. The clone MCU returns <code>device id = 0</code> to the stm32f1x flash driver, so all real
+work uses raw memory ops (<code>mdw</code>/<code>mwb</code>/<code>dump_image</code>), never the
+flash driver — and never run <code>stm32f1x unlock</code> (mass-erases, no recovery image).</p>
+<p>SRAM snapshot for offline diffing:</p>
+<pre><code>openocd -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg \
+        -c init -c "dump_image sram.bin 0x20000000 0x5000" -c shutdown</code></pre>
+<p>Holding a flag set continuously on the running target (the technique that opens the RC-free
+WiFi control path — see flight-controller.html for what the bytes mean) uses an OpenOCD Tcl loop
+of <code>mwb</code> writes on a ~20 ms cycle, e.g. <code>tools/hold_optical.cfg</code>:</p>
+<pre><code>openocd -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg \
+        -f tools/hold_optical.cfg -c init -c hold_optical</code></pre>
+<p>
+  <a href="flight-controller.html#hold-technique" onclick="return hubNav('flight-controller.html','hold-technique')">flight-controller.html</a>
+  covers the byte set, why it must be held rather than written once, and the state-flag confidence
+  table.
+</p>
+
+<h2 id="logic-analyzer">Pico as logic analyzer (sigrok-pico)</h2>
+<p>
+  Flash the <em>same</em> Pico with <strong><code>sigrok-pico</code></strong> firmware instead —
+  it enumerates as a USB-CDC virtual COM port (VID <code>2E8A</code> / PID <code>000A</code>) and
+  is driven as a cheap SPI logic analyzer via the <code>raspberrypi-pico</code> libsigrok driver
+  (nightly builds only — the driver isn't in stable PulseView/sigrok-cli). Used to passively tap
+  the SPI bus between the RC transmitter's MCU and its BK2425 radio chip, which is how the RC-link
+  arm/bind/hop protocol got decoded — see
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link (BK2425)</a>
+  for the protocol findings; this page is only the tap mechanics.
+</p>
+
+<h3 id="la-wiring">Wiring — decode-verified mapping</h3>
+<p>
+  <span class="badge conf-warn">🔶 nominal vs. decode-verified disagree</span> The pad-color
+  wiring table and the actual decoded signal roles do not match — trust the decode-verified
+  column, not the nominal one.
+</p>
+<table>
+<thead><tr><th>Pico pin (silkscreen)</th><th>sigrok channel</th><th>BK2425 pad</th><th>Decode-verified role</th></tr></thead>
+<tbody>
+<tr><td>GND</td><td>ground ref</td><td>pin 8 GND</td><td>ground (mandatory, only ground reference)</td></tr>
+<tr><td><strong>GP2</strong></td><td><strong>D2</strong></td><td>pin 3 CSN</td><td><strong>SCLK</strong> — clean, even, continuous clock</td></tr>
+<tr><td>GP3</td><td>D3</td><td>pin 4 SCLK</td><td>MISO — radio→MCU replies</td></tr>
+<tr><td>GP4</td><td>D4</td><td>pin 5 MOSI</td><td>flat / no signal observed</td></tr>
+<tr><td><strong>GP5</strong></td><td><strong>D5</strong></td><td>pin 2 CE</td><td><strong>MOSI</strong> — carries the real <code>25&lt;ch&gt; A0&lt;payload&gt;</code> stream</td></tr>
+</tbody>
+</table>
+<p>
+  In short: <strong>CLK = D2, MOSI = D5</strong> (not the nominal SCLK/MOSI pads the color code
+  implies). An early capture briefly mistook D3 for MOSI — it is MISO, not MOSI.
+</p>
+<p><strong>Gotchas:</strong></p>
+<ul>
+<li>Probing <strong>CE or CSN directly stops the RC from booting</strong> (they're level-sensitive
+  control lines the Pico's input pull tugs off idle). Fix: drop CE entirely, put a
+  <strong>1&nbsp;kΩ series resistor in the CSN line</strong> so the analyzer still reads it without
+  loading the bus.</li>
+<li>Capture channels must be the <strong>contiguous block <code>D2,D3,D4,D5</code></strong> — this
+  sigrok-pico build fails on a non-contiguous pick like <code>D2,D5</code>
+  (<code>"Cannot remove non-existing event source"</code>). Capture all four, decode only D2/D5.</li>
+<li>Wire by silkscreen label (GPn/GND), never physical pin number.</li>
+</ul>
+
+<h3 id="la-commands">sigrok-cli capture command</h3>
+<pre><code>$cli = "C:\Program Files\sigrok\sigrok-cli\sigrok-cli.exe"
+
+# scan / sanity
+&amp; $cli --driver raspberrypi-pico:conn=COM8 --scan
+
+# capture + decode MOSI (CLK=D2, MOSI=D5; contiguous D2-D5 capture, decode D2/D5)
+&amp; $cli --driver raspberrypi-pico:conn=COM8 `
+    -c samplerate=6000000 `             # >=6 MHz to lock the ~1 MHz SPI clock reliably
+    --channels D2,D3,D4,D5 `
+    --samples 12000000 `                # 12M @ 6MHz = 2s (raise for longer windows)
+    -P spi:clk=D2:mosi=D5:cpol=0:cpha=0:bitorder=msb-first:wordsize=8 `
+    -A spi=mosi-data</code></pre>
+<p>
+  SPI decoder settings: CLK on D2, MOSI on D5, CPOL 0 / CPHA 0, MSB-first, 8-bit word
+  (nRF24/BK24xx convention). <code>time = samples ÷ samplerate</code> — 12M @ 6MHz ≈ 2s.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../README.md" target="_blank">README.md</a> §6 (SWD probe), §6b (RC-link
+  tap) &nbsp;·&nbsp;
+  <a href="../../Bench_Plan_2026-06-28.md" target="_blank">Bench_Plan_2026-06-28.md</a> §3–4
+  (debugprobe checklist, wiring warning box) &nbsp;·&nbsp;
+  <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a> §3–7
+  (logic-analyzer wiring, gotchas, capture recipe) &nbsp;·&nbsp;
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §2.2/§4.2
+  &nbsp;·&nbsp;
+  <a href="../../tools/hold_optical.cfg" target="_blank">tools/hold_optical.cfg</a>
+</div>
+
+</body>
+</html>

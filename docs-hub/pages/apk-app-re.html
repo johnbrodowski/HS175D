@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>APK / App RE — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>APK / App RE</h1>
+  <span class="crumbs">Other projects ▸ APK / App RE</span>
+</div>
+<p class="intro">
+  State of the Android-app decompile survey: where the HS175D sits in the wider Vison/Lewei/Heliway
+  app family, and what's been confirmed by pulling strings/symbols out of a pile of cousin APKs. This
+  page is a lookup table, not the RE writeup — the actual command table this work feeds lives on
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a>.
+</p>
+
+<h2 id="oem-lineage">OEM / app lineage</h2>
+<table>
+<thead><tr><th>Layer</th><th>Identity</th><th>Evidence</th></tr></thead>
+<tbody>
+<tr><td>Brand</td><td>Holy Stone <strong>HS175D</strong></td><td>the box</td></tr>
+<tr><td>Airframe / flight controller</td><td>Syma X30 Pro (<code>SMX30PRO</code>, FC <code>PT-GPS-SYMA</code>)</td><td>CMD 91 <code>DroneID</code></td></tr>
+<tr><td>Camera / WiFi board + SDK</td><td>Vison/Macrochip "A17" platform</td><td>platform string <code>A17-720P-…</code>, JSON protocol</td></tr>
+<tr><td>Protocol heritage</td><td>Lewei → Vison "Hy" → A17 JSON</td><td>port/packet lineage, below</td></tr>
+</tbody>
+</table>
+<p>Syma builds the airframe + GPS flight controller; Vison Electronics (macrochip) supplies the
+camera/WiFi daughterboard + phone-app SDK; Holy Stone rebrands the bundle. <span class="badge conf-good">✅ confirmed</span></p>
+
+<h2 id="protocol-generations">Protocol family generations</h2>
+<table>
+<thead><tr><th>Generation</th><th>Wire format</th><th>Ports</th><th>Example</th><th>Public RE</th></tr></thead>
+<tbody>
+<tr><td>Lewei <code>lewei_cmd</code> (binary)</td><td><code>lewei_cmd\0</code> + LE32 cmd</td><td>7060/8060/9060</td><td>HS156, LW9621</td><td>meekworth (Medium), <code>re-hs156</code></td></tr>
+<tr><td>Vison "Hy" / S2x (binary)</td><td><code>5A 55 …</code> / <code>66 … 99</code></td><td>8080/8888/8088</td><td>H120D, S20/S29</td><td><code>h120d-protocol</code>, TurboDrone</td></tr>
+<tr><td><strong>Vison "A17" (JSON)</strong> ← us</td><td><code>{"CMD":n,"PARAM":…}</code> + UDP <code>68xx/58xx</code> + RTSP</td><td>4646 / 19798 / 19200</td><td><strong>HS175D / Syma X30 Pro</strong></td><td><strong>none — this project is first</strong></td></tr>
+</tbody>
+</table>
+
+<h2 id="cross-app-survey">Cross-app APK survey (2026-07-07)</h2>
+<p>
+  Symbol/string extraction (no full decompile needed) across the APK pile found the same native
+  telemetry classes (<code>FlyReceiveInfo</code>/<code>FlyReceiveTmpInfo</code>, same field order:
+  <code>BatVal, Armed, FlyMode, GoHomeStatu, GpsNum, GpsFine…</code>) and the same root creds
+  (<code>HY819</code>/<code>1663819</code>) in several packages spanning two brand names — meaning a
+  single <code>58 8b</code>-family parser very likely covers this whole cluster, not just "similar
+  drones" but the same wire protocol/byte offsets.
+</p>
+<table>
+<thead><tr><th>Family</th><th>Anchor symbol</th><th>Relationship to HS175D protocol</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>com.hy.*</code> (SYMA+AIR, hs260, hs_fly2)</td>
+  <td><code>Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData</code> in <code>libmain.so</code></td>
+  <td><span class="badge conf-good">✅ confirmed</span> same wire protocol/byte offsets (disassembly-level, Syma AIR case)</td>
+</tr>
+<tr>
+  <td><code>com.vison.macrochip.sj.hs.fly</code> (HS+FLY)</td>
+  <td>same creds + <code>BatVal</code>/<code>LowBat</code> fields only</td>
+  <td><span class="badge conf-warn">🔶 inferred</span> likely same base FC SDK, different app codebase — not the same family as above</td>
+</tr>
+<tr>
+  <td>BL-UAVSDK (HolyStone-FPV)</td>
+  <td><code>com/example/sdk/UAVSDK</code> in <code>libuav_lib.so</code> (arm64)</td>
+  <td><span class="badge conf-good">✅ confirmed unrelated</span> — third subcontracted vendor, not MAVLink, not our <code>58 xx</code> protocol; has its own on-device CNN gesture/person tracking (<code>nativeStartPalmTrack</code>/<code>nativeStartPersonTrack</code>)</td>
+</tr>
+<tr>
+  <td>SYMA_Sky</td>
+  <td><code>libjh_wifi.so</code></td>
+  <td><span class="badge conf-good">✅ confirmed unrelated</span> — different vendor entirely</td>
+</tr>
+</tbody>
+</table>
+<p>
+  <strong>False-trail warning:</strong> <code>BatVal</code>/<code>LowBat</code> also show up in
+  SYMA+PRO, Ophelia+GO, and HS+GPS+V1 — but there they live in <code>liblgPro.so</code>/
+  <code>libLGDataUtils.so</code>, the unrelated <em>camera/SD-card module's</em> battery field, not
+  the flight protocol. Filename/string overlap alone isn't proof; the JNI symbol tied to a fixed Java
+  package path is the reliable anchor. <span class="badge conf-warn">🔶 caveat</span>
+</p>
+
+<h2 id="apk-inventory">APK inventory (<code>APKs/</code>)</h2>
+<table>
+<thead><tr><th>Filename</th><th>Package (where known)</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>HS+GPS+V5_1.4.12_APKPure.xapk</code></td><td><code>com.hy.hs_fly2</code></td><td><span class="badge conf-good">✅ com.hy.* family</span> — this is the HS175D's own manual-listed app ("HS GPS V5"); fully decompiled to <code>docs/jadx_out/</code>, source of the 166-entry CMD table</td></tr>
+<tr><td><code>SYMA+AIR_1.1.16_APKPure.xapk</code></td><td><code>com.hy.syma</code></td><td><span class="badge conf-good">✅ com.hy.* family</span> — source of the <code>libmain.so</code> battery-math trace</td></tr>
+<tr><td><code>HS+FPV+V4_1.0.55_APKPure.xapk</code></td><td><code>com.hy.hs260</code></td><td><span class="badge conf-good">✅ com.hy.* family</span> — "sibling hs260" referenced throughout PROTOCOL.md for richer telemetry field names</td></tr>
+<tr><td><code>HS+FLY_1.7.1_APKPure.xapk</code></td><td><code>com.vison.macrochip.sj.hs.fly</code></td><td><span class="badge conf-warn">🔶 partial match</span> — creds + BatVal/LowBat only, likely same base FC SDK, different codebase</td></tr>
+<tr><td><code>HolyStone-FPV_1.0.23_APKPure.apk</code></td><td>—</td><td><span class="badge conf-good">✅ confirmed unrelated</span> — BL-UAVSDK third-vendor stack (§8b)</td></tr>
+<tr><td><code>Ophelia+FLY_1.0.19_APKPure.apk</code></td><td>—</td><td><span class="badge conf-good">✅ confirmed unrelated</span> flight stack, but shares HolyStone-FPV's <em>video</em> vendor (<code>liblx*.so</code>, same RTSP camera IP) — video and flight layers can come from different subcontractors</td></tr>
+<tr><td><code>Ophelia+GO_5.9.1_APKPure.apk</code></td><td>—</td><td>false-trail candidate only (camera-module <code>BatVal</code>, see above); not surveyed further</td></tr>
+<tr><td><code>HS+GPS+PRO_2.3.3_APKPure.apk</code></td><td>—</td><td><span class="badge conf-good">✅ confirmed unrelated</span> — different <code>com.vison.*</code> app, no protocol markers found; ships a decoy <code>libmain.so</code> (SDL default name, unrelated contents)</td></tr>
+<tr><td><code>HS+GPS+V1_2.2.4_APKPure.apk</code></td><td>—</td><td>false-trail candidate only (camera-module <code>BatVal</code>, see above); not surveyed further</td></tr>
+<tr><td><code>HS+GPS+V4_9.4.6_APKPure.xapk</code></td><td>—</td><td>not covered in the 2026-07-07 survey</td></tr>
+<tr><td><code>HSS2+FPV_2.0.5_APKPure.apk</code></td><td>—</td><td>not covered in the 2026-07-07 survey</td></tr>
+<tr><td><code>SYMA+PRO+Rv24.4.15(57).apk</code></td><td>—</td><td>false-trail candidate only (camera-module <code>BatVal</code>, see above); not surveyed further</td></tr>
+<tr><td><code>SYMA+PRO+Rv24.11.2(57).apk</code></td><td>—</td><td>false-trail candidate only (camera-module <code>BatVal</code>, see above); not surveyed further</td></tr>
+<tr><td><code>SyMa-TY-2026-04-08.apk</code></td><td>—</td><td>not covered in the 2026-07-07 survey</td></tr>
+<tr><td><code>SYMA_Sky_1.3.apk</code></td><td>—</td><td><span class="badge conf-good">✅ confirmed unrelated</span> — <code>libjh_wifi.so</code>, different vendor entirely</td></tr>
+</tbody>
+</table>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/RESEARCH.md" target="_blank">docs/RESEARCH.md</a> §1–§3, §6 (identity
+  chain, protocol generations, decompile results) &nbsp;·&nbsp;
+  <a href="../../docs/PROTOCOL.md" target="_blank">docs/PROTOCOL.md</a> §8a–§8b (cross-app survey,
+  BL-UAVSDK) &nbsp;·&nbsp;
+  <a href="../../docs/COMMANDS.md" target="_blank">docs/COMMANDS.md</a> (166-entry CMD table from the
+  HS+GPS+V5 decompile)
+</div>
+
+</body>
+</html>

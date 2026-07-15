@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="HS175D_MAUI.MainPage"
+             Title="HS175D Connect">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="20" Spacing="12">
+
+            <Label Text="Host / IP" FontAttributes="Bold" />
+            <Entry x:Name="EntryHost" Placeholder="192.168.1.1" Keyboard="Url" />
+
+            <Label Text="Port" FontAttributes="Bold" />
+            <Entry x:Name="EntryPort" Text="4646" Keyboard="Numeric" />
+
+            <Button x:Name="BtnConnect" Text="Connect" Clicked="OnConnectClicked" />
+
+            <Label x:Name="LblStatus" Text="Disconnected" TextColor="Gray" />
+
+            <BoxView HeightRequest="1" Color="LightGray" />
+
+            <Button x:Name="BtnOpenDrone" Text="Open Drone Control" Clicked="OnOpenDroneClicked" />
+
+            <BoxView HeightRequest="1" Color="LightGray" />
+
+            <Label Text="Received data" FontAttributes="Bold" />
+            <Editor x:Name="EditorLog" HeightRequest="260" AutoSize="TextChanges" IsReadOnly="True" />
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

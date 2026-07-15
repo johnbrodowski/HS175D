@@ -24,8 +24,11 @@
       ['mode', fmt(t.mode)], ['modeByte', t.modeByte], ['sats', fmt(t.sats)],
       ['fix', t.fix === null ? '—' : t.fix], ['lat', t.lat != null ? t.lat.toFixed(7) : '—'],
       ['lon', t.lon != null ? t.lon.toFixed(7) : '—'],
-      ['thr', t.sticks && t.sticks.throttle], ['yaw', t.sticks && t.sticks.yaw],
-      ['pitch', t.sticks && t.sticks.pitch], ['roll', t.sticks && t.sticks.roll],
+      ['yaw', t.yawDeg != null ? t.yawDeg.toFixed(1) + '°' : '—'],
+      ['roll', t.rollDeg != null ? t.rollDeg.toFixed(1) + '°' : '—'],
+      ['pitch', t.pitchDeg != null ? t.pitchDeg.toFixed(1) + '°' : '—'],
+      ['thr', t.sticks && t.sticks.throttle], ['stick yaw', t.sticks && t.sticks.yaw],
+      ['stick pitch', t.sticks && t.sticks.pitch], ['stick roll', t.sticks && t.sticks.roll],
     ];
     $('readouts').innerHTML = rows.map(r =>
       '<div><span>' + r[0] + '</span><span>' + fmt(r[1]) + '</span></div>').join('');

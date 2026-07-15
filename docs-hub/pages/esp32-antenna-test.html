@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Antenna Test — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Antenna Test</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ ESP32 Tools ▸ Antenna Test</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_antenna_test/esp32_nrf24_antenna_test.ino</code> — a repeatable, address-agnostic
+  antenna A/B benchmark. It doesn't decode any traffic; it scores how much RF energy an antenna pulls
+  in on the RC's known hop channels versus a quiet reference set, using the nRF24's built-in
+  received-power detector (RPD). Useful for comparing antenna choices/positions before committing to
+  one for the impersonator rig.
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  For each of the RC's 4 hop channels (25/41/57/73, i.e. 0x19/0x29/0x39/0x49) the sketch samples the
+  nRF24 RPD flag 800 times (trips at roughly &minus;64&nbsp;dBm) and converts the hit rate to a
+  percentage — "how often was there signal present on this channel." It repeats the same sampling on
+  4 quiet reference channels (2/14/80/120) to establish a noise floor, since ambient WiFi/Bluetooth
+  activity drifts over time and would otherwise bias the comparison. <strong>SCORE = RC% &minus;
+  noise%</strong> — signal above ambient, cancelling that drift so two antennas (or positions) can be
+  compared apples-to-apples across separate runs.
+</p>
+<p>
+  The header comment documents a full test protocol: keep the RC "partial" strength (~40&#8211;85%,
+  not pinned at 100%, since a saturated detector can't discriminate antennas), hold everything else
+  fixed, and change only the antenna between runs — using a C# monitor's "type the antenna name and
+  hit Mark" workflow to label runs. <span class="badge conf-warn">🔶 header comment vs. actual code differ</span> —
+  see <a href="#serial-caveat">Running it</a> below; the serial-trigger/labeling half of that workflow
+  is not currently wired up in this file.
+</p>
+
+<h2 id="hardware">Hardware &amp; wiring</h2>
+<table>
+<thead><tr><th>Signal</th><th>Pin</th></tr></thead>
+<tbody>
+<tr><td>Board</td><td>ESP32 DevKit v1 (per header comment)</td></tr>
+<tr><td>CE</td><td>GPIO4 / "D4" (<code>RF24 radio(4, 5)</code>)</td></tr>
+<tr><td>CSN</td><td>GPIO5 / "D5"</td></tr>
+<tr><td>SPI bus</td><td>SCK=D18, MISO=D19, MOSI=D23 (explicit in header comment)</td></tr>
+<tr><td>Power</td><td>3V3 + decoupling cap across the module</td></tr>
+</tbody>
+</table>
+
+<h2 id="build">Build / flash</h2>
+<ul>
+  <li>Arduino IDE board: <strong>ESP32 Dev Module</strong>.</li>
+  <li>Libraries: <code>SPI.h</code> (ESP32 core), <code>RF24.h</code> (TMRh20 <em>RF24</em> library — this sketch only needs <code>radio.testRPD()</code>, no <code>printf.h</code> dependency).</li>
+  <li>Nothing else to configure before flashing — there is no per-board <code>#define</code> to set (unlike Link Test's pinger/ponger role).</li>
+</ul>
+
+<h2 id="usage">Running it</h2>
+<p>Serial monitor at <strong>115200 baud</strong>.</p>
+<p id="serial-caveat">
+  <span class="badge conf-warn">🔶 dead code in source</span> — the header comment describes a
+  "START-ON-CONNECT" gate (wait for the host to open the serial port, then wait again for the
+  operator to type a Mark label before each run). In the actual <code>loop()</code>, every version of
+  that gating block is commented out; the sketch begins scanning and printing <code>WIN</code> lines
+  immediately once <code>setup()</code> finishes, with no serial input read at all. There is currently
+  no way to label runs from the device side — labeling has to happen out-of-band (e.g. by noting
+  timestamps in the C# monitor) if you rely on this exact file as-is.
+</p>
+<p>Startup banner:</p>
+<pre><code>antenna_test ready — open the serial port to start. RC must be ON.</code></pre>
+<p>Then, once per ~1s scan window (4 RC channels × 800 samples + 4 reference channels × 800 samples):</p>
+<pre><code>WIN 1 | ch25:78 41:12 57:9 73:14 | RC:28.2 noise:6.1 | SCORE 22.1
+WIN 2 | ch25:81 41:10 57:11 73:16 | RC:29.5 noise:5.8 | SCORE 23.7</code></pre>
+<p>
+  Per the header's testing protocol: aim the RC distance/orientation so RC% lands around
+  40&#8211;85% (not pinned at 100%), hold everything fixed except the antenna under test, and let
+  ~8&#8211;10 windows print per antenna before comparing average SCORE.
+</p>
+
+<h2 id="protocol-constants">Protocol constants in this sketch</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>RC hop channels sampled</td><td><code>25, 41, 57, 73</code> (= <code>0x19/0x29/0x39/0x49</code>) <span class="badge conf-good">✅ read from source</span></td></tr>
+<tr><td>Quiet reference channels</td><td><code>2, 14, 80, 120</code></td></tr>
+<tr><td>Samples per channel per window</td><td>800</td></tr>
+<tr><td>RPD sample dwell</td><td>130&nbsp;µs per sample (<code>delayMicroseconds(130)</code>)</td></tr>
+<tr><td>Data rate</td><td>1 Mbps</td></tr>
+<tr><td>Auto-ack</td><td>OFF</td></tr>
+</tbody>
+</table>
+
+<p>
+  <a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">← back to ESP32 Tools</a>
+  &nbsp;·&nbsp;
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link (BK2425)</a>
+</p>
+
+</body>
+</html>

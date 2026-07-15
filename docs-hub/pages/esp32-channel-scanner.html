@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Channel/Rate Scanner — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Channel/Rate Scanner</h1>
+  <span class="crumbs">Tools &#9656; ESP32 Tools &#9656; Channel/Rate Scanner</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_channel_scanner/esp32_nrf24_channel_scanner/esp32_nrf24_channel_scanner.ino</code>
+  &mdash; despite the folder name, this is <strong>not</strong> a channel scanner. Having read
+  the full 33-line source, the earlier assessment flagged in
+  <a href="rf-rc-link.html#tooling" onclick="return hubNav('rf-rc-link.html','tooling')">rf-rc-link.html</a>
+  is confirmed correct: the channel is fixed at <code>25</code> for the entire run, and what
+  actually cycles every 4 seconds is the <strong>data rate</strong> (1&nbsp;Mbps &#8594; 250&nbsp;kbps
+  &#8594; 2&nbsp;Mbps). No name change is made here since another pass owns relinking
+  <code>rf-rc-link.html</code>, but this page describes it by what it does, not its folder name.
+</p>
+
+<h2 id="purpose">What it actually does</h2>
+<p>
+  <code>cfg()</code> is called once at boot and again every 4 seconds: it re-applies
+  <code>radio.setChannel(25)</code> unconditionally, sets the data rate to the next entry in a
+  3-element rotation (<code>RF24_1MBPS</code> &#8594; <code>RF24_250KBPS</code> &#8594;
+  <code>RF24_2MBPS</code> &#8594; back to <code>1MBPS</code>), and re-opens a reading pipe on a
+  fixed 5-byte address. Every received 10-byte packet is printed with the currently-active rate
+  label. In other words: this sketch answers "which data rate is the RC using, on channel 25,
+  at address <code>AB AC AD AE AF</code>?" &mdash; it is a <em>data-rate</em> probe on one fixed
+  channel, not a spatial/channel scan. Worth noting: that hardcoded address,
+  <code>AB AC AD AE AF</code>, is exactly the confirmed <strong>bind-burst</strong> address
+  documented in
+  <a href="rf-rc-link.html#link-parameters" onclick="return hubNav('rf-rc-link.html','link-parameters')">rf-rc-link.html</a>
+  &mdash; so this was most plausibly an early tool built to catch the RC's bind burst on its
+  first known hop channel (0x19=25) while the data rate was still an open question, not a
+  general-purpose spectrum sweep.
+</p>
+
+<h2 id="hardware-wiring">Hardware &amp; wiring</h2>
+<p>ESP32 + nRF24L01+, CE=GPIO4, CSN=GPIO5 (from <code>RF24 radio(4, 5)</code>; SPI on default
+VSPI pins, not remapped in this sketch).</p>
+
+<h2 id="build-flash">Build / flash</h2>
+<ul>
+<li>Arduino IDE, standard ESP32 board target. Library: <code>RF24</code> (only
+  <code>SPI.h</code> and <code>RF24.h</code> are included &mdash; no <code>printf.h</code>,
+  so this sketch never calls <code>printDetails()</code>).</li>
+</ul>
+
+<h2 id="usage">Usage</h2>
+<p>Serial monitor at <span class="badge conf-good">✅ 115200 baud</span>. Boot line:</p>
+<pre><code>ch25, address AB.., cycling data rate every 4s. RC must be ON.</code></pre>
+<p><span class="badge conf-good">✅ from source</span> There is genuinely no serial command
+interface here &mdash; <code>loop()</code> never reads <code>Serial</code> at all. It is
+entirely automatic: listen, print any packet received, and every 4000ms advance to the next
+data rate and reconfigure. Per-cycle status line:</p>
+<pre><code>-&gt; now trying 250K @ ch25</code></pre>
+<p>Packet output (rate label + 10 upper-case hex bytes, space-separated, zero-padded):</p>
+<pre><code>1M: AB AC AD AE AF 20 00 00 00 B3</code></pre>
+
+<h2 id="protocol-constants">Protocol constants baked into the code</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Channel (fixed, never scanned)</td><td><code>25</code> (<code>0x19</code>)</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Address</td><td><code>AB AC AD AE AF</code> (5 bytes) &mdash; matches the confirmed bind-burst address</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Data rate rotation</td><td><code>RF24_1MBPS</code> &#8594; <code>RF24_250KBPS</code> &#8594; <code>RF24_2MBPS</code>, every 4000ms</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>CRC / Auto-ack</td><td>CRC-16 / auto-ack off</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Payload size</td><td>10 bytes</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+</tbody>
+</table>
+
+<p>See also:
+<a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools index</a> &middot;
+<a href="rf-rc-link.html#arm-gate-state-machine" onclick="return hubNav('rf-rc-link.html','arm-gate-state-machine')">RF / RC-Link (BK2425)</a> &middot;
+<a href="esp32-addr-listen.html" onclick="return hubNav('esp32-addr-listen.html', null)">ESP32 — Address Listener</a>,
+the properly-addressed successor once channel/rate/address were resolved.</p>
+
+</body>
+</html>

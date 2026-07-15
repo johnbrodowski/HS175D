@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Methods / Techniques — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Methods / Techniques</h1>
+  <span class="crumbs">Reference ▸ Methods / Techniques</span>
+</div>
+<p class="intro">
+  Fast index of every access/observation/injection technique used across the project — the
+  "how do I do X again" lookup, table-ified from the playbook's own pick-a-technique matrix. Detailed
+  how-to steps for each technique (commands, wiring, gotchas) live in the full playbook, not here.
+</p>
+
+<h2 id="pick-a-technique">Pick-a-technique matrix</h2>
+<table>
+<thead><tr><th>I want to…</th><th>Fastest method</th><th>Hardware?</th><th>Section</th></tr></thead>
+<tbody>
+<tr><td>Watch the app's live UDP to/from the drone</td><td>App PacketTap / RE Workbench Monitor (no pcap!)</td><td>no</td><td>3.1</td></tr>
+<tr><td>Get a root shell on the drone</td><td><code>adb connect …:5555</code></td><td>no</td><td>1.1</td></tr>
+<tr><td>Browse/pull files off the drone</td><td>FTP <code>HY819/1663819</code> or DroneConsole</td><td>no</td><td>1.2</td></tr>
+<tr><td>Tail logcat / kernel / MCU frames / UART at once</td><td>LiveDebug (multi-source over adb)</td><td>no</td><td>3.2</td></tr>
+<tr><td>See the FC↔SoC MCU frames</td><td>loglevel-5 dump (<code>CMD 137</code>) or LiveDebug MCU source</td><td>no</td><td>3.3</td></tr>
+<tr><td>Wire-capture everything the phone/app sends</td><td>PCAPdroid on phone → tshark</td><td>no</td><td>4.1</td></tr>
+<tr><td>Back up the Linux side</td><td><code>adb exec-out dd if=/dev/mtdblockN</code></td><td>no</td><td>2.1</td></tr>
+<tr><td>Dump the FC firmware</td><td>SWD <code>dump_image</code> (⚠ scrambled on our unit)</td><td>Pico+SWD</td><td>2.2</td></tr>
+<tr><td>Inject control / hold a state on the FC</td><td>SWD SRAM <code>mwb</code> flag-hold</td><td>Pico+SWD</td><td>5.1</td></tr>
+<tr><td>Inject / replay WiFi frames</td><td>RE Workbench Inject / Replay</td><td>no</td><td>5.2</td></tr>
+<tr><td>Sniff the RC-link protocol</td><td>Pico <code>sigrok</code> on BK2425 SPI (MOSI=D5)</td><td>Pico+solder</td><td>4.2</td></tr>
+<tr><td>Impersonate the RC (arm, RC-free)</td><td>ESP32 + nRF24L01+</td><td>ESP32+nRF24</td><td>5.5</td></tr>
+<tr><td>Read the FC boot log</td><td>USART1 tap (PB6/PB7)</td><td>UART adapter</td><td>4.3</td></tr>
+<tr><td>Drive every app window headlessly</td><td>DebugBus HTTP (localhost)</td><td>no</td><td>3.4</td></tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Idle-off, always: the drone auto-powers-off in
+  ~1–2 min with no control stream, dropping FTP/adb mid-task. Keep the stock app or the project app
+  streaming (the 23333 keepalive) while working. adb on 5555 is independent of the control channel, so
+  they coexist.
+</p>
+
+<h2 id="live-control-paths">RC-free control (quick reference)</h2>
+<p>
+  Two proven RC-free arm/control levers — full mechanism detail on their owning pages, not here:
+  SWD SRAM flag-hold on the FC (see
+  <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">flight-controller.html</a>)
+  and nRF24 RC-link impersonation over BK2425 (see
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">rf-rc-link.html</a>).
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a>
+  §1–6 (per-technique commands, wiring, gotchas) and §7 (safety rules) &nbsp;·&nbsp;
+  <a href="../../docs/DEVICE_ACCESS.md" target="_blank">DEVICE_ACCESS.md</a> &nbsp;·&nbsp;
+  <a href="../../docs/SWD_REREAD_PROCEDURE.md" target="_blank">SWD_REREAD_PROCEDURE.md</a> &nbsp;·&nbsp;
+  <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">RC_LINK_SNIFF.md</a>
+</div>
+
+</body>
+</html>

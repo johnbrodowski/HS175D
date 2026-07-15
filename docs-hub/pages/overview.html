@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Overview — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Overview — Two Brains, One Airframe</h1>
+  <span class="crumbs">Overview</span>
+</div>
+<p class="intro">
+  Start here. This page is the map of the whole project: what the two onboard computers are,
+  how they talk, and where the current RC-free-control breakthrough stands. Every other page
+  in this hub is a detail page for one box in the diagram below.
+</p>
+
+<h2 id="how-to-use-this-hub">How to use this hub</h2>
+<p>
+  Each left-nav page is a short, state/command-focused summary — not a rewrite of the deep-dive
+  docs. Every page ends with a <strong>Full detail</strong> link out to the authoritative source
+  document(s) in <code>docs/</code> or the repo root, which open in a new tab. Nothing here
+  replaces those docs; this hub exists so you don't have to remember which of the 26+ project
+  markdown files has the table you need.
+</p>
+
+<h2 id="two-brains">The one idea that explains everything: two brains</h2>
+<p>The HS175D is two separate computers wired together by a single serial cable:</p>
+<table>
+<thead><tr><th>Brain</th><th>Chip</th><th>Role</th><th>Access</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr>
+  <td>App / Linux</td>
+  <td><code>Rockchip RV1109</code></td>
+  <td>Camera, video, WiFi AP, phone-app protocol (<code>img_trans_app</code>)</td>
+  <td>root shell (adb :5555 / FTP)</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Flight</td>
+  <td><code>MM32F103CBT6</code> (STM32F103 clone)</td>
+  <td>IMU/PID/motor control, owns ARM authority, gated to the RC</td>
+  <td>SWD (DAT/CLK/GND) + boot-log UART</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+</tbody>
+</table>
+<p>They talk over one UART link, <code>ttyS1</code> — the single most important wire in the
+craft, and the only path flight-mode commands actually travel on
+(<code>CMD_VEHICLE_MODE_SET</code> is unwired on the SoC side).
+<span class="badge conf-good">✅ confirmed</span></p>
+
+<h2 id="nervous-system">Who talks to what</h2>
+<pre><code>   [ Phone App ]
+        |  WiFi (2.4/5 GHz)
+        v
+ RV1109 (Linux) -- root: adb :5555 / FTP
+   camera . video . WiFi . img_trans_app
+        |  ttyS1 (UART) -- the ONE bridge
+        v
+ MM32 Flight MCU -- SWD + boot-UART
+   IMU . PID . motors
+   +-- 2.4 GHz RC receiver -> ARM authority
+   +-- GPS module (UART)
+   +-- Compass / Baro / IMU (I2C)
+   +-- Optical-flow sensor (down-facing)
+   +-- 4x ESC / Motor (PWM)</code></pre>
+<p>Phone-app protocol (WiFi → RV1109): control = UDP 19798 (sticks) · commands = TCP 4646 ·
+session gate = 23333 · video = RTSP. See
+<a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a>.</p>
+
+<h2 id="current-state">Current state: the RC-free bypass</h2>
+<p>
+  The arm gate is <strong>"RC-authority <em>or</em> a satisfied positioning gate,"</strong> not a
+  hard RC-only lock. Two working RC-free paths exist:
+</p>
+<table>
+<thead><tr><th>Path</th><th>Mechanism</th><th>Requires</th><th>Status</th></tr></thead>
+<tbody>
+<tr>
+  <td>SWD SRAM mode-hold</td>
+  <td>Continuously rewrite the FC's mode/arm SRAM bytes (load-bearing flag <code>0x20000230</code>) every ~20ms over SWD, overpowering the firmware's own one-shot reverts</td>
+  <td>Physical SWD access, props off</td>
+  <td><span class="badge conf-good">✅ demonstrated</span> — spins motors and takes off, no RC, no GPS</td>
+</tr>
+<tr>
+  <td>WiFi arm gesture under GPS lock</td>
+  <td>Throttle up past ~240 then snap to 0x80 arms the motors purely over WiFi, no RC flip needed</td>
+  <td>Real GPS fix (enough sats)</td>
+  <td><span class="badge conf-warn">🔶 confirmed once</span> — see <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link</a></td>
+</tr>
+</tbody>
+</table>
+<p>Endgame target: an ESP32 acting as a wireless SWD probe, joined to the drone's own AP, holding
+the SRAM mode-set untethered. See
+<a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a>.</p>
+
+<h2 id="npu-aside">The NPU, briefly</h2>
+<p>RV1109's ~1.2 TOPS NPU does vision (follow-me, gesture, possibly optical-flow assist), not
+flight — it advises, the MM32 still decides. <span class="badge conf-bad">❓ hypothesis</span>
+See <a href="npu.html" onclick="return hubNav('npu.html', null)">NPU</a>.</p>
+
+<div class="linkout">
+  Full detail: <a href="../../README.md" target="_blank">README.md</a> §1, §6, §10 &nbsp;·&nbsp;
+  <a href="../../DRONE_ARCHITECTURE.md" target="_blank">DRONE_ARCHITECTURE.md</a> (full confidence-tagged hardware map) &nbsp;·&nbsp;
+  <a href="../DOCS_INDEX.md" target="_blank">DOCS_INDEX.md</a> (flat index of every project doc)
+</div>
+
+</body>
+</html>

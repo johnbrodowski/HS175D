@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>NPU — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>NPU</h1>
+  <span class="crumbs">SoC / Linux side ▸ NPU</span>
+</div>
+<p class="intro">
+  Quick-reference for the RV1109's onboard NPU: the framing for what it's likely for, and the
+  build/install/run commands for the one RKNN demo currently in-repo. This is exploration scaffolding,
+  not a finished capability map — see
+  <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a> for the full
+  two-brains framing this feeds into.
+</p>
+
+<h2 id="vision-not-flight">Vision, not flight <span class="badge conf-bad">❓ hypothesis</span></h2>
+<p>
+  The RV1109's ~1.2 TOPS NPU is presumed to handle <em>vision</em> tasks — follow-me/subject tracking,
+  gesture recognition, possibly optical-flow assist — while flight decisions (motor control, PID, arm
+  authority) stay owned by the separate MM32 flight MCU. This is an architectural hypothesis carried
+  over from the project's general framing, <strong>not something confirmed by RE against this specific
+  unit's NPU usage</strong> — no model has yet been pulled off the device or traced to a running
+  inference path here.
+</p>
+
+<h2 id="wifi-side-npu-signal">WiFi-side NPU signal — <code>CMD_RKNN_LIBS_READY</code></h2>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> The firmware's command dispatch table (device side,
+  <code>img_trans_app</code>) has a real handler for <strong>CMD 135</strong> —
+  <code>CMD_RKNN_LIBS_READY</code> (handler <code>0x1e9c0</code>; the app-side enum calls this
+  <code>CMD_TMP</code>). This is direct wire-level evidence the WiFi bridge is RKNN-aware at
+  boot/readiness level — it doesn't carry inference output or expose model control, just a
+  ready/not-ready signal, but it's the first confirmed link between the protocol and the NPU rather
+  than pure architectural inference. See
+  <a href="../../docs/COMMANDS.md" target="_blank">docs/COMMANDS.md</a> (firmware dispatch table).
+</p>
+
+<h2 id="npu-settings">NPU settings &amp; configuration <span class="badge conf-bad">❓ exploratory</span></h2>
+<p>
+  Everything below comes from reading <code>librknn_api/include/rknn_api.h</code> (the vendor RKNN
+  runtime header shipped in-repo) and the demo's actual call pattern in
+  <code>rknn_mobilenet_demo/src/main.cc</code> — not from anything pulled off this drone's NPU. Treat
+  the "options" columns as <em>what the API surface allows</em>, and the "exercised by demo?" column as
+  <em>what's actually been proven to work on RV1109/RV1126</em>. Most of the surface is unexercised.
+</p>
+<table>
+<thead><tr><th>Setting</th><th>Where in the API</th><th>Options</th><th>Exercised by the in-repo demo?</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr>
+  <td>Context priority</td>
+  <td><code>rknn_init()</code> <code>flag</code> arg</td>
+  <td><code>RKNN_FLAG_PRIOR_HIGH</code> (0) / <code>_MEDIUM</code> (1) / <code>_LOW</code> (2)</td>
+  <td>yes — demo calls <code>rknn_init(&amp;ctx, model, model_len, 0)</code>, i.e. default/high only</td>
+  <td><span class="badge conf-good">✅ confirmed</span> (default value only)</td>
+</tr>
+<tr>
+  <td>Async execution</td>
+  <td><code>RKNN_FLAG_ASYNC_MASK</code> (0x4) on <code>rknn_init()</code></td>
+  <td>on/off — lets <code>rknn_outputs_get</code> return the previous frame's result without blocking</td>
+  <td>no — demo passes flag <code>0</code>, so this bit is never set</td>
+  <td><span class="badge conf-bad">❓ hypothesis</span> (present in header, unexercised)</td>
+</tr>
+<tr>
+  <td>Perf profiling</td>
+  <td><code>RKNN_FLAG_COLLECT_PERF_MASK</code> (0x8) + <code>rknn_query(RKNN_QUERY_PERF_DETAIL / _PERF_RUN)</code></td>
+  <td>on/off; when on, exposes per-layer timing string + total run duration (µs)</td>
+  <td>no — demo never sets this flag or queries perf</td>
+  <td><span class="badge conf-bad">❓ hypothesis</span></td>
+</tr>
+<tr>
+  <td>Pre-compile mode</td>
+  <td><code>RKNN_FLAG_PRECOMPILE_MASK</code> (0x20)</td>
+  <td>on/off — trades a pre-compiled model for driver-compat constraints (see <code>RKNN_ERR_INCOMPATILE_PRE_COMPILE_MODEL</code>)</td>
+  <td>no</td>
+  <td><span class="badge conf-bad">❓ hypothesis</span></td>
+</tr>
+<tr>
+  <td>Input tensor type</td>
+  <td><code>rknn_input.type</code></td>
+  <td><code>FLOAT32</code> / <code>FLOAT16</code> / <code>INT8</code> / <code>UINT8</code> / <code>INT16</code></td>
+  <td>demo reads the model's own attrs via <code>rknn_query(RKNN_QUERY_INPUT_ATTR)</code> rather than forcing a type</td>
+  <td><span class="badge conf-warn">🔶 inferred</span></td>
+</tr>
+<tr>
+  <td>Input tensor format</td>
+  <td><code>rknn_input.fmt</code></td>
+  <td><code>NCHW</code> / <code>NHWC</code> — header notes NPU-internal default is <code>NCHW</code>, avoids a conversion pass</td>
+  <td>not explicitly forced by the demo</td>
+  <td><span class="badge conf-warn">🔶 inferred</span></td>
+</tr>
+<tr>
+  <td>Pass-through input</td>
+  <td><code>rknn_input.pass_through</code></td>
+  <td>bool — <code>TRUE</code> feeds the buffer straight to the model's input node with zero conversion</td>
+  <td>no — demo leaves this at the default (converted path)</td>
+  <td><span class="badge conf-bad">❓ hypothesis</span></td>
+</tr>
+<tr>
+  <td>Output float conversion</td>
+  <td><code>rknn_output.want_float</code></td>
+  <td>bool</td>
+  <td>yes — demo sets <code>outputs[0].want_float = 1</code> to get plain float scores back</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+</tr>
+<tr>
+  <td>Quantization scheme</td>
+  <td><code>rknn_tensor_attr.qnt_type</code> (+ <code>fl</code> / <code>zp</code> / <code>scale</code>)</td>
+  <td><code>NONE</code> / <code>DFP</code> (dynamic fixed point, uses <code>fl</code>) / <code>AFFINE_ASYMMETRIC</code> (uses <code>zp</code> + <code>scale</code>)</td>
+  <td>read-only in the demo — it's baked into the <code>.rknn</code> model file at conversion time, the runtime just reports it via <code>rknn_query</code></td>
+  <td><span class="badge conf-warn">🔶 inferred</span></td>
+</tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-bad">❓ hypothesis</span> Quantization/precision is actually set one layer up
+  the chain, at <strong>model-conversion time</strong> (TFLite → <code>.rknn</code>) using the separate
+  <code>rknn-toolkit</code> project (PC-side, not in this repo — linked from the demo README). The
+  in-repo runtime API only ever <em>reads back</em> whatever quantization the conversion step baked in;
+  it can't change it at inference time beyond the input/output type coercions above.
+</p>
+<p>
+  <span class="badge conf-warn">🔶 inferred</span> Two prebuilt <code>librknn_api.so</code> targets ship
+  in <code>npu_poc/librknn_api/</code>: <code>lib/</code> (32-bit, armhf) and <code>lib64/</code>
+  (aarch64). The RV1109 is confirmed armv7l (<a href="sensors.html" onclick="return hubNav('sensors.html', null)">sensors.html</a>),
+  so the 32-bit <code>lib/librknn_api.so</code> is the one that matters here — <code>lib64/</code> is
+  vendor boilerplate for other Rockchip targets, not applicable to this SoC.
+</p>
+
+<h2 id="rknn-mobilenet-demo">RKNN mobilenet demo — commands</h2>
+<p>
+  The only NPU artifact in-repo so far is the vendor <code>rknn_mobilenet_demo</code> example
+  (image classification, not drone-specific) — useful as a known-good toolchain smoke test for the
+  RV1109/RV1126 target before attempting a real model. Full layout of <code>npu_poc/</code>:
+</p>
+<table>
+<thead><tr><th>Path</th><th>Contents</th></tr></thead>
+<tbody>
+<tr><td><code>rknn_mobilenet_demo/src/main.cc</code></td><td>the demo itself — <code>rknn_init</code> → query attrs → <code>rknn_inputs_set</code> → <code>rknn_run</code> → <code>rknn_outputs_get</code> → print Top-5</td></tr>
+<tr><td><code>rknn_mobilenet_demo/model/</code></td><td><code>mobilenet_v1_rv1109_rv1126.rknn</code> (pre-converted model) + <code>dog_224x224.jpg</code> (stock test image)</td></tr>
+<tr><td><code>rknn_mobilenet_demo/build.sh</code>, <code>CMakeLists.txt</code></td><td>cross-compile config; <code>GCC_COMPILER=${RV1109_TOOL_CHAIN}/bin/arm-linux-gnueabihf</code> (armhf toolchain) for our target — the RK1808/aarch64 lines are commented alternatives</td></tr>
+<tr><td><code>librknn_api/include/rknn_api.h</code></td><td>the vendor RKNN runtime C header — source of the settings table above</td></tr>
+<tr><td><code>librknn_api/lib/</code>, <code>lib64/</code></td><td>prebuilt <code>librknn_api.so</code>, armhf and aarch64 respectively — only <code>lib/</code> (armhf) applies to our armv7l SoC</td></tr>
+<tr><td><code>3rdparty/</code></td><td><code>stb_image.h</code> / <code>stb_image_resize.h</code> / <code>stb_image_write.h</code> — single-header image load/resize/write helpers the demo uses to preprocess <code>dog_224x224.jpg</code>; generic image I/O, not NPU-specific</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Step</th><th>Command</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Build</td><td><code>./build.sh</code></td><td>set <code>GCC_COMPILER</code> in <code>build.sh</code> for the target platform first</td></tr>
+<tr><td>Install</td><td><code>adb push install/rknn_mobilenet_demo /userdata/</code></td><td>or <code>scp</code> if the board runs sshd</td></tr>
+<tr><td>Run</td><td><code>adb shell</code> → <code>cd /userdata/rknn_mobilenet_demo/</code></td><td>enter the pushed directory</td></tr>
+<tr><td>Run (our SoC)</td><td><code>./run_rv1109_rv1126.sh</code></td><td>RV1109/RV1126 variant — matches our SoC; <code>./run_rk180x.sh</code> is for RK1808/RK1806 boards instead</td></tr>
+</tbody>
+</table>
+<p>Expected output is a Top-5 label/score printout from the stock MobileNet-v1 classifier — confirms
+the toolchain + NPU driver path works, nothing more.</p>
+
+<div class="linkout">
+  Full detail: <a href="../../npu_poc/rknn_mobilenet_demo/README.md" target="_blank">npu_poc/rknn_mobilenet_demo/README.md</a>
+  (full vendor demo readme: model source, build/install/run, notes on cross-compiler mismatches)
+</div>
+
+</body>
+</html>

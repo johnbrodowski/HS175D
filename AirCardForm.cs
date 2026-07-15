@@ -92,29 +92,56 @@ namespace HS175D
         }
 
         // ── Settings: Offload / station mode ─────────────────────────
+        // One-click: ensure root (auto-enables telnet via the AT keygen if needed), then
+        // join the AP as a station over QCMAP's wpa_supplicant. This deliberately does NOT
+        // touch the Wlan.Offload.* dx keys or /Forms/offloadNetwork — those are OEM-stubbed
+        // dead ends that silently persist nothing (aircard_dump/README.md Phase 7).
         private async void btnOffloadConnect_Click(object sender, EventArgs e)
         {
             string ssid = txtOffloadSsid.Text.Trim();
             string pass = txtOffloadPass.Text;
             bool enable = chkOffloadEnabled.Checked;
-            Log($"Offload connect: enable={enable} ssid='{ssid}' (via dx, root telnet)");
-            await Task.Run(() =>
+            string ip = Ip;
+            btnOffloadConnect.Enabled = false;
+            Log($"──────── Offload {(enable ? "connect" : "disable")} (root + wpa_cli station) ────────");
+            bool ok = await Task.Run(() => OffloadStation.Connect(ip, ssid, pass, enable, Log));
+            Log(ok ? "──────── Offload done ✅ ────────" : "──────── Offload stopped ⛔ (see the stage above) ────────");
+            if (ok && enable) await Task.Run(() => RefreshOffloadFromDevice(ip));
+            btnOffloadConnect.Enabled = true;
+        }
+
+        // Re-read the live station state (wpa_cli) after a connect and update the labels.
+        private void RefreshOffloadFromDevice(string ip)
+        {
+            try
             {
-                try
+                var sh = new RootShell(ip);
+                string st = sh.RunCmd("wpa_cli -i wlan0 status 2>&1");
+                string state = Field2(st, "wpa_state");
+                // wpa_cli status usually omits ip_address; the real STA IP comes from the
+                // kernel, so read it from ifconfig (same `inet addr:` the scripts parse).
+                string sip = Field2(st, "ip_address");
+                if (sip.Length == 0)
                 {
-                    var sh = new RootShell(Ip);
-                    Log("  " + sh.DxSet("Wlan.Offload.Enabled", enable ? "1" : "0"));
-                    if (ssid.Length > 0)
-                        Log("  " + sh.DxSet("Wlan.Offload.ConnectionSsid", $"\"{ssid}\""));
-                    // NOTE: credential/passphrase provisioning uses the Offload CredentialList
-                    // record API; exact NV path still being mapped. Use the dx Console to
-                    // experiment with Wlan.Offload.CredentialList if a plain set is rejected.
-                    string st = sh.DxGet("Wlan.Offload");
-                    Log("  offload status re-read below (see dx output).");
-                    UpdateOffloadLabels(st);
+                    string ifc = sh.RunCmd("ifconfig wlan0 2>/dev/null");
+                    var m = Regex.Match(ifc, @"inet addr:\s*([0-9.]+)");
+                    if (m.Success) sip = m.Groups[1].Value;
                 }
-                catch (Exception ex) { Log("  Offload error: " + ex.Message); }
-            });
+                void Set()
+                {
+                    if (state.Length > 0) lblOffloadStatus.Text = state;
+                    if (sip.Length > 0) lblStationIp.Text = sip;
+                }
+                if (lblOffloadStatus.InvokeRequired) lblOffloadStatus.BeginInvoke(Set); else Set();
+            }
+            catch (Exception ex) { Log("Offload status re-read error: " + ex.Message); }
+        }
+
+        // parse "key=value" lines from wpa_cli status output
+        private static string Field2(string text, string key)
+        {
+            var m = Regex.Match(text, @"^\s*" + Regex.Escape(key) + @"=(.*)$", RegexOptions.Multiline);
+            return m.Success ? m.Groups[1].Value.Trim() : "";
         }
 
         // ── One-click bridge: PC → AirCard → drone (proven multidrone.sh slot-1 path) ──
@@ -132,36 +159,9 @@ namespace HS175D
 
         private async void btnOffloadRefresh_Click(object sender, EventArgs e)
         {
-            await Task.Run(() =>
-            {
-                try
-                {
-                    var sh = new RootShell(Ip);
-                    string st = sh.DxGet("Wlan.Offload");
-                    UpdateOffloadLabels(st);
-                    Log("Offload status refreshed.");
-                }
-                catch (Exception ex) { Log("Offload refresh error: " + ex.Message); }
-            });
-        }
-
-        private void UpdateOffloadLabels(string dxText)
-        {
-            string status = Field(dxText, "Status");
-            string ip = Field(dxText, "StationIPv4");
-            void Set()
-            {
-                if (status.Length > 0) lblOffloadStatus.Text = status;
-                if (ip.Length > 0) lblStationIp.Text = ip;
-            }
-            if (lblOffloadStatus.InvokeRequired) lblOffloadStatus.BeginInvoke(Set); else Set();
-        }
-
-        // parse "[Field] - value" lines from dx output
-        private static string Field(string dxText, string name)
-        {
-            var m = Regex.Match(dxText, @"\[" + Regex.Escape(name) + @"\]\s*-\s*(.*)");
-            return m.Success ? m.Groups[1].Value.Trim() : "";
+            string ip = Ip;
+            await Task.Run(() => RefreshOffloadFromDevice(ip));
+            Log("Offload status refreshed (wlan0 station).");
         }
 
         // ── dx Console ───────────────────────────────────────────────

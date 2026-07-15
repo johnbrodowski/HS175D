@@ -109,6 +109,7 @@ namespace HS175D
         volatile bool _telHasGps;
         volatile string? _telLastRaw;
         volatile string? _tel8bRaw, _tel8cRaw;   // full raw 0x8b / 0x8c frames (hex) for the browser HUD's "everything" panel
+        volatile int _telRollRaw, _telPitchRaw, _telYawRaw; volatile bool _telHasAttitude;   // 0x8b f[3,4]/f[5,6]/f[7,8]: signed int16 LE, /100 = degrees (bench-confirmed 2026-07-13)
 
         // ---- pre-allocated send buffers (no per-tick heap allocation) ----
         // Stick packet layout (21 bytes): outer[0..3]=48 00 04 11, inner[4..20]=68 01 0D roll pitch thr yaw 20 18 00 tail[6] XOR
@@ -125,11 +126,24 @@ namespace HS175D
         readonly byte[] _tailBuf  = new byte[7];     // command region payload[6..12], cleared/set each tick
 
         // ---- UI rate-limiting ----
-        long _lastRawUpdateTick;         // throttles the raw-telemetry label to ≤10 Hz
+        // Telemetry frames arrive fast; pushing every one to the UI thread (BeginInvoke) competes with
+        // the mpv video render and adds noticeable latency while streaming. So decode always updates the
+        // cached strings below, but the labels are FLUSHED to the UI at most once per _telUiIntervalMs —
+        // user-adjustable via the grpTel "UI rate" combo (10/5/2/1 Hz). Default 100 ms = 10 Hz.
+        long _lastTelFlushTick;
+        int _telUiIntervalMs = 100;
+        string? _telModelText, _telSatsText, _telBattText, _telGpsText, _telYawText, _telRollText, _telPitchText;
 
         public Form1()
         {
             InitializeComponent();
+
+            // Restore the last-used Drone IP (e.g. 10.9.1.1 when going through the AirCard
+            // bridge) so it survives restarts, and persist any change the user makes.
+            AppSettings.Load();
+            if (!string.IsNullOrWhiteSpace(AppSettings.DroneIp)) _txtIp.Text = AppSettings.DroneIp;
+            _txtIp.TextChanged += (s, e) => { AppSettings.DroneIp = _txtIp.Text.Trim(); AppSettings.Save(); };
+
             timeBeginPeriod(1);          // 1ms Windows timer resolution — needed for accurate Thread.Sleep in the control loop
             // SAFETY: mirror the "Enable flight commands" checkbox into a volatile the control
             // loop reads each tick. While unchecked, the loop streams neutral only (see ControlLoop).
@@ -364,6 +378,9 @@ namespace HS175D
             battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
             battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
             lowBat = _telLowBat,
+            rollDeg = _telHasAttitude ? _telRollRaw / 100.0 : (double?)null,
+            pitchDeg = _telHasAttitude ? _telPitchRaw / 100.0 : (double?)null,
+            yawDeg = _telHasAttitude ? _telYawRaw / 100.0 : (double?)null,
             lastRaw = _telLastRaw
         };
 
@@ -501,8 +518,10 @@ namespace HS175D
             foreach (var card in new[] { grpTel, grpCam, grpGim, grpFly, grpSend, pnlVideo, grpLog })
                 Theme.CardChrome(card);
 
-            // Live video drops into its fixed Designer slot (its constructor needs the IP).
-            pnlVideo.Controls.Add(new VideoPanel(_txtIp.Text) { Dock = DockStyle.Fill });
+            // Live video is a Designer control inside pnlVideo (visible at design time); it only
+            // needs the live Drone IP wired in at runtime so Play/Probe follow the IP box.
+            _videoPanel.SetIpProvider(() => _txtIp.Text.Trim());
+            _videoPanel.SetCmdSender((cmd, param) => SendJson(cmd, param));   // lets the "2K LowLat" button issue CMD 127
 
             AddTooltips();
             BuildMenuAndTray();
@@ -797,6 +816,9 @@ namespace HS175D
             battBars = _telBattBars < 0 ? (int?)null : _telBattBars,
             battRaw = _telBattRaw < 0 ? (int?)null : _telBattRaw,
             lowBat = _telLowBat,
+            rollDeg = _telHasAttitude ? _telRollRaw / 100.0 : (double?)null,
+            pitchDeg = _telHasAttitude ? _telPitchRaw / 100.0 : (double?)null,
+            yawDeg = _telHasAttitude ? _telYawRaw / 100.0 : (double?)null,
             sticks = new { throttle = _a0, yaw = _a1, pitch = _a2, roll = _a3 },
             control = ControlArbiter.Status(),
             lastRaw = _telLastRaw,
@@ -1521,7 +1543,7 @@ namespace HS175D
                     {
                         string model = Encoding.ASCII.GetString(f, 3, 8).TrimEnd('\0', ' ');
                         _telModel = model;
-                        Ui(() => _lblModel.Text = "Model: " + model);
+                        _telModelText = "Model: " + model;
                     }
                     break;
                 case 0x8b:  // attitude + GPS quality + positioning mode
@@ -1544,6 +1566,17 @@ namespace HS175D
                         _telSats = sats; _telFix = fix;
                         _tel8bRaw = Hex(f);   // attitude/quality region — undecoded, surfaced raw in the HUD
 
+                        // Attitude triplet f[3,4]=roll, f[5,6]=pitch, f[7,8]=yaw: signed int16 LE, /100 = degrees.
+                        // Bench-confirmed 2026-07-13 (rotate N/E/S/W: yaw deltas closed to 360°; nose-up/down
+                        // flipped pitch sign with mirrored magnitude, roll stayed near-zero).
+                        _telRollRaw = BitConverter.ToInt16(f, 3);
+                        _telPitchRaw = BitConverter.ToInt16(f, 5);
+                        _telYawRaw = BitConverter.ToInt16(f, 7);
+                        _telHasAttitude = true;
+                        _telRollText = $"Roll: {(_telRollRaw / 100.0).ToString("F1", CultureInfo.InvariantCulture)}°";
+                        _telPitchText = $"Pitch: {(_telPitchRaw / 100.0).ToString("F1", CultureInfo.InvariantCulture)}°";
+                        _telYawText = $"Yaw: {(_telYawRaw / 100.0).ToString("F1", CultureInfo.InvariantCulture)}°";
+
                         // Battery: BatVal = byte[11]&0x7F, LowBat = 2-bit level (byte[11] bit7 | byte[12] bit0<<1).
                         // Confirmed 2026-07-07 by disassembling the official Syma AIR app's libmain.so
                         // (Java_org_libsdl_app_SDLActivity_nativeGetFlyReceiveData, 32-bit ARM EABI5 —
@@ -1557,8 +1590,8 @@ namespace HS175D
                         int lowBatLevel = (battRaw >> 7) | ((f[12] & 1) << 1);
                         int battBars = Math.Clamp(battVal / 20, 0, 4);
                         _telBattRaw = battVal; _telBattBars = battBars; _telLowBat = lowBatLevel != 0;
-                        Ui(() => _lblSats.Text = $"Sats: {sats}   Fix: {(fix == 1 ? "yes" : "no")}");
-                        Ui(() => _lblBattery.Text = $"Batt: {battBars} bar (val={battVal}, lowBatLvl={lowBatLevel})");
+                        _telSatsText = $"Sats: {sats}   Fix: {(fix == 1 ? "yes" : "no")}";
+                        _telBattText = $"Batt: {battBars} bar (val={battVal}, lowBatLvl={lowBatLevel})";
                     }
                     break;
                 case 0x8c:  // gps coords  lon=int32LE@3, lat=int32LE@7
@@ -1569,18 +1602,67 @@ namespace HS175D
                         _tel8cRaw = Hex(f);   // tail bytes [11..] undecoded (altitude/speed?) — surfaced raw in the HUD
                         double lon = lonRaw / 1e7;
                         double lat = latRaw / 1e7;
-                        Ui(() => _lblGps.Text = $"GPS: {lat.ToString("F6", CultureInfo.InvariantCulture)}, " +
-                                                $"{lon.ToString("F6", CultureInfo.InvariantCulture)}");
+                        _telGpsText = $"GPS: {lat.ToString("F6", CultureInfo.InvariantCulture)}, " +
+                                      $"{lon.ToString("F6", CultureInfo.InvariantCulture)}";
                     }
                     break;
             }
             _telLastRaw = "58" + f[1].ToString("x2") + ": " + Hex(f);
+            // Coalesced flush: one UI-thread hop per interval, no matter how fast frames arrive.
             long nowMs = Environment.TickCount64;
-            if (nowMs - _lastRawUpdateTick >= 100)
+            if (nowMs - _lastTelFlushTick >= _telUiIntervalMs)
             {
-                _lastRawUpdateTick = nowMs;
-                Ui(() => _lblRaw.Text = "last " + _telLastRaw);
+                _lastTelFlushTick = nowMs;
+                Ui(FlushTelemetryLabels);
             }
+        }
+
+        // Push the latest cached telemetry strings to their labels in ONE UI-thread hop.
+        // Null = that field hasn't been seen yet, so leave its label at the "—" placeholder.
+        void FlushTelemetryLabels()
+        {
+            if (_telModelText != null) _lblModel.Text = _telModelText;
+            if (_telSatsText != null) _lblSats.Text = _telSatsText;
+            if (_telBattText != null) _lblBattery.Text = _telBattText;
+            if (_telGpsText != null) _lblGps.Text = _telGpsText;
+            if (_telYawText != null) _lblYaw.Text = _telYawText;
+            if (_telRollText != null) _lblRoll.Text = _telRollText;
+            if (_telPitchText != null) _lblPitch.Text = _telPitchText;
+            if (_telLastRaw != null) _lblRaw.Text = "last " + _telLastRaw;
+            if (_telHasAttitude) { _dialRoll.Invalidate(); _dialPitch.Invalidate(); _dialYaw.Invalidate(); }
+        }
+
+        // Small rotating-needle dial next to each attitude readout — needle points in the direction
+        // of the current angle (0° = up), so the eye can read "which way" at a glance.
+        static void PaintDial(Graphics g, Size size, double degrees)
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float cx = size.Width / 2f, cy = size.Height / 2f;
+            float r = Math.Min(cx, cy) - 1f;
+            using var ring = new Pen(Theme.Border, 1f);
+            g.DrawEllipse(ring, cx - r, cy - r, r * 2, r * 2);
+            g.TranslateTransform(cx, cy);
+            g.RotateTransform((float)degrees);
+            using var needle = new SolidBrush(Theme.Accent);
+            g.FillPolygon(needle, new PointF[] { new(0, -r), new(-r * 0.3f, r * 0.6f), new(r * 0.3f, r * 0.6f) });
+            g.ResetTransform();
+        }
+
+        void DialRoll_Paint(object? sender, PaintEventArgs e) => PaintDial(e.Graphics, _dialRoll.Size, _telHasAttitude ? _telRollRaw / 100.0 : 0);
+        void DialPitch_Paint(object? sender, PaintEventArgs e) => PaintDial(e.Graphics, _dialPitch.Size, _telHasAttitude ? _telPitchRaw / 100.0 : 0);
+        void DialYaw_Paint(object? sender, PaintEventArgs e) => PaintDial(e.Graphics, _dialYaw.Size, _telHasAttitude ? _telYawRaw / 100.0 : 0);
+
+        // grpTel "UI rate" combo: how often telemetry labels refresh. Slower = less UI-thread contention
+        // with the video render while streaming. Data decode/logging is unaffected — only the label push.
+        void cboTelRate_Changed(object? sender, EventArgs e)
+        {
+            _telUiIntervalMs = cboTelRate.SelectedIndex switch
+            {
+                1 => 200,    // 5 Hz
+                2 => 500,    // 2 Hz
+                3 => 1000,   // 1 Hz
+                _ => 100,    // 10 Hz
+            };
         }
 
         // Pull complete top-level {...} objects out of the reassembly buffer (TCP may split/merge them).

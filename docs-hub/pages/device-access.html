@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Device / OS Access (RV1109) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Device / OS Access (RV1109)</h1>
+  <span class="crumbs">SoC / Linux side ▸ Device / OS Access</span>
+</div>
+<p class="intro">
+  Fast-lookup summary of getting a shell on the drone's Linux SoC, the flash/filesystem layout,
+  and the WiFi band/channel switch procedure. Full command-by-command walkthrough (gotchas,
+  detached-launch script, self-heal pattern) lives in the linked doc — this page is the states +
+  tables layer.
+</p>
+
+<h2 id="entry-paths">Entry paths</h2>
+<p>Join the drone's AP first — it's at <code>192.168.100.1</code>.</p>
+<table>
+<thead><tr><th>Path</th><th>Port</th><th>Auth</th><th>What you get</th></tr></thead>
+<tbody>
+<tr>
+  <td>ADB</td>
+  <td>5555</td>
+  <td>none (silent/unadvertised port, open)</td>
+  <td>root shell (<code>uid=0</code>) — <code>adb connect 192.168.100.1:5555 &amp;&amp; adb shell</code>. Independent of the app channel — coexists with FTP/streaming.</td>
+</tr>
+<tr>
+  <td>FTP</td>
+  <td>21</td>
+  <td><code>HY819</code> / <code>1663819</code> (hardcoded in stock app's <code>FtpManager</code>, identical on every unit)</td>
+  <td>full filesystem R/W (stupid-ftpd, serverroot <code>/</code>, flag <code>A</code>). Anonymous disabled.</td>
+</tr>
+</tbody>
+</table>
+<p><span class="badge conf-warn">🔶 operational gotcha</span> The drone auto-powers-off in ~1–2 min
+with no control stream, which drops FTP/adb mid-task. Keep the stock app (or the RE app) streaming
+for the keepalive while working over adb/FTP.</p>
+
+<h2 id="rooting-commands">Connecting &amp; rooting — command reference</h2>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Root was never "enabled" — it was already there.
+  Rockchip ships an <code>adbd</code> daemon in their Linux SDK (not Android-exclusive); the SoC boots
+  it as one of its normal services alongside the WiFi AP and <code>img_trans_app</code>. Port 5555 is
+  simply silent/undocumented in the stock app, not access-controlled. No exploit, no unlock step —
+  join the AP and connect. See
+  <a href="../../DRONE_ARCHITECTURE.md" target="_blank">DRONE_ARCHITECTURE.md</a> §6 ("Where ADB fits").
+</p>
+<table>
+<thead><tr><th>Step</th><th>Command</th><th>Notes</th></tr></thead>
+<tbody>
+<tr>
+  <td>1. Join the AP</td>
+  <td><em>(WiFi association, not a command)</em></td>
+  <td>SSID <code>HolyStoneFPV_5G_50043d</code> (or the 2.4 GHz variant post-switch) → AP at <code>192.168.100.1</code></td>
+</tr>
+<tr>
+  <td>2. ADB connect</td>
+  <td><code>adb connect 192.168.100.1:5555</code></td>
+  <td>silent port, unadvertised in the app, always open</td>
+</tr>
+<tr>
+  <td>3. Root shell</td>
+  <td><code>adb shell</code></td>
+  <td>drops straight to <code>uid=0</code> — no login, no privilege escalation needed</td>
+</tr>
+<tr>
+  <td>4. FTP login (alt / parallel path)</td>
+  <td><code>host 192.168.100.1  port 21</code><br><code>user HY819  pass 1663819</code></td>
+  <td><em>stupid-ftpd</em>, serverroot <code>/</code>, flag <code>A</code> (full R/W). Hardcoded in the
+  stock Android app's <code>FtpManager</code> — identical on every unit, not per-device. Anonymous login disabled.</td>
+</tr>
+<tr>
+  <td>5. Read the flash map</td>
+  <td><code>adb shell cat /proc/mtd &gt; mtd_layout.txt</code></td>
+  <td>parsed result is the partition table below (§ Flash layout) — raw byte-for-byte console output
+  wasn't preserved verbatim in the source docs, only the parsed sizes/offsets</td>
+</tr>
+<tr>
+  <td>6. Dump a partition</td>
+  <td><code>adb exec-out "dd if=/dev/mtdblock1 bs=4096" &gt; mtd1_uboot.bin</code></td>
+  <td>per-partition pull; swap <code>mtdblock1</code> for <code>4</code> (rootfs, squashfs) or
+  <code>5</code> (<code>/netPrivate</code>, the one RW partition). No programmer needed — root over adb
+  reads <code>/dev/mtdblockN</code> directly.</td>
+</tr>
+<tr>
+  <td>7. Windows/Git-Bash push gotcha</td>
+  <td><code>MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' adb push "$(cygpath -w /tmp/x)" /tmp/x</code></td>
+  <td>MSYS otherwise rewrites the <strong>remote</strong> path into a Windows temp path</td>
+</tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Unbrickable fallback if root access is ever lost:
+  the RV1109 has a Rockchip <strong>maskrom</strong> mode (ROM-level, always available regardless of
+  flash state) — <code>rkdeveloptool ld</code> (list devices) → <code>db &lt;loader&gt;</code>
+  (download boot loader) → <code>rl &lt;start&gt; &lt;count&gt; full.img</code> (read/restore the full
+  image). This is the authoritative recovery path for the Linux side.
+</p>
+<div class="linkout">
+  Full command index (every access/dump/monitor/inject technique, not just root+dump):
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §1 (software
+  access), §2 (dumping/backup)
+</div>
+
+<h2 id="flash-layout">Flash layout (<code>/proc/mtd</code>)</h2>
+<table>
+<thead><tr><th>Partition</th><th>Contents</th><th>Writable?</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>mtd0</td><td>IDBlock</td><td>—</td><td></td></tr>
+<tr><td><strong>mtd1</strong></td><td><strong>uboot</strong> (verNum 51401)</td><td>no</td><td>boot chain; needs UART to read, never entered</td></tr>
+<tr><td>mtd2</td><td>vnvm</td><td>—</td><td></td></tr>
+<tr><td>mtd3</td><td>boot</td><td>no</td><td></td></tr>
+<tr><td><strong>mtd4</strong></td><td><strong>rootfs = read-only squashfs</strong></td><td><strong>no</strong></td><td><code>/etc/*</code>, <code>/oem/*</code>, <code>/img_trans/*</code> can't be edited in place</td></tr>
+<tr><td><strong>mtd5</strong></td><td><strong>userdata → <code>/netPrivate</code></strong> (vfat rw)</td><td><strong>yes</strong></td><td>the only persistent writable partition (~1.2 MB)</td></tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-warn">🔶 NOT power-safe</span>
+  <code>/netPrivate</code> is vfat over <code>mtdblock</code>; a bare <code>sync</code> only reaches
+  the RAM cache, not NAND. Unclean power loss (battery yank) discards the cache and reverts to
+  factory. Force a real NAND commit:
+</p>
+<pre><code>umount /netPrivate &amp;&amp; mount -t vfat /dev/mtdblock5 /netPrivate</code></pre>
+<p>Then read files back <em>after</em> the umount to prove they survived. Silver lining: this makes
+the whole approach non-destructive — a hard power loss self-reverts to stock, it can't brick.</p>
+
+<h2 id="wifi-switch">WiFi band / channel switch</h2>
+<p>Ships as 5 GHz ch36 (<code>hw_mode=a</code>), SSID <code>HolyStoneFPV_5G_50043d</code>. The MT7663
+is dual-band, so switching to 2.4 GHz works (needed for 2.4-only radios like ESP32-S3).</p>
+<table>
+<thead><tr><th>Scope</th><th>Where</th><th>Command (core steps)</th><th>Persistence</th></tr></thead>
+<tbody>
+<tr>
+  <td>Runtime</td>
+  <td><code>/tmp/hostapd.conf</code> (RAM)</td>
+  <td><code>sed -i 's/^hw_mode=.*/hw_mode=g/' ...; sed -i 's/^channel=.*/channel=6/' ...; killall hostapd; hostapd /tmp/hostapd_24.conf -B</code>, launched detached via <code>nohup setsid sh /tmp/switch.sh &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;</code></td>
+  <td>reverts on reboot — safest for testing, a battery pull undoes it</td>
+</tr>
+<tr>
+  <td>Persistent</td>
+  <td><code>/netPrivate/hostapd.conf</code> + <code>/netPrivate/A17Startup.sh</code> (mtd5)</td>
+  <td>edit <code>/netPrivate/hostapd.conf</code> (<code>channel=6</code>, <code>hw_mode=g</code>), keep a <code>.5g.bak</code>; boot hook sources it instead of <code>/oem/A17Startup.sh</code>; add a self-heal script that restores stock 5 GHz if <code>hostapd</code> doesn't come back within 120 s</td>
+  <td>survives reboot <strong>only after</strong> the NAND-commit step above — otherwise wiped on unclean power loss</td>
+</tr>
+</tbody>
+</table>
+<p><span class="badge conf-warn">🔶 gotcha</span> Killing/restarting <code>hostapd</code> drops the
+AP, which kills the adb-over-wifi shell that issued the command — the restart script must be
+launched detached (<code>nohup setsid ... &amp;</code>) so it survives the disconnect. Busybox here
+lacks <code>setsid -f</code> and a working <code>start-stop-daemon -S -b</code>.</p>
+
+<h2 id="filesystem-map">Filesystem map — quick reference</h2>
+<table>
+<thead><tr><th>Path</th><th>What</th><th>Persistence</th></tr></thead>
+<tbody>
+<tr><td><code>/img_trans/bin/</code></td><td><code>img_trans_app</code> (the bridge), <code>ProtocolDesc.json</code>, <code>DroneID.json</code>, <code>run.sh</code></td><td>rootfs (RO)</td></tr>
+<tr><td><strong><code>/netPrivate/</code></strong></td><td>persistent overrides: <code>DroneID.json</code>, <code>hostapd.conf</code>, <code>A17Startup.sh</code>, <code>wifi_switch.sh</code></td><td><strong>mtd5 (RW)</strong></td></tr>
+<tr><td><code>/tmp/hostapd.conf</code></td><td>live WiFi AP config</td><td>RAM (reverts on reboot)</td></tr>
+<tr><td><code>/tmp/messages</code></td><td>syslog output (<code>= /var/log/messages</code>)</td><td>RAM</td></tr>
+<tr><td><code>/oem/RkLunch.sh</code>, <code>/oem/A17Startup.sh</code></td><td>early init; sources <code>/netPrivate/A17Startup.sh</code> if present</td><td>rootfs (RO)</td></tr>
+<tr><td><code>/etc/wifi_switch.sh</code>, <code>/etc/hostapd.conf</code></td><td>builds live AP config; stock 5 GHz fallback</td><td>rootfs (RO)</td></tr>
+<tr><td><code>/dev/ttyS1</code></td><td>flight-MCU (PT-GPS-SYMA) UART — the one bridge to the FC</td><td>—</td></tr>
+<tr><td><code>/proc/mtd</code></td><td>flash partition map</td><td>—</td></tr>
+</tbody>
+</table>
+<p>Busybox present: <code>strings</code>, <code>iw</code>, <code>netstat</code>, <code>killall</code>,
+<code>pidof</code>, <code>nohup</code>, <code>setsid</code> (no <code>-f</code>). Missing:
+<code>tcpdump</code>, <code>strace</code>, <code>socat</code> — capture packets at the wire (phone
+PCAPdroid), not on-device.</p>
+
+<h2 id="see-also">See also</h2>
+<p>
+  The WiFi protocol this filesystem's <code>img_trans_app</code> bridge speaks:
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">wifi-protocol.html</a>.
+  Onboard sensors reached via <code>/dev/ttyS1</code> and I2C off this same SoC:
+  <a href="sensors.html" onclick="return hubNav('sensors.html', null)">sensors.html</a>.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/DEVICE_ACCESS.md" target="_blank">docs/DEVICE_ACCESS.md</a> §1 (two ways in), §2 (flash layout + NAND commit), §3 (filesystem map + busybox/log gotchas), §4a/§4b (runtime vs persistent WiFi switch), §5 (recovery/safety)
+</div>
+
+</body>
+</html>

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — Promiscuous Sniffer — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — Promiscuous Sniffer</h1>
+  <span class="crumbs">Tools &#9656; ESP32 Tools &#9656; Promiscuous Sniffer</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_promiscuous/esp32_nrf24_promiscuous.ino</code> — a general-purpose,
+  cross-platform nRF24 raw-packet catcher. This is the base capture tool the free-running
+  SPI decode work was built on; it is not tuned to the confirmed RC243 link parameters
+  (see <a href="rf-rc-link.html#link-parameters" onclick="return hubNav('rf-rc-link.html','link-parameters')">rf-rc-link.html</a>
+  for those) — it listens generically via the "short-address preamble match" trick so it
+  can hear packets regardless of the true on-air address.
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  Opens a reading pipe on a short (3-byte-wide) address — <code>0xAA</code> or <code>0x55</code>,
+  toggleable at runtime — with CRC and auto-ack both disabled, so the radio hardware accepts
+  any packet whose preamble/address bytes happen to match rather than filtering to one real
+  peer. Every received buffer is printed to serial in one of two formats (raw decimal bytes or
+  full bit-by-bit), with an optional heartbeat dot-printer so you can see the sketch is still
+  alive while waiting between packets. It also compiles for two AVR targets (Arduino
+  Mega2560, Arduino Uno/328P) via <code>#ifdef</code> branches, sharing one source file across
+  three boards.
+</p>
+
+<h2 id="hardware-wiring">Hardware &amp; wiring</h2>
+<table>
+<thead><tr><th>Target</th><th>CE</th><th>CSN</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>ESP32 (NodeMCU-32S, or "everything else" per the source's own comment)</td>
+    <td>GPIO4</td><td>GPIO5</td>
+    <td>SPI (SCK/MISO/MOSI) is left on the RF24 library's default VSPI pins (18/19/23) —
+    not re-mapped in this sketch.</td></tr>
+<tr><td>Arduino Mega2560</td><td>D49</td><td>D53</td><td><code>#if defined(__AVR_ATmega2560__)</code></td></tr>
+<tr><td>Arduino Uno / 328P</td><td>D9</td><td>D10</td><td><code>#elif defined(__AVR_ATmega328P__)</code></td></tr>
+</tbody>
+</table>
+<p>Radio: nRF24L01+ (or BK2425-compatible clone). 3.3V + decoupling cap, common GND, as with
+every other sketch in this inventory.</p>
+
+<h2 id="build-flash">Build / flash</h2>
+<ul>
+<li>Arduino IDE (or arduino-cli), board = ESP32 Dev Module / NodeMCU-32S for the ESP32 target
+  — or select the matching AVR board (Mega2560 / Uno) to build the AVR branch of the same file.</li>
+<li>Library: <code>RF24</code> (TMRh20/RF24, install via Library Manager) — the sketch
+  <code>#include</code>s <code>SPI.h</code>, <code>RF24.h</code>, and <code>printf.h</code>
+  (the last is part of the RF24 library, used for <code>myRF24.printDetails()</code>).</li>
+<li>No board-specific build flags beyond the standard ESP32 core; <code>ci.yml</code> in this
+  folder just requires <code>CONFIG_SOC_WIFI_SUPPORTED=y</code> or
+  <code>CONFIG_ESP_WIFI_REMOTE_ENABLED=y</code>, i.e. "any real ESP32 variant."</li>
+</ul>
+
+<h2 id="usage">Usage</h2>
+<p>Serial monitor at <span class="badge conf-good">✅ 115200 baud</span> (<code>Serial.begin(115200)</code>).
+On boot it prints the radio config dump (<code>printDetails()</code>) followed by:</p>
+<pre><code>OK.  s=start/stop  a=toggle addr  p=print mode  h=heartbeat</code></pre>
+<table>
+<thead><tr><th>Key</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>s</code></td><td>start/stop listening (toggles <code>isRunning</code>)</td></tr>
+<tr><td><code>a</code></td><td>toggle the reading-pipe address between <code>0xAA</code> and <code>0x55</code></td></tr>
+<tr><td><code>p</code></td><td>cycle print mode: BYTES &#8594; BITS &#8594; (wraps back to BYTES).
+  <span class="badge conf-warn">🔶 as-read</span> a third mode, <code>PRINT_MODE_COUNT</code>, is
+  defined and reachable via repeated <code>p</code> presses, but the <code>switch</code> in
+  <code>loop()</code> has no <code>case</code> for it — in that mode nothing gets printed at all.
+  This looks unfinished, not a hidden feature; don't expect count output from it as-is.</td></tr>
+<tr><td><code>h</code></td><td>toggle the heartbeat idle-indicator: while waiting (up to 1000ms)
+  for a packet, prints <code>.</code> per poll and a newline every 10 dots</td></tr>
+<tr><td><code>b+</code> / <code>b-</code></td><td>grow/shrink the read buffer size (1–32 bytes,
+  starts at 16)</td></tr>
+</tbody>
+</table>
+<p><strong>Sample output</strong> (print mode BYTES, buffer size 16):</p>
+<pre><code>126   0   0   0   0  32   0   0   0   0   0   0   0   0   0 179</code></pre>
+<p>(BITS mode prints the same buffer as space-separated <code>0</code>/<code>1</code> digits,
+8 per byte.)</p>
+
+<h2 id="protocol-constants">Protocol constants baked into the code</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Default channel</td><td><code>60</code></td><td><span class="badge conf-good">✅ from source</span> — not the confirmed hop set; general scan starting point only</td></tr>
+<tr><td>Address width</td><td>3 bytes</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Reading-pipe addresses</td><td><code>0xAA</code> / <code>0x55</code> (toggle)</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>Data rate</td><td><code>RF24_1MBPS</code> (comment flags <code>RF24_250KBPS</code> as a possible alternate to try)</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+<tr><td>CRC / Auto-ack</td><td>disabled / disabled</td><td><span class="badge conf-good">✅ from source</span></td></tr>
+</tbody>
+</table>
+
+<div class="linkout">
+  Full detail: <a href="../../docs/RC_LINK_SNIFF.md" target="_blank">docs/RC_LINK_SNIFF.md</a>
+  (free-running SPI decode background this sketch supports).
+</div>
+
+<p>See also:
+<a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">ESP32 Tools index</a> &middot;
+<a href="rf-rc-link.html#arm-gate-state-machine" onclick="return hubNav('rf-rc-link.html','arm-gate-state-machine')">RF / RC-Link (BK2425)</a>
+for how this sketch's output fed the confirmed link parameters.</p>
+
+</body>
+</html>

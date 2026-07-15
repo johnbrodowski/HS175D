@@ -13,8 +13,17 @@
     <PackageReference Include="System.Management" Version="9.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.17" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" /> <!-- pin SQLite >=3.50.2, clears CVE-2025-6965/NU1903 -->
-    <PackageReference Include="LibVLCSharp.WinForms" Version="3.8.2" />
-    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.20" />
+    <!-- native libmpv-2.dll for the low-latency mpv RTSP engine (own P/Invoke wrapper in MpvClient.cs).
+         Replaced LibVLCSharp/VideoLAN.LibVLC.Windows — mpv tracks the live feed with far less delay. -->
+    <PackageReference Include="Endpne.LibMPV.Windows" Version="0.41.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Endpne.LibMPV.Windows.targets only copies files matching "libmpv.*" by default, which does
+         NOT match the actual runtime DLL "libmpv-2.dll". Override the include so the DLL is copied to
+         bin\...\libmpv\win-x64\ (and \win-arm64\); MpvClient's DllImportResolver loads the right arch. -->
+    <MpvWindowsX64IncludeFiles Include="libmpv-2.dll" />
+    <MpvWindowsArm64IncludeFiles Include="libmpv-2.dll" />
   </ItemGroup>
 
   <ItemGroup>

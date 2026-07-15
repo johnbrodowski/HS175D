@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Flight Controller / MM32 / SWD — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Flight Controller / MM32 / SWD</h1>
+  <span class="crumbs">Flight controller side ▸ Flight Controller / MM32 / SWD</span>
+</div>
+<p class="intro">
+  The MM32F103CBT6 flight MCU, what SWD can and can't reach on it, and the SRAM state-flag
+  candidates behind the RC-free hold. Assumes you've read the two-brains picture on
+  <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a> already —
+  this page goes one level deeper on the state machine and the flash-lock question.
+</p>
+
+<h2 id="connecting">Connecting via SWD</h2>
+<p>
+  Probe: a Raspberry Pi Pico flashed with <code>debugprobe</code>. Wiring:
+  <strong>GP2 → CLK, GP3 → DAT, GND → GND</strong>.
+</p>
+<pre><code>openocd -f interface/cmsis-dap.cfg -c "transport select swd" -c "reset_config none" \
+        -f target/stm32f1x.cfg -c "adapter speed 400" -c init -c halt \
+        -c "mdw 0x20000000 4" -c shutdown</code></pre>
+<p>
+  Expect <code>Cortex-M3 r2p1</code> / <code>DPIDR 0x2ba01477</code> and a clean SRAM word dump. Full
+  probe setup, firmware flashing, and wiring reference:
+  <a href="pi-pico.html#debug-probe" onclick="return hubNav('pi-pico.html','debug-probe')">Pi Pico — Debug Probe</a>.
+</p>
+
+<h2 id="flash-vs-sram">Flash is locked, SRAM isn't</h2>
+<p>
+  Internal flash (<code>0x08000000</code>) reads back scrambled/lossy (adjacent words identical,
+  e.g. <code>02ff02ff…</code>) — information is genuinely <em>lost</em>, not just permuted, and it's
+  clock-dependent (different garbage at 100 kHz vs 1 MHz, but deterministic within a session).
+  SRAM (<code>0x20000000</code>, 20 KB) is fully readable <strong>and writable</strong> over SWD
+  while the core runs — that's the entire basis for the hold technique below.
+</p>
+<p>
+  <span class="badge conf-good">✅ confirmed 2026-06-30</span> This is a real per-batch data-read
+  scrambler, not a measurement artifact: a controlled sweep (<code>docs/SWD_REREAD_PROCEDURE.md</code>)
+  re-read the same words at 25–500 kHz with SRAM held as a clean control — byte-identical garbage at
+  every speed rules out timing, and the SRAM control being clean at the same time rules out a bad
+  link/power. ST RDP byte reads <code>0xA5</code> (protection genuinely OFF) yet data still scrambles,
+  so it's a non-ST scrambler with no known option bit to clear. Instruction <em>fetch</em> is clean
+  (the drone runs), only data-bus reads (LDR copy-stub, debug-AHB) scramble — CPU ICode-alive /
+  DCode-dead. The one un-run test left is an exception/VTOR ICode-leak dump (L3) that sidesteps the
+  scrambled data path entirely; L1 (real MM32 part ID, <code>0x40007080</code> =
+  <code>0xcc888047</code>) is done, just not yet matched to an exact variant.
+</p>
+<p>Verdict: flash dump stays blocked → stay on the SRAM lever.</p>
+
+<h2 id="hold-technique">The hold technique (§5.1 in the playbook)</h2>
+<p>
+  Firmware reverts a one-shot SRAM write within ~0.3–1 s, so the only way to force a mode is a
+  continuous OpenOCD Tcl loop of <code>mwb</code> writes re-asserting the whole flag set every
+  ~20 ms while the core keeps running (no halt). Detach any SWD watch/poll first — a second debug
+  session (e.g. a <code>cat</code>-based watch) halting the core mid-test was one of the three
+  systemic confounds that poisoned early results.
+</p>
+<pre><code>proc hold_optical {} {
+  while {1} {
+    mwb 0x20000230 0x01   ;# mode enum -> optical (load-bearing)
+    ... rest of the validated byte set ...
+    sleep 20
+  }
+}</code></pre>
+<p>
+  With this loop running (RC off, GPS unplugged) plus WiFi throttle, motors spin and a pure
+  throttle-up takes off — no RC, no GPS, no takeoff command. Forcing any single discrete candidate
+  byte alone never triggers a cascade — this is a continuous <em>overpower</em> of firmware outputs,
+  not a clean input lever. <span class="badge conf-good">✅ demonstrated props-off</span>
+</p>
+
+<h2 id="arm-latch-candidates">State-flag candidates (arm/mode latch)</h2>
+<p>Three SRAM addresses have been proposed as the mode/arm signal at various points; only one is
+solid enough to be load-bearing in the hold set today.</p>
+<table>
+<thead><tr><th>Address</th><th>Meaning / observed values</th><th>Confidence</th><th>Role</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>0x20000230</code></td>
+  <td>Mode enum, <code>00</code> = GPS → <code>01</code> = optical. Isolated by diffing SRAM across
+  locked-GPS / unlocked-GPS / unlocked-optical states with a within-state noise filter; consistent
+  across boots.</td>
+  <td><span class="badge conf-good">✅ confirmed</span></td>
+  <td><strong>Load-bearing</strong> — the one byte actually named "the mode flag" in the hold loop.</td>
+</tr>
+<tr>
+  <td><code>0x20000bad</code></td>
+  <td>Originally read as a clean flight-state counter (<code>00</code>=RC off → <code>02</code>=RC on
+  → <code>04</code>=armed). A later boot showed <code>01→02</code> instead — per-boot variance means
+  it's <strong>not</strong> a reliable enum, though it's still written as part of the hold set.</td>
+  <td><span class="badge conf-warn">🔶 fuzzy — per-boot drift</span></td>
+  <td>Correlated / held-as-part-of-set, not trusted as a clean input lever.
+  <span class="badge act-red">🔴 open — see ATTENTION.md A4</span></td>
+</tr>
+<tr>
+  <td><code>0x2000021C</code></td>
+  <td>Logged as a clean <code>0→1</code> arm latch, fired on the throttle-down gesture
+  (<code>dumps/control_map_2026-07-01.txt</code> line 9) — crisper than <code>0xbad</code>'s fuzzy
+  counter, but never made it into the README's <code>hold_optical</code> set or RESUME.md.</td>
+  <td><span class="badge conf-warn">🔶 un-promoted candidate</span></td>
+  <td>Not yet cross-checked across boots or added to the hold set.
+  <span class="badge act-red">🔴 open — see ATTENTION.md A4/F6</span></td>
+</tr>
+</tbody>
+</table>
+<p>
+  Other observed offsets from the same continuous delta-poll: the stick array at
+  <code>0x200001B8..0x1BF</code> (throttle = <code>0x200001BE</code>, confirmed µs values), a
+  takeoff motor-ramp float at <code>0x200001C8/0x1CC</code>, and several unlabeled button-pulse
+  addresses (<code>0x2000023C</code>, <code>0x2000043C</code>, <code>0x200004D4</code>,
+  <code>0x20000738</code>) still awaiting a targeted pinning pass. See
+  <code>dumps/control_map_2026-07-01.txt</code> for the full list.
+</p>
+
+<h2 id="staircase">The staircase (historical, RESUME.md)</h2>
+<p>
+  Earlier framing walked a boot-order "staircase" of states (RC-off → RC-on → armed → optical →
+  motors idling) and diffed each consecutive pair to isolate the minimal engage set — this is where
+  <code>0x20000bad</code> was first proposed as a counter and later demoted once the per-boot drift
+  showed up. Superseded by the direct three-state diff method in §6 of the README, but the captured
+  dumps (<code>baseline</code>, <code>rcon</code>, <code>armed</code>, <code>idling</code> pairs) are
+  still on disk for re-diffing.
+</p>
+
+<div class="linkout">
+  Full detail: <a href="../../RESUME.md" target="_blank">RESUME.md</a> (staircase findings,
+  <code>0x20000bad</code> caveat) &nbsp;·&nbsp;
+  <a href="../../README.md" target="_blank">README.md</a> §6/§6b (hold technique, full byte set) &nbsp;·&nbsp;
+  <a href="../../ATTENTION.md" target="_blank">ATTENTION.md</a> A4/F6 (flag-candidate open items) &nbsp;·&nbsp;
+  <a href="../../docs/SWD_REREAD_PROCEDURE.md" target="_blank">docs/SWD_REREAD_PROCEDURE.md</a>
+  (flash-lock decision matrix, L1–L3) &nbsp;·&nbsp;
+  <a href="../../docs/METHODS_PLAYBOOK.md" target="_blank">docs/METHODS_PLAYBOOK.md</a> §5.1
+  (flag-hold procedure)
+</div>
+
+<p>See also: <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link (BK2425)</a>
+for the alternate, cleaner arm path (RC-link impersonation) that doesn't rely on holding SRAM at all.</p>
+
+</body>
+</html>

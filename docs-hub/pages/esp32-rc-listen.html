@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 — RC Listen — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>ESP32 — RC Listen</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ ESP32 Tools ▸ RC Listen</span>
+</div>
+<p class="intro">
+  <code>esp32_nrf24_rc_listen/esp32_nrf24_rc_listen.ino</code> — the sketch that confirmed the RC's
+  live control-link address over the air. It parks an nRF24L01+ on the address decoded from the
+  MM32→BK2425 SPI tap (both possible byte orders at once) and hops across both the bind and control
+  channel sets, printing any payload it hears. This is a listen-only diagnostic, not the impersonator
+  — see <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link</a>
+  for how the confirmed address feeds the working impersonator (<code>esp32_nrf24_optical_tx</code>,
+  not covered by this page).
+</p>
+
+<h2 id="purpose">What it does</h2>
+<p>
+  The SPI capture off the RC's MM32→BK2425 bus (2026-07-03) showed the RC bind-broadcasting address
+  <code>A1 58 23 6D 2F</code> on channels 09/20/30/40, then streaming control traffic on hop set
+  19/29/39/49. Free-running SPI decode (no CS# framing) leaves the byte order ambiguous, so this
+  sketch opens <strong>two</strong> reading pipes simultaneously — one for the forward order, one
+  reversed — and cycles all 8 candidate channels (4 bind + 4 control) at a 120&nbsp;ms dwell per
+  channel. If real RC packets show up on either pipe, the address (and its correct byte order) is
+  confirmed. This is exactly the sketch that resolved the forward-vs-reversed ambiguity that had been
+  blocking impersonation. <span class="badge conf-good">✅ resolved</span>
+</p>
+
+<h2 id="hardware">Hardware &amp; wiring</h2>
+<table>
+<thead><tr><th>Signal</th><th>Pin</th></tr></thead>
+<tbody>
+<tr><td>Board</td><td>ESP32 (NodeMCU-32S), per header comment</td></tr>
+<tr><td>CE</td><td>GPIO4 <span class="badge conf-good">✅ from source</span> (<code>RF24 radio(4, 5)</code>)</td></tr>
+<tr><td>CSN</td><td>GPIO5</td></tr>
+<tr><td>SPI bus</td><td>VSPI (hardware default: SCK18 / MISO19 / MOSI23 — not re-pinned in code)</td></tr>
+<tr><td>Power</td><td>3V3 + decoupling cap across the nRF24 module, common GND</td></tr>
+</tbody>
+</table>
+
+<h2 id="build">Build / flash</h2>
+<ul>
+  <li>Arduino IDE board: <strong>ESP32 Dev Module</strong> (or NodeMCU-32S if using that board profile).</li>
+  <li>Libraries: <code>SPI.h</code> (bundled with the ESP32 core), <code>RF24.h</code> and
+    <code>printf.h</code> (TMRh20's <em>RF24</em> library — install "RF24 by TMRh20" via Library
+    Manager; <code>printf.h</code> ships inside that library and backs
+    <code>printf_begin()</code>/<code>radio.printDetails()</code>-style debug output).</li>
+  <li>No other project-local headers are included — this is a single self-contained <code>.ino</code>.</li>
+</ul>
+
+<h2 id="usage">Running it</h2>
+<p>Serial monitor at <strong>115200 baud</strong> (<code>Serial.begin(115200)</code>). No serial
+command interface exists in this sketch — it starts hopping and printing as soon as
+<code>setup()</code> completes; there is nothing to type.</p>
+<p>Startup banner:</p>
+<pre><code>RC LISTEN — addr A1 58 23 6D 2F (both byte orders), 8-ch scan, 1Mbps, CRC16, no-ACK
+DRONE ON + RC ON + move sticks. Watching for packets...</code></pre>
+<p>If the radio never responds on SPI, setup halts with:</p>
+<pre><code>radio NOT responding - check 3V3/cap/wiring</code></pre>
+<p>
+  Per-packet output only fires when the 10-byte payload <em>changes</em> from the last one seen —
+  so a single stick move or mode toggle stands out instead of being buried in a flood of identical
+  heartbeat frames. Changed bytes print inside <code>[brackets]</code>:
+</p>
+<pre><code>[    12]  7E  00  00  00  00  20 [40] 00  00  73   (b0 b1 b2 b3 b4 b5 CMD b7 b8 CK)</code></pre>
+<p>
+  The trailing comment column (<code>b0 b1 b2 b3 b4 b5 CMD b7 b8 CK</code>) is baked into the print
+  statement itself as a field-position legend, matching the payload layout documented on
+  <a href="rf-rc-link.html#link-parameters" onclick="return hubNav('rf-rc-link.html','link-parameters')">RF / RC-Link — Link parameters</a>.
+</p>
+
+<h2 id="protocol-constants">Protocol constants in this sketch</h2>
+<table>
+<thead><tr><th>Constant</th><th>Value</th><th></th></tr></thead>
+<tbody>
+<tr><td>Address (forward / on-air order)</td><td><code>A1 58 23 6D 2F</code></td><td rowspan="2"><span class="badge conf-good">✅ read from source</span></td></tr>
+<tr><td>Address (reversed / RF24-lib order)</td><td><code>2F 6D 23 58 A1</code></td></tr>
+<tr><td>Scanned channels</td><td><code>0x19, 0x29, 0x39, 0x49</code> (control hop) + <code>0x09, 0x20, 0x30, 0x40</code> (bind)</td><td></td></tr>
+<tr><td>Dwell time</td><td>120&nbsp;ms per channel</td><td></td></tr>
+<tr><td>Data rate</td><td>1&nbsp;Mbps</td><td></td></tr>
+<tr><td>CRC</td><td>16-bit</td><td></td></tr>
+<tr><td>Auto-ack</td><td>OFF</td><td></td></tr>
+<tr><td>Address width</td><td>5 bytes</td><td></td></tr>
+<tr><td>Payload size</td><td>10 bytes, dynamic payloads disabled</td><td></td></tr>
+</tbody>
+</table>
+
+<p>
+  <a href="esp32-tools.html" onclick="return hubNav('esp32-tools.html', null)">← back to ESP32 Tools</a>
+  &nbsp;·&nbsp;
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link (BK2425)</a>
+</p>
+
+</body>
+</html>
