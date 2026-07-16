@@ -34,6 +34,14 @@ namespace HS175D_MAUI
         string? _host;
         bool _reconnectingVideo;
 
+#if ANDROID
+        // Low-latency video engine (alexeyvasilyev/rtsp-client-android via RtspClientBinding/) -
+        // renders H.264 straight off MediaCodec with no read-ahead buffering, unlike LibVLC's
+        // ~1s-tuned-best-case pipeline. Created once in OnAppearing and inserted into RootGrid right
+        // after VideoView (see DronePage.xaml); PlayVideo below routes to whichever engine is live.
+        RtspVideoView? _rtspVideo;
+#endif
+
         public DronePage()
         {
             InitializeComponent();
@@ -134,6 +142,36 @@ namespace HS175D_MAUI
                     if (VideoView.Handler?.PlatformView is LibVLCSharp.Platforms.Android.VideoView androidVv)
                         androidVv.TriggerLayoutChangeListener();
                 };
+
+                _rtspVideo = new RtspVideoView { IsVisible = false };
+                _rtspVideo.Connecting += (s, e) =>
+                    MainThread.BeginInvokeOnMainThread(() => LblVideoStatus.Text = "Video: connecting...");
+                _rtspVideo.FirstFrameRendered += (s, e) =>
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        LblVideoStatus.Text = "Video: playing";
+                        BtnLowLat.IsEnabled = BtnCam.IsEnabled = true;
+                        MainActivity.ApplyImmersiveMode();
+                    });
+                _rtspVideo.Disconnected += (s, e) =>
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        LblVideoStatus.Text = "Video: stream ended";
+                        BtnLowLat.IsEnabled = BtnCam.IsEnabled = false;
+                        TriggerVideoReconnect();
+                    });
+                _rtspVideo.Failed += (s, message) =>
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        LblVideoStatus.Text = $"Video: ERROR {message}";
+                        BtnLowLat.IsEnabled = BtnCam.IsEnabled = false;
+                        TriggerVideoReconnect();
+                    });
+                _rtspVideo.FailedUnauthorized += (s, e) =>
+                    MainThread.BeginInvokeOnMainThread(() => LblVideoStatus.Text = "Video: auth failed");
+                // index 1 = right after VideoView (index 0) - same low z-order, still under every
+                // bar/panel/joystick/scrim declared later in DronePage.xaml.
+                RootGrid.Children.Insert(1, _rtspVideo);
 #endif
             }
         }
@@ -146,6 +184,9 @@ namespace HS175D_MAUI
                 _control.Disconnect();
                 _json.Disconnect();
                 _mediaPlayer?.Stop();
+#if ANDROID
+                _rtspVideo?.Stop();
+#endif
                 LblStatus.Text = "Disconnected";
                 LblVideoStatus.Text = "Video: -";
                 BtnConnect.Text = "Connect";
@@ -182,6 +223,16 @@ namespace HS175D_MAUI
 
         void PlayVideo(string host)
         {
+#if ANDROID
+            if (_rtspVideo != null)
+            {
+                VideoView.IsVisible = false;
+                _rtspVideo.IsVisible = true;
+                _rtspVideo.Play($"rtsp://{host}:19200/HYSymaH264VideoSMS", "hy_syma", "ls155633");
+                LblVideoStatus.Text = "Video: connecting...";
+                return;
+            }
+#endif
             var uri = new Uri("rtsp://" + string.Format(RtspPath, host));
             using var media = new Media(_libVLC!, uri);
             _mediaPlayer?.Play(media);
@@ -383,6 +434,9 @@ namespace HS175D_MAUI
             _control.Disconnect();
             _json.Disconnect();
             _mediaPlayer?.Stop();
+#if ANDROID
+            _rtspVideo?.Stop();
+#endif
         }
     }
 }

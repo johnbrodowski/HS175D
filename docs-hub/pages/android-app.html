@@ -25,6 +25,10 @@
 within the mono-repo, not part of the WinForms app's build. Multi-targets
 <code>net10.0-android</code>/<code>-ios</code>/<code>-maccatalyst</code>/<code>-windows</code>, but
 only Android has been built/tested so far. <span class="badge conf-good">✅ confirmed</span></p>
+<p><code>RtspClientBinding/</code>, also at the repo root (a <strong>sibling</strong> of
+<code>HS175D_MAUI/</code>, not nested inside it - see the <a href="#rtsp-binding-gotchas">RtspClientBinding
+gotchas</a> table for why nesting broke other-TFM builds), is the .NET-for-Android bindings project for
+the low-latency video engine; referenced from <code>HS175D_MAUI.csproj</code> only on the android TFM.</p>
 
 <h2 id="pages">Three pages, one purpose each</h2>
 <table>
@@ -40,38 +44,119 @@ only Android has been built/tested so far. <span class="badge conf-good">✅ con
 Network page, not as a Shell <code>TabBar</code> tab. See <a href="#surfaceview-gotchas">SurfaceView
 gotchas</a> for why.</p>
 
-<h2 id="video">Video: LibVLCSharp + RTSP</h2>
+<h2 id="video">Video: RtspSurfaceView (primary, Android) + LibVLCSharp (fallback/other platforms)</h2>
 <p>
-  <code>LibVLCSharp.MAUI</code> (NuGet <code>LibVLCSharp.MAUI</code> +
-  <code>VideoLAN.LibVLC.Android</code>), pointed at the same RTSP URL/credentials the WinForms app
-  uses: <code>rtsp://hy_syma:ls155633@&lt;ip&gt;:19200/HYSymaH264VideoSMS</code>, with
-  <code>--rtsp-tcp</code> forced since the drone's video is RTP interleaved over the RTSP TCP
-  connection, not separate UDP RTP. This is a deliberate step down from the WinForms app's mpv
-  engine (chosen for desktop latency) — LibVLCSharp is the pragmatic cross-platform starting point
-  for mobile; swap later if latency demands it. <span class="badge conf-warn">🔶 works, tuned but still ~1s behind mpv</span>
+  <strong>Primary engine (Android):</strong> <code>com.alexvas.rtsp.widget.RtspSurfaceView</code>
+  from <a href="https://github.com/alexeyvasilyev/rtsp-client-android" target="_blank">alexeyvasilyev/rtsp-client-android</a>
+  — renders H.264 straight off <code>MediaCodec</code> with no read-ahead buffering, the same class
+  of fix as the WinForms app's LibVLC→mpv swap, but for Android. Operator-confirmed on-device: dramatically
+  faster and smoother than the tuned LibVLC path below.
+  <span class="badge conf-good">✅ confirmed: fast, smooth, operator-verified 2026-07-15</span>
 </p>
 <p>
-  <strong>Low-latency tuning:</strong> LibVLC's defaults assume a jittery WAN and buffer well over a
-  second before showing a frame — pure added delay on this direct local link. Mirrors
-  <code>MpvClient.cs</code>'s low-latency recipe as closely as LibVLC's knobs allow:
-  <code>--network-caching=100</code>, <code>--clock-jitter=0</code>, <code>--clock-synchro=0</code>
-  (no audio track to sync to - the stream is video-only), <code>--no-audio</code>.
-  <span class="badge conf-good">✅ confirmed: ~1s end-to-end, down from ~2-3s untuned</span> Still
-  not at mpv/commercial-app "near real-time" level - LibVLC's general-purpose demux→decode→convert→
-  vout pipeline has stages mpv's low-latency profile skips entirely. Replacing the engine (e.g. a
-  Media3/ExoPlayer RTSP-extension binding, the closest Android equivalent of the desktop's LibVLC→mpv
-  swap) is the option if tighter latency is needed. <span class="badge act-yellow">🟡 open</span>
+  Wired in via <code>RtspClientBinding/</code> (a standalone .NET-for-Android bindings project, JitPack
+  coordinate <code>com.github.alexeyvasilyev:rtsp-client-android:5.6.5</code>) + <code>RtspVideoView.cs</code>
+  (shared cross-platform <code>View</code> wrapper) + <code>Platforms/Android/RtspVideoViewHandler.cs</code>
+  (the actual <code>ViewHandler</code> hosting the native <code>RtspSurfaceView</code>). Only wired for
+  Android — no handler is registered on iOS/macCatalyst/Windows, so <code>DronePage</code> falls back to
+  the LibVLC path there (untested on those platforms either way). The two engines share the same
+  connect/disconnect/reconnect flow in <code>DronePage.xaml.cs</code>'s <code>PlayVideo()</code>, which
+  picks whichever engine is live.
+</p>
+<h3 id="rtsp-binding-gotchas">RtspClientBinding integration gotchas (all fixed)</h3>
+<table>
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr>
+  <td>Maven download 401 Unauthorized from JitPack</td>
+  <td>Wrong artifact coordinate guess (<code>library-client-rtsp</code>, the Gradle module name)</td>
+  <td>JitPack's own <code>build.log</code> for the repo showed the actually-published coordinate is
+  the <strong>repo name</strong>, not the module name: <code>com.github.alexeyvasilyev:rtsp-client-android:5.6.5</code></td>
+</tr>
+<tr>
+  <td><code>XA4241</code>/<code>XA4242</code>: unsatisfied transitive Java deps (kotlin-stdlib,
+  androidx.annotation, androidx.camera.core, media3-exoplayer, jcodec)</td>
+  <td>.NET-for-Android's Maven binding support doesn't auto-bind transitive deps - each one needs
+  either a matching NuGet or its own <code>AndroidMavenLibrary</code> entry</td>
+  <td>Matched exact versions to existing Microsoft NuGets (<code>Xamarin.Kotlin.StdLib</code>,
+  <code>Xamarin.AndroidX.Annotation</code>, <code>Xamarin.AndroidX.Camera.Core</code>,
+  <code>Xamarin.AndroidX.Media3.ExoPlayer</code>) for everything except jcodec (next row)</td>
+</tr>
+<tr>
+  <td>Hundreds of C# compile errors in generated jcodec bindings (duplicate member/type names,
+  missing abstract overrides from generic erasure)</td>
+  <td>jcodec's Java API is a well-known binding-codegen minefield; not our library's fault, and
+  jcodec is only used by <code>RtspImageView</code>'s bitmap-frame path, which we never call
+  (our path is <code>RtspSurfaceView</code>/<code>MediaCodec</code>)</td>
+  <td><code>&lt;AndroidMavenLibrary Include="org.jcodec:jcodec" Version="0.2.5" Bind="false" /&gt;</code>
+  - packages the raw jar for the Java classpath without generating any C# bindings for it</td>
+</tr>
+<tr>
+  <td>1600+ compile errors when building the Windows target, all in generated jcodec/RTSP source</td>
+  <td><code>RtspClientBinding/</code> was originally nested inside <code>HS175D_MAUI/</code>'s own
+  directory tree - the app project's default <code>**/*.cs</code> compile glob only excludes
+  <em>its own</em> <code>bin</code>/<code>obj</code>, not a nested project's, so it silently vacuumed
+  up the binding project's generated Android-only sources into every TFM</td>
+  <td>Moved <code>RtspClientBinding/</code> to the repo root, a sibling of <code>HS175D_MAUI/</code>
+  rather than nested inside it</td>
+</tr>
+<tr>
+  <td><code>NETSDK1134</code>: "Building a solution with a specific RuntimeIdentifier is not
+  supported"</td>
+  <td>Adding a <code>ProjectReference</code> made the .NET SDK auto-generate an implicit
+  <code>HS175D_MAUI.slnx</code>, and <code>dotnet build</code> run without an explicit project file
+  now prefers that solution over the single <code>.csproj</code> - solution-level builds reject the
+  single-RID <code>-p:RuntimeIdentifier=android-arm</code> flag this project's fast per-device deploy
+  workflow depends on</td>
+  <td>Always pass <code>HS175D_MAUI.csproj</code> explicitly on the command line now
+  (<code>dotnet build HS175D_MAUI.csproj -f net10.0-android -p:RuntimeIdentifier=android-arm ...</code>),
+  not just the bare directory</td>
+</tr>
+<tr>
+  <td><code>CS0104</code>: <code>Uri</code> ambiguous between <code>Android.Net.Uri</code> and
+  <code>System.Uri</code></td>
+  <td><code>RtspVideoViewHandler.cs</code> has both in scope (one explicit, one via global usings)</td>
+  <td>Fully-qualified as <code>Android.Net.Uri.Parse(url)</code></td>
+</tr>
+<tr>
+  <td><code>AMM0000</code>: manifest merge failure, <code>minSdkVersion 21</code> vs a library
+  requiring 23+</td>
+  <td>rtsp-client-android requires API 24; the app's <code>SupportedOSPlatformVersion</code> was
+  still 21</td>
+  <td>Raised to 24.0 (test phone is API 27, well above)</td>
+</tr>
+<tr>
+  <td>D8/R8 dex error: <code>androidx/core/animation/AnimatorKt$addListener$1</code> "defined
+  multiple times" across <code>androidx.core.core.aar</code> and <code>androidx.core.core-ktx.aar</code></td>
+  <td>Classic AndroidX split-artifact version drift: newer <code>androidx.core:core</code> versions
+  merged the old separate <code>core-ktx</code> Kotlin-extension classes back in, so an old
+  <code>core-ktx</code> pulled transitively + a newer <code>core</code> pulled by another dependency
+  both ship the same generated class</td>
+  <td>Pinned both explicitly to the same version in <code>HS175D_MAUI.csproj</code>:
+  <code>Xamarin.AndroidX.Core</code> + <code>Xamarin.AndroidX.Core.Core.Ktx</code> (note the doubled
+  "Core" in the NuGet package id) at <code>1.19.0.1</code></td>
+</tr>
+</tbody>
+</table>
+<p>
+  <strong>LibVLCSharp fallback:</strong> <code>LibVLCSharp.MAUI</code> (NuGet <code>LibVLCSharp.MAUI</code> +
+  <code>VideoLAN.LibVLC.Android</code>), pointed at the same RTSP URL/credentials the WinForms app
+  uses: <code>rtsp://hy_syma:ls155633@&lt;ip&gt;:19200/HYSymaH264VideoSMS</code>, with
+  <code>--rtsp-tcp</code> forced. Still the only engine on iOS/macCatalyst/Windows (untested there),
+  and low-latency-tuned (<code>--network-caching=100</code>, <code>--clock-jitter=0</code>,
+  <code>--clock-synchro=0</code>, <code>--no-audio</code>) to mirror <code>MpvClient.cs</code>'s
+  recipe as closely as LibVLC's knobs allow — got it to ~1s end-to-end, still well behind the new
+  primary engine's MediaCodec-direct path. <span class="badge conf-good">✅ still works, now the fallback</span>
 </p>
 <p>
   <strong>Auto-reconnect:</strong> the RTSP video session reliably times out after ~30s-60s even
   though the UDP control link (gimbal etc.) stays healthy throughout - the classic signature of an
-  embedded RTSP server's session timeout (commonly 30-60s) not being kept alive by LibVLC's
-  <code>live555</code> client for this particular non-standard server. A fresh SETUP/PLAY always
-  recovers instantly, so <code>EncounteredError</code>/<code>EndReached</code> now automatically
+  embedded RTSP server's session timeout not being kept alive by the client for this particular
+  non-standard server. A fresh SETUP/PLAY always recovers instantly, so both engines automatically
   re-run just the video half (<code>PlayVideo</code>/<code>TriggerVideoReconnect</code> in
   <code>DronePage.xaml.cs</code>) rather than requiring the operator to notice and manually hit
   Disconnect/Connect. <span class="badge conf-good">✅ confirmed root cause</span>
-  <span class="badge act-yellow">🟡 fix deployed, not yet soak-tested</span>
+  <span class="badge act-yellow">🟡 fix deployed, not yet soak-tested on the new engine</span>
 </p>
 
 <h3 id="surfaceview-gotchas">Four SurfaceView gotchas (all fixed, all worth knowing if this breaks again)</h3>

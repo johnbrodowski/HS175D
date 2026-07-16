@@ -18,12 +18,18 @@
         </Style>
     </ContentPage.Resources>
 
-    <Grid BackgroundColor="Black">
+    <Grid x:Name="RootGrid" BackgroundColor="Black">
 
         <!-- video fills the entire page. No BackgroundColor on the VideoView itself - SurfaceView is
              a hole punched through the window for hardware compositing, an opaque background painted
              on it hides the video underneath. -->
         <lib:VideoView x:Name="VideoView" />
+
+        <!-- Android-only low-latency RTSP engine (RtspVideoView.cs) is inserted here in code-behind
+             (right after VideoView, same z-order) rather than declared here in XAML - it has no
+             Handler registered on iOS/macCatalyst/Windows (RtspClientBinding is Android-only), and
+             MAUI creates every Grid child's platform view eagerly regardless of IsVisible, so
+             declaring it directly in shared XAML would crash those targets at page-open time. -->
 
         <!-- optional electronic-horizon overlay, centred, toggled via the bottom bar -->
         <local:AttitudeIndicator x:Name="Horizon" IsVisible="False" HorizontalOptions="Center" VerticalOptions="Center" />
