@@ -39,16 +39,22 @@
     <Compile Remove="WiFiClientBasic\**" />
     <Compile Remove="archive\**" />
     <Compile Remove="aircard_dump\**" />
+    <Compile Remove="RtspClientBinding\**" />
+    <Compile Remove="HS175D_MAUI\**" />
     <EmbeddedResource Remove="docs\**" />
     <EmbeddedResource Remove="drone_protocol\**" />
     <EmbeddedResource Remove="WiFiClientBasic\**" />
     <EmbeddedResource Remove="archive\**" />
     <EmbeddedResource Remove="aircard_dump\**" />
+    <EmbeddedResource Remove="RtspClientBinding\**" />
+    <EmbeddedResource Remove="HS175D_MAUI\**" />
     <None Remove="docs\**" />
     <None Remove="drone_protocol\**" />
     <None Remove="WiFiClientBasic\**" />
     <None Remove="archive\**" />
     <None Remove="aircard_dump\**" />
+    <None Remove="RtspClientBinding\**" />
+    <None Remove="HS175D_MAUI\**" />
   </ItemGroup>
 
 </Project>

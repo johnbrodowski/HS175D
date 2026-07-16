@@ -31,6 +31,10 @@ namespace HS175D
         int _csi;                          // current CMD 75 csi_num (0/1/2) — camera source
         System.Windows.Forms.Timer? _flushTimer;   // latency watchdog (drop-to-live)
 
+        NpuDetector? _npu;
+        DetectionOverlay? _overlay;
+        System.Windows.Forms.Timer? _aiTimer;      // drives periodic NPU detection, independent of video framerate
+
         // The ONLY thing the ctor does is build the Designer controls, so this drops cleanly onto
         // Form1's surface and shows its buttons AT DESIGN TIME with zero side effects — no theming,
         // no mpv, no errors. All runtime wiring is deferred to SetIpProvider (below), which the
@@ -66,6 +70,13 @@ namespace HS175D
             _flushTimer = new System.Windows.Forms.Timer { Interval = 500 };
             _flushTimer.Tick += FlushWatchdog_Tick;
             _flushTimer.Start();
+
+            // NPU bounding-box detection — separate timer so its cadence never touches video playback.
+            _npu = new NpuDetector();
+            _overlay = new DetectionOverlay();
+            _aiTimer = new System.Windows.Forms.Timer { Interval = (int)(_aiInterval.Value * 1000) };
+            _aiTimer.Tick += AiTimer_Tick;
+            _videoHost.Resize += (s, e) => { if (_overlay != null && _overlay.Visible) _overlay.ShowOver(_videoHost); };
         }
 
         // Called once at RUNTIME by the host to supply the TCP-4646 JSON command sender (Form1.SendJson),
@@ -74,10 +85,48 @@ namespace HS175D
 
         // ── event handlers (wired in VideoPanel.Designer.cs) ─────────────────────────────
         void btnPlay_Click(object? sender, EventArgs e) => Play();
-        void btnStop_Click(object? sender, EventArgs e) { try { _mpv?.Stop(); SetStatus("stopped", Theme.Muted); } catch { } }
+        void btnStop_Click(object? sender, EventArgs e)
+        {
+            try { _mpv?.Stop(); SetStatus("stopped", Theme.Muted); } catch { }
+            _aiTimer?.Stop();
+            _overlay?.Hide();
+        }
         void btnSnap_Click(object? sender, EventArgs e) => Snapshot();
         void btnProbe_Click(object? sender, EventArgs e) => ProbeUdp1563();
         void scaleMode_Changed(object? sender, EventArgs e) => ApplyScaleMode();
+
+        // Toggle periodic NPU bounding-box detection on the live feed. Needs a live stream to make
+        // sense (there's nothing to overlay boxes on otherwise), so it hard-guards on _mpv being up,
+        // same pattern as btnLowLat_Click/btnCam_Click.
+        void chkAiDetect_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (_chkAiDetect.Checked)
+            {
+                if (_mpv == null) { _chkAiDetect.Checked = false; SetStatus("hit ▶ Play first — AI Detect needs a live stream", Theme.Warn); return; }
+                _overlay?.ShowOver(_videoHost);
+                _aiTimer?.Start();
+            }
+            else
+            {
+                _aiTimer?.Stop();
+                _overlay?.Hide();
+            }
+        }
+
+        void aiInterval_ValueChanged(object? sender, EventArgs e)
+        {
+            if (_aiTimer != null) _aiTimer.Interval = Math.Max(500, (int)(_aiInterval.Value * 1000));
+        }
+
+        // One detect cycle per tick — never overlaps (NpuDetector.Busy guards that), and never
+        // blocks the UI thread or the video: it's a fire-and-forget async cycle that only ever
+        // updates the overlay's box list when it finishes.
+        async void AiTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_mpv == null || _npu == null || _overlay == null || _npu.Busy) return;
+            var detections = await _npu.CaptureAndDetectAsync(_mpv, Ip());
+            _overlay.SetDetections(detections, _scaleMode.SelectedIndex == 1);
+        }
 
         // Toggle the camera between 2.7K@25 (default) and 2K_L@50 (low-latency) via CMD 127.
         // CMD 127 is ONLY safe while a stream is already live: the running session re-keyframes into the new
@@ -144,6 +193,7 @@ namespace HS175D
                 _mpv.Load(Url());
                 ApplyScaleMode();
                 SetStatus("playing " + Url(), Theme.Good);
+                if (_chkAiDetect.Checked) { _overlay?.ShowOver(_videoHost); _aiTimer?.Start(); }
             }
             catch (Exception ex)
             {
@@ -246,6 +296,11 @@ namespace HS175D
         {
             try { _flushTimer?.Stop(); _flushTimer?.Dispose(); } catch { }
             _flushTimer = null;
+            try { _aiTimer?.Stop(); _aiTimer?.Dispose(); } catch { }
+            _aiTimer = null;
+            try { _overlay?.Close(); _overlay?.Dispose(); } catch { }
+            _overlay = null;
+            _npu = null;
             try { _mpv?.Dispose(); } catch { }
             _mpv = null;
         }
