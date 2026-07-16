@@ -353,6 +353,51 @@ the toolchain + NPU driver path works, nothing more.</p>
   a time, with live kernel-log visibility and a full health check (including a manual video-stream
   spot-check) after every step.
 </p>
+<p>
+  <span class="badge conf-good">✅ confirmed, ruled out</span> <strong>Plugin theory tested and ruled
+  out.</strong> <code>rknn_server</code>'s <code>NNPluginManager</code> checks an env var,
+  <code>RKNN_SERVER_PLUGINS</code> (found via string extraction on the binary — no source needed), so the
+  ann/rknn plugins (<code>libann_plugin.so</code>, <code>librknn_plugin.so</code>) and their own missing
+  dependency (<code>libneuralnetworks.so</code>, same repo) could be supplied entirely from
+  <code>/tmp</code> without touching the read-only rootfs (confirmed <code>/</code> is
+  <code>squashfs (ro)</code> — <code>/usr/lib</code> is genuinely not writable, not just assumed).
+  Restarting <code>rknn_server</code> with the plugin dir set loaded clean with <strong>zero plugin
+  errors</strong> — real fix, but <strong>it wasn't the cause of the crash</strong>. The crash trace shows
+  <code>Comm: rknn_mobilenet_</code> — it's the <strong>client</strong> process
+  (<code>rknn_mobilenet_demo</code> → <code>librknn_api.so</code> → <code>librknn_runtime.so</code> →
+  OpenVX) segfaulting at essentially the same code location as the very first attempt,
+  <code>rknn_server</code> itself stays alive and healthy throughout. The plugin-loading path is
+  server-side and unrelated to this specific crash.
+</p>
+<p>
+  <span class="badge conf-good">✅ confirmed — root cause identified</span> <strong>Attached <code>gdbserver</code>
+  (from the same Bootlin toolchain that built the demo — matching ABI) and got a full symbolicated
+  backtrace</strong> by mirroring every shared library (including the real on-device
+  <code>libc-2.28.so</code>/etc, not toolchain-approximate copies) into a local
+  <code>solib-search-path</code>:
+</p>
+<pre>Thread 1 "rknn_mobilenet_" received signal SIGSEGV
+#0  vxCreateProgramWithBinary ()              in libOpenVX.so.1.2
+#1  vxnneGetSoftmaxAxis0ShaderExecutable ()   in libOpenVX.so.1.2</pre>
+<p>
+  Crashing instruction is <code>ldr r2, [r5]</code> with <code>r5 = 0</code> — a NULL-pointer dereference
+  — occurring immediately after calls to <code>gcSetHWCaps</code> and
+  <code>gcQueryShaderCompilerHwCfg</code>, while <code>vxCreateProgramWithBinary</code> is loading a
+  <strong>precompiled GPU/NPU shader binary</strong> for the model's softmax operation. This is inside
+  Rockchip/Verisilicon's closed-source <code>libOpenVX.so.1.2</code> — no source available to patch
+  directly — but the mechanism is now precise: something in the precompiled-shader lookup/validation path
+  returns NULL where a valid pointer is expected, plausibly a format/version mismatch between this generic
+  "puma" driver package and whatever toolchain produced the <code>.rknn</code> model file's embedded
+  shader binaries.
+</p>
+<p>
+  <span class="badge conf-bad">❓ next, untried</span> Two concrete next moves: (1) Vivante's galcore
+  stack has known debug environment variables (<code>VIV_VX_*</code> family) that can force runtime shader
+  compilation instead of using precompiled binaries — worth finding the right one before touching the
+  model. (2) Try the <code>linux-armhf-puma-mini</code> variant instead of the full one — its own README
+  note ("only support rknn models with precompiled mode") suggests it handles this exact precompiled-shader
+  path differently and might sidestep this specific bug.
+</p>
 
 </body>
 </html>
