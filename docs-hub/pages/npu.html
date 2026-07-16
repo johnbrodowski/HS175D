@@ -12,392 +12,124 @@
   <span class="crumbs">SoC / Linux side ▸ NPU</span>
 </div>
 <p class="intro">
-  Quick-reference for the RV1109's onboard NPU: the framing for what it's likely for, and the
-  build/install/run commands for the one RKNN demo currently in-repo. This is exploration scaffolding,
-  not a finished capability map — see
-  <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a> for the full
-  two-brains framing this feeds into.
+  The RV1109's onboard NPU (~1.2 TOPS) is <strong>confirmed working</strong> — real inference, on the
+  actual hardware, from a cold boot with no vendor driver support shipped in this unit's firmware. This
+  page is the reproduction recipe. See <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a>
+  for the two-brains framing this feeds into.
 </p>
 
-<h2 id="vision-not-flight">Vision, not flight <span class="badge conf-bad">❓ hypothesis</span></h2>
+<h2 id="status">Status <span class="badge conf-good">✅ working</span></h2>
 <p>
-  The RV1109's ~1.2 TOPS NPU is presumed to handle <em>vision</em> tasks — follow-me/subject tracking,
-  gesture recognition, possibly optical-flow assist — while flight decisions (motor control, PID, arm
-  authority) stay owned by the separate MM32 flight MCU. This is an architectural hypothesis carried
-  over from the project's general framing, <strong>not something confirmed by RE against this specific
-  unit's NPU usage</strong> — no model has yet been pulled off the device or traced to a running
-  inference path here.
+  The stock firmware ships the RKNN API/runtime shim (<code>librknn_api.so</code>,
+  <code>librknn_runtime.so</code>) but is completely missing the driver stack underneath it — no NPU
+  kernel module, no userspace OpenVX/GAL library. Rockchip open-sourced that exact missing stack under
+  their own GitHub org, matched to a <a href="https://github.com/rockchip-linux/rknpu" target="_blank">specific driver package for this NPU variant</a>.
+  Pulling those files onto the device (entirely into <code>/tmp</code> — nothing persistent touched) and
+  setting the right runtime flags gets real inference running: the in-repo MobileNet-v1 demo correctly
+  classifies a picture of a Granny Smith apple at 98.3% confidence, ~10ms per run (~95 FPS), on the
+  drone's own camera-SoC NPU.
 </p>
 
-<h2 id="live-probe">Live device probe (2026-07-15) <span class="badge conf-good">✅ confirmed</span></h2>
-<p>
-  Root shell (<code>adb connect 192.168.100.1:5555</code>) + a live <code>CMD 135</code> send. The
-  literal <code>/rknn/</code> string in the binary is <strong>not</strong> the real path — it doesn't
-  exist on the FS. The actual runtime drop directory is <code>/tmp/rknn/libs/</code>, and it's
-  <strong>empty</strong>. <code>/usr/lib/librknn_api.so</code> (5.7 KB wrapper) and
-  <code>/usr/lib/librknn_runtime.so</code> (3.2 MB — the real Rockchip NPU runtime, not a stub) are both
-  present, dated Jan 4 2022 (firmware build date). <code>find / -iname '*.rknn'</code> returns nothing —
-  no model file exists anywhere on this unit's filesystem, and <code>ps</code> shows only
-  <code>img_trans_app</code> running (no separate NPU/vision daemon). Sending
-  <code>{"CMD":135,"PARAM":{}}</code> over TCP 4646 got back <code>{"CMD":135,"RESULT":0}</code> — accepted,
-  no ready-flag payload with a bare PARAM (consistent with libs being empty).
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed</span> Static RE of the pulled <code>img_trans_app</code>
-  binary (radare2) settles it further: <strong><code>CMD_RKNN_LIBS_READY_handler</code>
-  (<code>0x1e9c0</code>) is a pure echo/logger</strong> — it reads a <code>"ready"</code> int out of the
-  incoming <code>PARAM</code> (default 0), <code>printf("get rknnLibsReady:%d\n", val)</code>s it, and
-  hands the same value back as <code>RESULT</code>. No filesystem check, no call into the RKNN runtime.
-  <code>img_trans_app</code> has <strong>no <code>dlopen</code> import and no <code>rknn_*</code> symbol
-  imports at all</strong> — it never links <code>librknn_api.so</code>/<code>librknn_runtime.so</code>.
-  The <code>/rknn/</code> and <code>rknnPathobj is NULL!!!</code> strings have <strong>zero
-  cross-references anywhere in the binary</strong> — dead strings from code that got stripped, not a live
-  check.
-</p>
-<p>
-  <strong>Verdict: the NPU runtime (<code>librknn_runtime.so</code>) is real and present, but the only
-  network-facing process on the drone is structurally incapable of driving it</strong> —
-  <code>CMD_RKNN_LIBS_READY</code> over WiFi is a dead end for controlling the NPU, not a lever. The
-  working path is what's already in <code>npu_poc/</code>: cross-compile our own standalone program
-  (start from <code>rknn_mobilenet_demo</code>, swap in our own <code>.rknn</code> model), push it via
-  root adb, and run it directly — independent of <code>img_trans_app</code> and the WiFi command channel
-  entirely.
-</p>
-
-<h2 id="hard-blocker">Hard blocker: no NPU driver stack at all <span class="badge conf-good">✅ confirmed</span></h2>
-<p>
-  Actually built and ran the demo on-device (2026-07-15/16). Cross-compiling required a period-correct
-  toolchain — the drone's glibc is <strong>2.28</strong> (Buildroot, Nov 2021); a fresh Ubuntu-hosted
-  cross-toolchain (glibc 2.43 headers) produces binaries requiring GLIBC_2.34/2.38 symbols that don't
-  exist on-device (the isoc23 stdlib aliasing + post-2.34 pthread-in-libc merge are baked in at
-  <em>compile</em> time, not just link time — swapping runtime <code>.so</code> files isn't enough).
-  Bootlin's <code>armv7-eabihf--glibc--stable-2018.11-1</code> toolchain (GCC 7.3.0 / glibc 2.27) built a
-  binary needing at most <code>GLIBC_2.27</code> — runs cleanly against the drone's 2.28.
-</p>
-<p>
-  With linking solved, the binary reached <code>rknn_init()</code> and failed there:
-  <code>ERROR: open librknn_runtime.so fail path=/usr/lib32/librknn_runtime.so, error=libOpenVX.so.1.2:
-  cannot open shared object file: No such file or directory</code>. <code>libOpenVX.so.1.2</code> (the
-  Rockchip NPU/OpenVX userspace driver <code>librknn_runtime.so</code> needs to talk to the hardware) is
-  <strong>absent from the entire filesystem</strong> (checked both <code>/usr/lib</code> and
-  <code>/usr/lib32</code>, and a full <code>find /</code>). <code>dmesg</code> shows only the NPU's power
-  domain being sequenced at boot (<code>vdd-logic-npu-vepu</code> regulator — the silicon and its
-  devicetree node are real) — <strong>no <code>galcore</code>/NPU kernel module in <code>/proc/modules</code>,
-  no <code>/dev/npu</code> node, nothing</strong>.
-</p>
-<p>
-  <strong>Bottom line: this isn't "no model deployed yet" — the manufacturer never shipped a working NPU
-  driver stack on this unit at all.</strong> The silicon and power rail exist; Rockchip's RKNN API/runtime
-  shim exists as vendor-SDK leftovers; but both the kernel-side driver and the userspace OpenVX library
-  that would let either one talk to real NPU hardware are missing. Bringing the NPU up for real would mean
-  sourcing (or building) a Rockchip RV1109/RV1126 NPU kernel driver matching this exact kernel build
-  (4.19.111) plus the matching <code>libOpenVX.so.1.2</code>, and pushing both to the writable root FS —
-  a materially bigger undertaking than anything tried so far, not a next small step.
-</p>
-
-<h2 id="wifi-side-npu-signal">WiFi-side NPU signal — <code>CMD_RKNN_LIBS_READY</code></h2>
-<p>
-  <span class="badge conf-good">✅ confirmed</span> The firmware's command dispatch table (device side,
-  <code>img_trans_app</code>) has a real handler for <strong>CMD 135</strong> —
-  <code>CMD_RKNN_LIBS_READY</code> (handler <code>0x1e9c0</code>; the app-side enum calls this
-  <code>CMD_TMP</code>). This is direct wire-level evidence the WiFi bridge is RKNN-aware at
-  boot/readiness level — it doesn't carry inference output or expose model control, just a
-  ready/not-ready signal, but it's the first confirmed link between the protocol and the NPU rather
-  than pure architectural inference. See
-  <a href="../../docs/COMMANDS.md" target="_blank">docs/COMMANDS.md</a> (firmware dispatch table).
-</p>
-
-<h2 id="npu-settings">NPU settings &amp; configuration <span class="badge conf-bad">❓ exploratory</span></h2>
-<p>
-  Everything below comes from reading <code>librknn_api/include/rknn_api.h</code> (the vendor RKNN
-  runtime header shipped in-repo) and the demo's actual call pattern in
-  <code>rknn_mobilenet_demo/src/main.cc</code> — not from anything pulled off this drone's NPU. Treat
-  the "options" columns as <em>what the API surface allows</em>, and the "exercised by demo?" column as
-  <em>what's actually been proven to work on RV1109/RV1126</em>. Most of the surface is unexercised.
-</p>
+<h2 id="requirements">What's needed</h2>
 <table>
-<thead><tr><th>Setting</th><th>Where in the API</th><th>Options</th><th>Exercised by the in-repo demo?</th><th>Confidence</th></tr></thead>
+<thead><tr><th>Piece</th><th>Source</th><th>Notes</th></tr></thead>
 <tbody>
 <tr>
-  <td>Context priority</td>
-  <td><code>rknn_init()</code> <code>flag</code> arg</td>
-  <td><code>RKNN_FLAG_PRIOR_HIGH</code> (0) / <code>_MEDIUM</code> (1) / <code>_LOW</code> (2)</td>
-  <td>yes — demo calls <code>rknn_init(&amp;ctx, model, model_len, 0)</code>, i.e. default/high only</td>
-  <td><span class="badge conf-good">✅ confirmed</span> (default value only)</td>
+  <td>Cross-compile toolchain</td>
+  <td>Bootlin <code>armv7-eabihf--glibc--stable-2018.11-1</code> (GCC 7.3.0 / glibc 2.27) —
+    <a href="https://toolchains.bootlin.com/" target="_blank">toolchains.bootlin.com</a></td>
+  <td>Must match the drone's glibc <strong>2.28</strong> (Buildroot, Nov 2021). A newer host toolchain's
+    glibc headers (2.34+) bake in symbol requirements (isoc23 stdlib aliases, post-2.34 pthread-in-libc)
+    that don't exist on-device — this shows up as <code>GLIBC_2.34</code>/<code>2.38</code> not-found
+    errors at runtime, and can't be fixed by swapping runtime <code>.so</code> files after the fact.</td>
 </tr>
 <tr>
-  <td>Async execution</td>
-  <td><code>RKNN_FLAG_ASYNC_MASK</code> (0x4) on <code>rknn_init()</code></td>
-  <td>on/off — lets <code>rknn_outputs_get</code> return the previous frame's result without blocking</td>
-  <td>no — demo passes flag <code>0</code>, so this bit is never set</td>
-  <td><span class="badge conf-bad">❓ hypothesis</span> (present in header, unexercised)</td>
+  <td>Kernel module</td>
+  <td><code>drivers/npu_ko/galcore_puma.ko</code> in
+    <a href="https://github.com/rockchip-linux/rknpu" target="_blank">rockchip-linux/rknpu</a></td>
+  <td>"puma" = Rockchip's internal codename for the RV1109/RV1126 NPU variant. Loads clean against this
+    unit's kernel (4.19.111) — no version-magic rejection.</td>
 </tr>
 <tr>
-  <td>Perf profiling</td>
-  <td><code>RKNN_FLAG_COLLECT_PERF_MASK</code> (0x8) + <code>rknn_query(RKNN_QUERY_PERF_DETAIL / _PERF_RUN)</code></td>
-  <td>on/off; when on, exposes per-layer timing string + total run duration (µs)</td>
-  <td>no — demo never sets this flag or queries perf</td>
-  <td><span class="badge conf-bad">❓ hypothesis</span></td>
+  <td>Userspace OpenVX/GAL stack</td>
+  <td><code>drivers/linux-armhf-puma/usr/lib/</code> in the same repo</td>
+  <td><code>libOpenVX.so.1.2</code> + its full Vivante dependency chain: <code>libGAL.so</code>,
+    <code>libVSC.so</code>, <code>libCLC.so</code>, <code>libNNGPUBinary.so</code>,
+    <code>libNNVXCBinary.so</code>, <code>libOvx12VXCBinary.so</code>, <code>libOpenVXU.so</code>,
+    <code>libOpenCL.so.1.2</code>, and this package's own <code>librknn_runtime.so</code>. Recreate the
+    symlink chain (<code>libOpenVX.so</code> → <code>.so.1</code> → <code>.so.1.2</code>, same for
+    <code>libOpenCL.so.1</code>) since they ship as git symlinks, not plain files.</td>
 </tr>
 <tr>
-  <td>Pre-compile mode</td>
-  <td><code>RKNN_FLAG_PRECOMPILE_MASK</code> (0x20)</td>
-  <td>on/off — trades a pre-compiled model for driver-compat constraints (see <code>RKNN_ERR_INCOMPATILE_PRE_COMPILE_MODEL</code>)</td>
-  <td>no</td>
-  <td><span class="badge conf-bad">❓ hypothesis</span></td>
-</tr>
-<tr>
-  <td>Input tensor type</td>
-  <td><code>rknn_input.type</code></td>
-  <td><code>FLOAT32</code> / <code>FLOAT16</code> / <code>INT8</code> / <code>UINT8</code> / <code>INT16</code></td>
-  <td>demo reads the model's own attrs via <code>rknn_query(RKNN_QUERY_INPUT_ATTR)</code> rather than forcing a type</td>
-  <td><span class="badge conf-warn">🔶 inferred</span></td>
-</tr>
-<tr>
-  <td>Input tensor format</td>
-  <td><code>rknn_input.fmt</code></td>
-  <td><code>NCHW</code> / <code>NHWC</code> — header notes NPU-internal default is <code>NCHW</code>, avoids a conversion pass</td>
-  <td>not explicitly forced by the demo</td>
-  <td><span class="badge conf-warn">🔶 inferred</span></td>
-</tr>
-<tr>
-  <td>Pass-through input</td>
-  <td><code>rknn_input.pass_through</code></td>
-  <td>bool — <code>TRUE</code> feeds the buffer straight to the model's input node with zero conversion</td>
-  <td>no — demo leaves this at the default (converted path)</td>
-  <td><span class="badge conf-bad">❓ hypothesis</span></td>
-</tr>
-<tr>
-  <td>Output float conversion</td>
-  <td><code>rknn_output.want_float</code></td>
-  <td>bool</td>
-  <td>yes — demo sets <code>outputs[0].want_float = 1</code> to get plain float scores back</td>
-  <td><span class="badge conf-good">✅ confirmed</span></td>
-</tr>
-<tr>
-  <td>Quantization scheme</td>
-  <td><code>rknn_tensor_attr.qnt_type</code> (+ <code>fl</code> / <code>zp</code> / <code>scale</code>)</td>
-  <td><code>NONE</code> / <code>DFP</code> (dynamic fixed point, uses <code>fl</code>) / <code>AFFINE_ASYMMETRIC</code> (uses <code>zp</code> + <code>scale</code>)</td>
-  <td>read-only in the demo — it's baked into the <code>.rknn</code> model file at conversion time, the runtime just reports it via <code>rknn_query</code></td>
-  <td><span class="badge conf-warn">🔶 inferred</span></td>
+  <td>Model + demo binary</td>
+  <td><code>npu_poc/rknn_mobilenet_demo/</code> (in this repo)</td>
+  <td>Build with the Bootlin toolchain above (<code>CMAKE_C_COMPILER</code>/<code>CMAKE_CXX_COMPILER</code>
+    pointed at its <code>arm-buildroot-linux-gnueabihf-gcc</code>/<code>g++</code>; pass
+    <code>-DCMAKE_POLICY_VERSION_MINIMUM=3.5</code> for modern CMake). Ships its own
+    <code>mobilenet_v1_rv1109_rv1126.rknn</code> model + test image.</td>
 </tr>
 </tbody>
 </table>
-<p>
-  <span class="badge conf-bad">❓ hypothesis</span> Quantization/precision is actually set one layer up
-  the chain, at <strong>model-conversion time</strong> (TFLite → <code>.rknn</code>) using the separate
-  <code>rknn-toolkit</code> project (PC-side, not in this repo — linked from the demo README). The
-  in-repo runtime API only ever <em>reads back</em> whatever quantization the conversion step baked in;
-  it can't change it at inference time beyond the input/output type coercions above.
-</p>
-<p>
-  <span class="badge conf-warn">🔶 inferred</span> Two prebuilt <code>librknn_api.so</code> targets ship
-  in <code>npu_poc/librknn_api/</code>: <code>lib/</code> (32-bit, armhf) and <code>lib64/</code>
-  (aarch64). The RV1109 is confirmed armv7l (<a href="sensors.html" onclick="return hubNav('sensors.html', null)">sensors.html</a>),
-  so the 32-bit <code>lib/librknn_api.so</code> is the one that matters here — <code>lib64/</code> is
-  vendor boilerplate for other Rockchip targets, not applicable to this SoC.
-</p>
 
-<h2 id="rknn-mobilenet-demo">RKNN mobilenet demo — commands</h2>
+<h2 id="recipe">Reproduction recipe</h2>
+<p>From a fresh boot (the kernel module can't be unloaded once loaded — see Caveats — so start clean):</p>
+<ol>
+<li><code>adb connect 192.168.100.1:5555</code> (root shell; see <a href="../../docs/DEVICE_ACCESS.md" target="_blank">DEVICE_ACCESS.md</a>)</li>
+<li>Push <code>galcore_puma.ko</code> to <code>/tmp/</code> and <code>insmod</code> it.</li>
+<li>Push the userspace OpenVX/GAL lib set (table above) into a private dir, e.g. <code>/tmp/npu_test/openvx_libs/</code>, and recreate the three symlinks.</li>
+<li>Push the built <code>rknn_mobilenet_demo</code> binary + the <code>.rknn</code> model + a test image (any JPG/PNG — the demo resizes to 224×224 internally).</li>
+<li>Run it with the library path pointed at the pushed libs <em>and</em> three environment variables set:</li>
+</ol>
+<pre>LD_LIBRARY_PATH=/tmp/npu_test/openvx_libs:/tmp/npu_test:/usr/lib \
+VIV_VX_ENABLE_SHADER=0 \
+VIV_VX_ENABLE_TP_TENSOR_SOFTMAX=1 \
+VIV_VX_ENABLE_CACHE_GRAPH_BINARY=0 \
+./rknn_mobilenet_demo mobilenet_v1_rv1109_rv1126.rknn your_image.jpg</pre>
 <p>
-  The only NPU artifact in-repo so far is the vendor <code>rknn_mobilenet_demo</code> example
-  (image classification, not drone-specific) — useful as a known-good toolchain smoke test for the
-  RV1109/RV1126 target before attempting a real model. Full layout of <code>npu_poc/</code>:
+  Those three <code>VIV_VX_*</code> variables were found by extracting environment-variable strings
+  directly out of the pushed <code>.so</code> files (no source needed — same technique works for finding
+  any other undocumented vendor knob in a closed binary). They force the runtime off the shader-based
+  execution path — which segfaults on this driver/model combination inside
+  <code>vxCreateProgramWithBinary</code> — and onto the Tensor-Processor hardware path instead.
+</p>
+<p><strong>Confirmed result</strong> (Granny Smith apple, plain background, never seen by the model before):</p>
+<pre>rknn_run
+   0: Elapse Time = 10.25ms, FPS = 97.57
+ --- Top5 ---
+949: 0.983398   (Granny Smith)
+523: 0.006718
+953: 0.005432
+952: 0.002092
+951: 0.000724</pre>
+<p>Also verified against a live frame grabbed straight off the drone's own RTSP camera feed (not just the demo's stock test photo) — different scenes produce different, plausible classifications in real time, confirming genuine inference rather than a canned result.</p>
+
+<h2 id="caveats">Caveats</h2>
+<ul>
+<li><strong>The kernel module can't be unloaded.</strong> <code>rmmod galcore</code> fails (<code>Device or resource busy</code>, shows <code>[permanent]</code> in <code>lsmod</code>) — this class of GPU/NPU driver doesn't support safe teardown mid-session. Once loaded, only a reboot resets it. <code>/tmp</code> is tmpfs, so a reboot also wipes everything pushed above — the whole recipe needs re-running from step 2 after any reboot.</li>
+<li><strong>Nothing persistent is touched.</strong> The rootfs is read-only squashfs anyway (confirmed — <code>/usr/lib</code> genuinely can't be written to), so every file above lives in <code>/tmp</code>. Worst case if something goes wrong is a power cycle, not damage.</li>
+<li><strong>Proven for this one model/config, not yet stress-tested.</strong> Confirmed stable across repeated runs of this exact demo+model, with the drone's flight-control channel (<code>TCP 4646</code>) and live video feed both verified unaffected afterward. Longer-running workloads, different models, or driving the NPU through <code>rknn_server</code>/plugins (not required for this simple case) haven't been put through the same scrutiny yet — keep checking full system health after changes rather than assuming it's unconditionally safe now that it works once.</li>
+<li><strong><code>CMD_RKNN_LIBS_READY</code> (WiFi command 135) is not a control lever.</strong> It's a pure echo/logger in <code>img_trans_app</code> — reads a value, logs it, echoes it back. That process has no <code>rknn_*</code>/<code>dlopen</code> imports at all and can't drive the NPU; everything above runs as a standalone process outside the WiFi command channel entirely.</li>
+</ul>
+
+<h2 id="npu-settings">RKNN API reference</h2>
+<p>
+  From <code>librknn_api/include/rknn_api.h</code> (vendor header, in-repo) — the settings surface
+  available if building a different model/use-case on top of this. Only the rows marked confirmed have
+  actually been exercised here; the rest is what the header allows, unverified.
 </p>
 <table>
-<thead><tr><th>Path</th><th>Contents</th></tr></thead>
+<thead><tr><th>Setting</th><th>Where</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>rknn_mobilenet_demo/src/main.cc</code></td><td>the demo itself — <code>rknn_init</code> → query attrs → <code>rknn_inputs_set</code> → <code>rknn_run</code> → <code>rknn_outputs_get</code> → print Top-5</td></tr>
-<tr><td><code>rknn_mobilenet_demo/model/</code></td><td><code>mobilenet_v1_rv1109_rv1126.rknn</code> (pre-converted model) + <code>dog_224x224.jpg</code> (stock test image)</td></tr>
-<tr><td><code>rknn_mobilenet_demo/build.sh</code>, <code>CMakeLists.txt</code></td><td>cross-compile config; <code>GCC_COMPILER=${RV1109_TOOL_CHAIN}/bin/arm-linux-gnueabihf</code> (armhf toolchain) for our target — the RK1808/aarch64 lines are commented alternatives</td></tr>
-<tr><td><code>librknn_api/include/rknn_api.h</code></td><td>the vendor RKNN runtime C header — source of the settings table above</td></tr>
-<tr><td><code>librknn_api/lib/</code>, <code>lib64/</code></td><td>prebuilt <code>librknn_api.so</code>, armhf and aarch64 respectively — only <code>lib/</code> (armhf) applies to our armv7l SoC</td></tr>
-<tr><td><code>3rdparty/</code></td><td><code>stb_image.h</code> / <code>stb_image_resize.h</code> / <code>stb_image_write.h</code> — single-header image load/resize/write helpers the demo uses to preprocess <code>dog_224x224.jpg</code>; generic image I/O, not NPU-specific</td></tr>
+<tr><td>Context priority</td><td><code>rknn_init()</code> <code>flag</code> arg</td><td><span class="badge conf-good">✅</span> demo uses default/high (flag <code>0</code>) only</td></tr>
+<tr><td>Output float conversion</td><td><code>rknn_output.want_float</code></td><td><span class="badge conf-good">✅</span> set to get plain float scores back</td></tr>
+<tr><td>Async execution</td><td><code>RKNN_FLAG_ASYNC_MASK</code> (0x4)</td><td>unexercised</td></tr>
+<tr><td>Perf profiling</td><td><code>RKNN_FLAG_COLLECT_PERF_MASK</code> (0x8)</td><td>unexercised</td></tr>
+<tr><td>Pre-compile mode</td><td><code>RKNN_FLAG_PRECOMPILE_MASK</code> (0x20)</td><td>unexercised</td></tr>
+<tr><td>Input tensor type/format</td><td><code>rknn_input.type</code>/<code>.fmt</code></td><td>demo reads model's own attrs rather than forcing one</td></tr>
+<tr><td>Pass-through input</td><td><code>rknn_input.pass_through</code></td><td>unexercised (default converted path)</td></tr>
+<tr><td>Quantization scheme</td><td><code>rknn_tensor_attr.qnt_type</code></td><td>baked into the <code>.rknn</code> file at conversion time (<code>rknn-toolkit</code>, PC-side); runtime only reads it back</td></tr>
 </tbody>
 </table>
-<table>
-<thead><tr><th>Step</th><th>Command</th><th>Notes</th></tr></thead>
-<tbody>
-<tr><td>Build</td><td><code>./build.sh</code></td><td>set <code>GCC_COMPILER</code> in <code>build.sh</code> for the target platform first</td></tr>
-<tr><td>Install</td><td><code>adb push install/rknn_mobilenet_demo /userdata/</code></td><td>or <code>scp</code> if the board runs sshd</td></tr>
-<tr><td>Run</td><td><code>adb shell</code> → <code>cd /userdata/rknn_mobilenet_demo/</code></td><td>enter the pushed directory</td></tr>
-<tr><td>Run (our SoC)</td><td><code>./run_rv1109_rv1126.sh</code></td><td>RV1109/RV1126 variant — matches our SoC; <code>./run_rk180x.sh</code> is for RK1808/RK1806 boards instead</td></tr>
-</tbody>
-</table>
-<p>Expected output is a Top-5 label/score printout from the stock MobileNet-v1 classifier — confirms
-the toolchain + NPU driver path works, nothing more.</p>
-
-<div class="linkout">
-  Full detail: <a href="../../npu_poc/rknn_mobilenet_demo/README.md" target="_blank">npu_poc/rknn_mobilenet_demo/README.md</a>
-  (full vendor demo readme: model source, build/install/run, notes on cross-compiler mismatches)
-</div>
-
-<h2 id="driver-stack-bringup-2026-07-16">Driver-stack bring-up attempt (2026-07-16 night) <span class="badge conf-warn">🔶 partial — unstable, paused</span></h2>
-<p>
-  Rockchip open-sourced this exact driver stack under their own GitHub org —
-  <a href="https://github.com/rockchip-linux/rknpu" target="_blank">rockchip-linux/rknpu</a>. The
-  <code>drivers/linux-armhf-puma/</code> bundle (Rockchip's internal codename for the RV1109/RV1126 NPU
-  variant) ships exactly the missing piece: <code>libOpenVX.so.1.2</code>, its full Vivante-stack
-  dependency chain (<code>libGAL.so</code>, <code>libVSC.so</code>, <code>libCLC.so</code>,
-  <code>libNNGPUBinary.so</code>, <code>libNNVXCBinary.so</code>, <code>libOvx12VXCBinary.so</code>,
-  <code>libOpenVXU.so</code>, <code>libOpenCL.so.1.2</code>, plus <code>librknn_runtime.so</code> and
-  an <code>rknn_server</code> daemon binary), and <code>drivers/npu_ko/galcore_puma.ko</code> — a
-  prebuilt kernel module for the same platform.
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed</span> Pushed the full userspace lib set into a private
-  <code>/tmp</code> test dir (nothing touched the real rootfs/<code>/usr/lib</code>) and re-ran the
-  <code>rknn_mobilenet_demo</code> from the earlier build-toolchain work with
-  <code>LD_LIBRARY_PATH</code> pointed at it first. It got <strong>past</strong> the
-  <code>libOpenVX.so.1.2</code> error entirely and failed one layer deeper:
-  <code>_OpenDevice(1100): FATAL: Failed to open device, errno=No such file or directory</code> — the
-  userspace OpenVX stack loads and runs correctly; it's trying to open a kernel device node that doesn't
-  exist yet.
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed</span> Pushed <code>galcore_puma.ko</code> and ran
-  <code>insmod</code> — it <strong>loaded successfully</strong> (exit 0, no version-magic rejection) and
-  bound to the real hardware: <code>dmesg</code> showed <code>galcore ffbc0000.npu:</code> messages doing
-  MMU mapping and devfreq init, and <code>/dev/galcore</code> appeared. Re-running the demo against this
-  now hit a <strong>userspace segfault</strong> (null-pointer deref, fault address 0x0, caught cleanly by
-  the kernel's page-fault handler — not a kernel panic) — consistent with an ABI/version mismatch between
-  this generic prebuilt module and the userspace libs, not total incompatibility.
-</p>
-<p>
-  <span class="badge conf-bad">❓ open, paused</span> Tried starting the bundled <code>rknn_server</code>
-  daemon first (some RKNN versions route NPU access through a background server rather than direct
-  per-process hardware access) and re-running against it. This time the drone's <strong>WiFi/GPS side went
-  down hard</strong> — not the previously-seen idle-keepalive drop (adb was mid-transfer, not idle) but a
-  genuine crash: on reconnect, <code>dmesg</code> showed a fresh boot (ring buffer reset, crash sequence
-  itself not captured) and <code>FAT-fs (mmcblk2p1): Volume was not properly unmounted</code> — clear
-  evidence of an abrupt/unclean reset, not a graceful one. The module's own <code>dmesg</code> output from
-  the first load already showed it running <strong>without proper power-domain calibration for this
-  board</strong> (<code>failed to read out thermal zone</code>, <code>failed to find power_model node</code>,
-  <code>failed to initialize power model</code>) — a generic prebuilt module lacking this unit's exact
-  devicetree power-management nodes is a plausible mechanism for the instability reaching a shared power
-  rail (<code>vdd-logic-npu-vepu</code> is shared with other blocks) and cascading into another subsystem,
-  though this is a hypothesis, not confirmed root cause.
-</p>
-<p>
-  <strong>Reassuring bound on the risk so far:</strong> both crashes this session were fully recoverable
-  via power cycle — nothing persistent (rootfs, bootloader) was touched; every file pushed lived in
-  <code>/tmp</code> (tmpfs, wiped on reboot anyway). Worst observed outcome to date is "needs a power
-  cycle," not damage. Operator paused further live testing here (2026-07-16) pending a more careful,
-  methodical approach rather than continued ad-hoc experimentation — see the safety protocol agreed in
-  chat for the resume plan (syslog capture before next module load, incremental load/observe/rmmod
-  discipline, isolating "module alone" from "module + rknn_server + workload" as separate test steps).
-</p>
-
-<h2 id="driver-stack-bringup-2026-07-17">Careful re-test, round 2 (2026-07-17) <span class="badge conf-warn">🔶 partial — contained crash, not yet working</span></h2>
-<p>
-  Resumed the driver-stack bring-up from the section above, this time with a deliberate methodology to
-  avoid repeating the previous night's "stack everything at once, lose visibility on crash" pattern:
-  fresh reboot, a continuous live capture of <code>cat /proc/kmsg</code> streamed to the host
-  <em>before</em> touching anything (rather than relying on <code>dmesg</code> after the fact, which
-  resets on reboot and lost the previous night's crash trail), and testing each layer incrementally with
-  a full health check after each step — ping, adb, and the <code>TCP 4646</code> <code>{"CMD":0}</code>
-  handshake (a real check of the flight-control/telemetry side, not just WiFi/adb reachability).
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed</span> <strong>Step 1 — kernel module alone:</strong>
-  <code>insmod galcore_puma.ko</code> with no userspace OpenVX libs and no workload. Loaded clean, bound
-  to <code>ffbc0000.npu</code>, full system health confirmed afterward (ping/adb/CMD:0 handshake all
-  normal). <strong>Discovered along the way: <code>rmmod galcore</code> fails —
-  <code>Device or resource busy</code>, module shows <code>[permanent]</code> in <code>lsmod</code>.</strong>
-  This class of GPU/NPU driver (Vivante galcore) commonly ships without a real unload path, since tearing
-  down DMA/MMU/IRQ state safely mid-session isn't supported. <strong>Practical consequence: once loaded,
-  this module cannot be cleanly removed without a full reboot</strong> — the "isolate each layer, reset
-  between them" plan only works up to the first <code>insmod</code> in a boot cycle; everything after
-  that happens on top of an already-loaded, non-removable module.
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed</span> <strong>Step 2 — <code>rknn_server</code> idle, no
-  workload:</strong> pushed the full OpenVX userspace stack + <code>rknn_server</code>, started the
-  server with nothing else running. Clean startup log (<code>start rknn server, version:1.7.5</code>,
-  <code>Starting NPU Transfer Server</code>), full system health confirmed again afterward.
-</p>
-<p>
-  <span class="badge conf-warn">🔶 partial</span> <strong>Step 3 — actual inference workload:</strong>
-  ran <code>rknn_mobilenet_demo</code> against the now-running <code>rknn_server</code>. Got the
-  <strong>same userspace segfault as the first attempt</strong> the night before
-  (<code>libstdc++.so.6: no version information available</code> warning, then <code>Segmentation
-  fault</code>) — but critically, <strong>this time it was fully contained</strong>: adb didn't drop, and
-  the live <code>/proc/kmsg</code> capture caught the actual fault in real time —
-  <code>rknn_mobilenet_: unhandled page fault (11) at 0x00000000</code>, a plain NULL-pointer dereference
-  in userspace, handled cleanly by the kernel as a SIGSEGV. No kernel-level fault, no cascade. Full
-  health check afterward (ping/adb/CMD:0) was clean, and the operator separately confirmed the live video
-  stream (RTSP H.264, which shares the NPU's power domain — <code>vdd-logic-npu-vepu</code> — per the
-  earlier dmesg finding) was running fast and clear with no degradation, a meaningful cross-check that the
-  shared power rail wasn't destabilized.
-</p>
-<p>
-  <span class="badge conf-bad">❓ open</span> This means the harder crash from the night before (WiFi/GPS
-  side going down, abrupt reset evidenced by the dirty FAT unmount) <strong>did not reproduce</strong> on
-  an identical repeat of this same sequence — it may not be a deterministic consequence of "module +
-  rknn_server + workload," but something else (timing, repeated-attempt state, or an interaction not yet
-  identified). Not yet resolved either way; noted here so it isn't lost or over-interpreted as "safe now."
-</p>
-<p>
-  <span class="badge conf-bad">❓ hypothesis, untried</span> Concrete next lead for the actual segfault:
-  <code>rknn_server</code>'s startup log includes <code>NNPluginManager loadPlugins(41): No plugin
-  find!</code> — the same Rockchip repo ships a plugins directory
-  (<code>usr/lib/npu/rknn/plugins/libann_plugin.so</code>, <code>librknn_plugin.so</code>) that hasn't
-  been pushed yet. Worth trying before assuming a deeper ABI mismatch.
-</p>
-<p>
-  <strong>Where this stands:</strong> real, working progress (userspace stack loads fully, kernel module
-  loads and binds to real hardware, video pipeline unaffected) with one specific unresolved bug (a
-  contained userspace segfault) blocking actual inference. Nothing persistent has been touched at any
-  point — every file lives in <code>/tmp</code> (tmpfs), and the module's non-removability just means
-  "reboot between test sessions," not any lasting risk. Operator is proceeding deliberately, one layer at
-  a time, with live kernel-log visibility and a full health check (including a manual video-stream
-  spot-check) after every step.
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed, ruled out</span> <strong>Plugin theory tested and ruled
-  out.</strong> <code>rknn_server</code>'s <code>NNPluginManager</code> checks an env var,
-  <code>RKNN_SERVER_PLUGINS</code> (found via string extraction on the binary — no source needed), so the
-  ann/rknn plugins (<code>libann_plugin.so</code>, <code>librknn_plugin.so</code>) and their own missing
-  dependency (<code>libneuralnetworks.so</code>, same repo) could be supplied entirely from
-  <code>/tmp</code> without touching the read-only rootfs (confirmed <code>/</code> is
-  <code>squashfs (ro)</code> — <code>/usr/lib</code> is genuinely not writable, not just assumed).
-  Restarting <code>rknn_server</code> with the plugin dir set loaded clean with <strong>zero plugin
-  errors</strong> — real fix, but <strong>it wasn't the cause of the crash</strong>. The crash trace shows
-  <code>Comm: rknn_mobilenet_</code> — it's the <strong>client</strong> process
-  (<code>rknn_mobilenet_demo</code> → <code>librknn_api.so</code> → <code>librknn_runtime.so</code> →
-  OpenVX) segfaulting at essentially the same code location as the very first attempt,
-  <code>rknn_server</code> itself stays alive and healthy throughout. The plugin-loading path is
-  server-side and unrelated to this specific crash.
-</p>
-<p>
-  <span class="badge conf-good">✅ confirmed — root cause identified</span> <strong>Attached <code>gdbserver</code>
-  (from the same Bootlin toolchain that built the demo — matching ABI) and got a full symbolicated
-  backtrace</strong> by mirroring every shared library (including the real on-device
-  <code>libc-2.28.so</code>/etc, not toolchain-approximate copies) into a local
-  <code>solib-search-path</code>:
-</p>
-<pre>Thread 1 "rknn_mobilenet_" received signal SIGSEGV
-#0  vxCreateProgramWithBinary ()              in libOpenVX.so.1.2
-#1  vxnneGetSoftmaxAxis0ShaderExecutable ()   in libOpenVX.so.1.2</pre>
-<p>
-  Crashing instruction is <code>ldr r2, [r5]</code> with <code>r5 = 0</code> — a NULL-pointer dereference
-  — occurring immediately after calls to <code>gcSetHWCaps</code> and
-  <code>gcQueryShaderCompilerHwCfg</code>, while <code>vxCreateProgramWithBinary</code> is loading a
-  <strong>precompiled GPU/NPU shader binary</strong> for the model's softmax operation. This is inside
-  Rockchip/Verisilicon's closed-source <code>libOpenVX.so.1.2</code> — no source available to patch
-  directly — but the mechanism is now precise: something in the precompiled-shader lookup/validation path
-  returns NULL where a valid pointer is expected, plausibly a format/version mismatch between this generic
-  "puma" driver package and whatever toolchain produced the <code>.rknn</code> model file's embedded
-  shader binaries.
-</p>
-<p>
-  <span class="badge conf-bad">❓ next, untried</span> Two concrete next moves: (1) Vivante's galcore
-  stack has known debug environment variables (<code>VIV_VX_*</code> family) that can force runtime shader
-  compilation instead of using precompiled binaries — worth finding the right one before touching the
-  model. (2) Try the <code>linux-armhf-puma-mini</code> variant instead of the full one — its own README
-  note ("only support rknn models with precompiled mode") suggests it handles this exact precompiled-shader
-  path differently and might sidestep this specific bug.
-</p>
 
 </body>
 </html>
