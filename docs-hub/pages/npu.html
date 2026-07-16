@@ -232,5 +232,127 @@ the toolchain + NPU driver path works, nothing more.</p>
   (full vendor demo readme: model source, build/install/run, notes on cross-compiler mismatches)
 </div>
 
+<h2 id="driver-stack-bringup-2026-07-16">Driver-stack bring-up attempt (2026-07-16 night) <span class="badge conf-warn">🔶 partial — unstable, paused</span></h2>
+<p>
+  Rockchip open-sourced this exact driver stack under their own GitHub org —
+  <a href="https://github.com/rockchip-linux/rknpu" target="_blank">rockchip-linux/rknpu</a>. The
+  <code>drivers/linux-armhf-puma/</code> bundle (Rockchip's internal codename for the RV1109/RV1126 NPU
+  variant) ships exactly the missing piece: <code>libOpenVX.so.1.2</code>, its full Vivante-stack
+  dependency chain (<code>libGAL.so</code>, <code>libVSC.so</code>, <code>libCLC.so</code>,
+  <code>libNNGPUBinary.so</code>, <code>libNNVXCBinary.so</code>, <code>libOvx12VXCBinary.so</code>,
+  <code>libOpenVXU.so</code>, <code>libOpenCL.so.1.2</code>, plus <code>librknn_runtime.so</code> and
+  an <code>rknn_server</code> daemon binary), and <code>drivers/npu_ko/galcore_puma.ko</code> — a
+  prebuilt kernel module for the same platform.
+</p>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Pushed the full userspace lib set into a private
+  <code>/tmp</code> test dir (nothing touched the real rootfs/<code>/usr/lib</code>) and re-ran the
+  <code>rknn_mobilenet_demo</code> from the earlier build-toolchain work with
+  <code>LD_LIBRARY_PATH</code> pointed at it first. It got <strong>past</strong> the
+  <code>libOpenVX.so.1.2</code> error entirely and failed one layer deeper:
+  <code>_OpenDevice(1100): FATAL: Failed to open device, errno=No such file or directory</code> — the
+  userspace OpenVX stack loads and runs correctly; it's trying to open a kernel device node that doesn't
+  exist yet.
+</p>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> Pushed <code>galcore_puma.ko</code> and ran
+  <code>insmod</code> — it <strong>loaded successfully</strong> (exit 0, no version-magic rejection) and
+  bound to the real hardware: <code>dmesg</code> showed <code>galcore ffbc0000.npu:</code> messages doing
+  MMU mapping and devfreq init, and <code>/dev/galcore</code> appeared. Re-running the demo against this
+  now hit a <strong>userspace segfault</strong> (null-pointer deref, fault address 0x0, caught cleanly by
+  the kernel's page-fault handler — not a kernel panic) — consistent with an ABI/version mismatch between
+  this generic prebuilt module and the userspace libs, not total incompatibility.
+</p>
+<p>
+  <span class="badge conf-bad">❓ open, paused</span> Tried starting the bundled <code>rknn_server</code>
+  daemon first (some RKNN versions route NPU access through a background server rather than direct
+  per-process hardware access) and re-running against it. This time the drone's <strong>WiFi/GPS side went
+  down hard</strong> — not the previously-seen idle-keepalive drop (adb was mid-transfer, not idle) but a
+  genuine crash: on reconnect, <code>dmesg</code> showed a fresh boot (ring buffer reset, crash sequence
+  itself not captured) and <code>FAT-fs (mmcblk2p1): Volume was not properly unmounted</code> — clear
+  evidence of an abrupt/unclean reset, not a graceful one. The module's own <code>dmesg</code> output from
+  the first load already showed it running <strong>without proper power-domain calibration for this
+  board</strong> (<code>failed to read out thermal zone</code>, <code>failed to find power_model node</code>,
+  <code>failed to initialize power model</code>) — a generic prebuilt module lacking this unit's exact
+  devicetree power-management nodes is a plausible mechanism for the instability reaching a shared power
+  rail (<code>vdd-logic-npu-vepu</code> is shared with other blocks) and cascading into another subsystem,
+  though this is a hypothesis, not confirmed root cause.
+</p>
+<p>
+  <strong>Reassuring bound on the risk so far:</strong> both crashes this session were fully recoverable
+  via power cycle — nothing persistent (rootfs, bootloader) was touched; every file pushed lived in
+  <code>/tmp</code> (tmpfs, wiped on reboot anyway). Worst observed outcome to date is "needs a power
+  cycle," not damage. Operator paused further live testing here (2026-07-16) pending a more careful,
+  methodical approach rather than continued ad-hoc experimentation — see the safety protocol agreed in
+  chat for the resume plan (syslog capture before next module load, incremental load/observe/rmmod
+  discipline, isolating "module alone" from "module + rknn_server + workload" as separate test steps).
+</p>
+
+<h2 id="driver-stack-bringup-2026-07-17">Careful re-test, round 2 (2026-07-17) <span class="badge conf-warn">🔶 partial — contained crash, not yet working</span></h2>
+<p>
+  Resumed the driver-stack bring-up from the section above, this time with a deliberate methodology to
+  avoid repeating the previous night's "stack everything at once, lose visibility on crash" pattern:
+  fresh reboot, a continuous live capture of <code>cat /proc/kmsg</code> streamed to the host
+  <em>before</em> touching anything (rather than relying on <code>dmesg</code> after the fact, which
+  resets on reboot and lost the previous night's crash trail), and testing each layer incrementally with
+  a full health check after each step — ping, adb, and the <code>TCP 4646</code> <code>{"CMD":0}</code>
+  handshake (a real check of the flight-control/telemetry side, not just WiFi/adb reachability).
+</p>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> <strong>Step 1 — kernel module alone:</strong>
+  <code>insmod galcore_puma.ko</code> with no userspace OpenVX libs and no workload. Loaded clean, bound
+  to <code>ffbc0000.npu</code>, full system health confirmed afterward (ping/adb/CMD:0 handshake all
+  normal). <strong>Discovered along the way: <code>rmmod galcore</code> fails —
+  <code>Device or resource busy</code>, module shows <code>[permanent]</code> in <code>lsmod</code>.</strong>
+  This class of GPU/NPU driver (Vivante galcore) commonly ships without a real unload path, since tearing
+  down DMA/MMU/IRQ state safely mid-session isn't supported. <strong>Practical consequence: once loaded,
+  this module cannot be cleanly removed without a full reboot</strong> — the "isolate each layer, reset
+  between them" plan only works up to the first <code>insmod</code> in a boot cycle; everything after
+  that happens on top of an already-loaded, non-removable module.
+</p>
+<p>
+  <span class="badge conf-good">✅ confirmed</span> <strong>Step 2 — <code>rknn_server</code> idle, no
+  workload:</strong> pushed the full OpenVX userspace stack + <code>rknn_server</code>, started the
+  server with nothing else running. Clean startup log (<code>start rknn server, version:1.7.5</code>,
+  <code>Starting NPU Transfer Server</code>), full system health confirmed again afterward.
+</p>
+<p>
+  <span class="badge conf-warn">🔶 partial</span> <strong>Step 3 — actual inference workload:</strong>
+  ran <code>rknn_mobilenet_demo</code> against the now-running <code>rknn_server</code>. Got the
+  <strong>same userspace segfault as the first attempt</strong> the night before
+  (<code>libstdc++.so.6: no version information available</code> warning, then <code>Segmentation
+  fault</code>) — but critically, <strong>this time it was fully contained</strong>: adb didn't drop, and
+  the live <code>/proc/kmsg</code> capture caught the actual fault in real time —
+  <code>rknn_mobilenet_: unhandled page fault (11) at 0x00000000</code>, a plain NULL-pointer dereference
+  in userspace, handled cleanly by the kernel as a SIGSEGV. No kernel-level fault, no cascade. Full
+  health check afterward (ping/adb/CMD:0) was clean, and the operator separately confirmed the live video
+  stream (RTSP H.264, which shares the NPU's power domain — <code>vdd-logic-npu-vepu</code> — per the
+  earlier dmesg finding) was running fast and clear with no degradation, a meaningful cross-check that the
+  shared power rail wasn't destabilized.
+</p>
+<p>
+  <span class="badge conf-bad">❓ open</span> This means the harder crash from the night before (WiFi/GPS
+  side going down, abrupt reset evidenced by the dirty FAT unmount) <strong>did not reproduce</strong> on
+  an identical repeat of this same sequence — it may not be a deterministic consequence of "module +
+  rknn_server + workload," but something else (timing, repeated-attempt state, or an interaction not yet
+  identified). Not yet resolved either way; noted here so it isn't lost or over-interpreted as "safe now."
+</p>
+<p>
+  <span class="badge conf-bad">❓ hypothesis, untried</span> Concrete next lead for the actual segfault:
+  <code>rknn_server</code>'s startup log includes <code>NNPluginManager loadPlugins(41): No plugin
+  find!</code> — the same Rockchip repo ships a plugins directory
+  (<code>usr/lib/npu/rknn/plugins/libann_plugin.so</code>, <code>librknn_plugin.so</code>) that hasn't
+  been pushed yet. Worth trying before assuming a deeper ABI mismatch.
+</p>
+<p>
+  <strong>Where this stands:</strong> real, working progress (userspace stack loads fully, kernel module
+  loads and binds to real hardware, video pipeline unaffected) with one specific unresolved bug (a
+  contained userspace segfault) blocking actual inference. Nothing persistent has been touched at any
+  point — every file lives in <code>/tmp</code> (tmpfs), and the module's non-removability just means
+  "reboot between test sessions," not any lasting risk. Operator is proceeding deliberately, one layer at
+  a time, with live kernel-log visibility and a full health check (including a manual video-stream
+  spot-check) after every step.
+</p>
+
 </body>
 </html>
