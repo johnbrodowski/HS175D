@@ -33,6 +33,7 @@ namespace HS175D
             _chkAiDetect = new CheckBox();
             _lblAiInterval = new Label();
             _aiInterval = new NumericUpDown();
+            btnStartNpu = new Button();
             _videoHost = new Panel();
             _tip = new ToolTip(components);
             _bar.SuspendLayout();
@@ -53,6 +54,7 @@ namespace HS175D
             _bar.Controls.Add(_chkAiDetect);
             _bar.Controls.Add(_lblAiInterval);
             _bar.Controls.Add(_aiInterval);
+            _bar.Controls.Add(btnStartNpu);
             _bar.Dock = DockStyle.Top;
             _bar.Name = "_bar";
             _bar.Size = new Size(448, 114);
@@ -160,6 +162,15 @@ namespace HS175D
             _aiInterval.Size = new Size(60, 23);
             _aiInterval.ValueChanged += aiInterval_ValueChanged;
             //
+            // btnStartNpu  (re-pushes + starts the on-device NPU stack — needed after every drone
+            // reboot/power-cycle, since it all lives in tmpfs and is wiped on power loss)
+            //
+            btnStartNpu.Location = new Point(316, 88);
+            btnStartNpu.Name = "btnStartNpu";
+            btnStartNpu.Size = new Size(124, 24);
+            btnStartNpu.Text = "⚙ Start NPU";
+            btnStartNpu.Click += btnStartNpu_Click;
+            //
             // _status
             //
             _status.AutoEllipsis = true;
@@ -188,6 +199,7 @@ namespace HS175D
             _tip.SetToolTip(btnCam, "Switch camera source (CMD 75 CSI_SWITCH). Cycles csi_num 0→1→2 — click while streaming until you get the front/main camera. The number shows the current csi_num sent.");
             _tip.SetToolTip(_chkAiDetect, "Periodically grab a frame, run it through the drone's on-device NPU object detector, and draw bounding boxes over the live video. The live feed itself is never delayed by this — only the boxes update on the interval below.");
             _tip.SetToolTip(_aiInterval, "Seconds between NPU detection cycles (0.5–10). Lower = fresher boxes but more load; the live video framerate is unaffected either way.");
+            _tip.SetToolTip(btnStartNpu, "Re-push and start the on-device NPU stack (kernel module, OpenVX libs, detector). Needed once after every drone reboot/power-cycle — it all lives in tmpfs and is wiped on power loss. Safe to click even if it's already running.");
             //
             // VideoPanel
             //
@@ -215,6 +227,7 @@ namespace HS175D
         private CheckBox _chkAiDetect;
         private Label _lblAiInterval;
         private NumericUpDown _aiInterval;
+        private Button btnStartNpu;
         private Panel _videoHost;
         private ToolTip _tip;
     }

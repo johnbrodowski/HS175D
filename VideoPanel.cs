@@ -118,6 +118,22 @@ namespace HS175D
             if (_aiTimer != null) _aiTimer.Interval = Math.Max(500, (int)(_aiInterval.Value * 1000));
         }
 
+        // Re-push and start the on-device NPU stack. Needed once after every drone reboot/power
+        // cycle since it all lives in tmpfs — see NpuBringup for the full sequence. Safe to click
+        // any time; it no-ops if the detector's already running.
+        async void btnStartNpu_Click(object? sender, EventArgs e)
+        {
+            btnStartNpu.Enabled = false;
+            try
+            {
+                // onStatus already reports the specific stage/failure reason as it goes — don't
+                // stomp that with a generic message; only add one on success.
+                bool ok = await NpuBringup.BringUpAsync(Ip(), msg => SetStatus(msg, Theme.Accent));
+                if (ok) SetStatus("NPU stack ready — check AI Detect to start", Theme.Good);
+            }
+            finally { btnStartNpu.Enabled = true; }
+        }
+
         // One detect cycle per tick — never overlaps (NpuDetector.Busy guards that), and never
         // blocks the UI thread or the video: it's a fire-and-forget async cycle that only ever
         // updates the overlay's box list when it finishes.
