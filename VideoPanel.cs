@@ -30,6 +30,12 @@ namespace HS175D
         bool _lowLat;                      // camera mode toggle: false = 2.7K@25 (default), true = 2K_L@50
         int _csi;                          // current CMD 75 csi_num (0/1/2) — camera source
         System.Windows.Forms.Timer? _flushTimer;   // latency watchdog (drop-to-live)
+        double _lastTimePos = double.NaN;          // stall watchdog: last seen playback position
+        long _lastTimePosChangeMs;                 // Environment.TickCount64 when it last moved
+        long _lastReconnectMs;                     // Environment.TickCount64 of the last (re)connect
+        bool _reconnecting;
+        long _proactiveReconnectMs = 60_000;       // configurable via _reconnectInterval; 60s confirmed the sweet spot in flight testing
+        const long StallToleranceMs = 4_000;       // backup: reconnect immediately if it stalls sooner
 
         NpuDetector? _npu;
         DetectionOverlay? _overlay;
@@ -118,6 +124,11 @@ namespace HS175D
             if (_aiTimer != null) _aiTimer.Interval = Math.Max(500, (int)(_aiInterval.Value * 1000));
         }
 
+        void reconnectInterval_ValueChanged(object? sender, EventArgs e)
+        {
+            _proactiveReconnectMs = (long)_reconnectInterval.Value * 1000;
+        }
+
         // Re-push and start the on-device NPU stack. Needed once after every drone reboot/power
         // cycle since it all lives in tmpfs — see NpuBringup for the full sequence. Safe to click
         // any time; it no-ops if the detector's already running.
@@ -177,7 +188,48 @@ namespace HS175D
         // feed near real-time after a network/decode hiccup. Toggled by the _chkFlush checkbox.
         void FlushWatchdog_Tick(object? sender, EventArgs e)
         {
-            if (_mpv == null || !_chkFlush.Checked) return;
+            if (_mpv == null) return;
+
+            // This drone's RTSP server (OnDemandRTSPServer) hard-caps sessions at ~60-70s
+            // regardless of activity — confirmed separately via a plain ffmpeg capture hitting
+            // the identical ~60-75s pattern. adb/AI-detect traffic keeps working fine through it,
+            // so it's just the RTSP session dying server-side, not the drone itself.
+            //
+            // For flying, a reactive "notice the freeze, then reconnect" isn't good enough — any
+            // visible stall at all is a real problem mid-flight. So reconnect PROACTIVELY on a
+            // timer comfortably under the observed cap, before the server ever tears the session
+            // down. The stall check below stays only as a backup in case something drops sooner
+            // than that for an unrelated reason (WiFi hiccup, etc.).
+            if (!_reconnecting)
+            {
+                long now = Environment.TickCount64;
+                bool dueForProactiveRefresh = now - _lastReconnectMs > _proactiveReconnectMs;
+                bool stalled = false;
+
+                double pos = _mpv.GetDouble("time-pos");
+                if (!double.IsNaN(pos))
+                {
+                    if (double.IsNaN(_lastTimePos) || Math.Abs(pos - _lastTimePos) > 0.01)
+                    {
+                        _lastTimePos = pos;
+                        _lastTimePosChangeMs = now;
+                    }
+                    else if (now - _lastTimePosChangeMs > StallToleranceMs)
+                    {
+                        stalled = true;
+                    }
+                }
+
+                if (dueForProactiveRefresh || stalled)
+                {
+                    _reconnecting = true;
+                    SetStatus(stalled ? "stream stalled — reconnecting..." : "refreshing RTSP session before it can time out...", Theme.Accent);
+                    Play();
+                    _reconnecting = false;
+                }
+            }
+
+            if (!_chkFlush.Checked) return;
             double buffered = _mpv.GetDouble("demuxer-cache-duration");   // seconds queued ahead of playback
             if (!double.IsNaN(buffered) && buffered > 0.5)
             {
@@ -210,6 +262,8 @@ namespace HS175D
                 ApplyScaleMode();
                 SetStatus("playing " + Url(), Theme.Good);
                 if (_chkAiDetect.Checked) { _overlay?.ShowOver(_videoHost); _aiTimer?.Start(); }
+                _lastReconnectMs = Environment.TickCount64;
+                _lastTimePos = double.NaN;
             }
             catch (Exception ex)
             {

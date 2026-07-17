@@ -34,6 +34,8 @@ namespace HS175D
             _lblAiInterval = new Label();
             _aiInterval = new NumericUpDown();
             btnStartNpu = new Button();
+            _lblReconnectInterval = new Label();
+            _reconnectInterval = new NumericUpDown();
             _videoHost = new Panel();
             _tip = new ToolTip(components);
             _bar.SuspendLayout();
@@ -55,9 +57,11 @@ namespace HS175D
             _bar.Controls.Add(_lblAiInterval);
             _bar.Controls.Add(_aiInterval);
             _bar.Controls.Add(btnStartNpu);
+            _bar.Controls.Add(_lblReconnectInterval);
+            _bar.Controls.Add(_reconnectInterval);
             _bar.Dock = DockStyle.Top;
             _bar.Name = "_bar";
-            _bar.Size = new Size(448, 114);
+            _bar.Size = new Size(448, 142);
             //
             // btnPlay
             //
@@ -171,6 +175,25 @@ namespace HS175D
             btnStartNpu.Text = "⚙ Start NPU";
             btnStartNpu.Click += btnStartNpu_Click;
             //
+            // _lblReconnectInterval
+            //
+            _lblReconnectInterval.AutoSize = true;
+            _lblReconnectInterval.Location = new Point(8, 122);
+            _lblReconnectInterval.Name = "_lblReconnectInterval";
+            _lblReconnectInterval.Size = new Size(140, 15);
+            _lblReconnectInterval.Text = "Video reconnect (s):";
+            //
+            // _reconnectInterval  (proactive RTSP reconnect — fires before the drone's own
+            // ~60-70s session cap so the video panel refreshes itself instead of freezing)
+            //
+            _reconnectInterval.Minimum = new decimal(new int[] { 15, 0, 0, 0 });
+            _reconnectInterval.Maximum = new decimal(new int[] { 120, 0, 0, 0 });
+            _reconnectInterval.Value = new decimal(new int[] { 60, 0, 0, 0 });   // sweet spot confirmed in flight testing — 65/70 still showed a delay
+            _reconnectInterval.Location = new Point(154, 119);
+            _reconnectInterval.Name = "_reconnectInterval";
+            _reconnectInterval.Size = new Size(60, 23);
+            _reconnectInterval.ValueChanged += reconnectInterval_ValueChanged;
+            //
             // _status
             //
             _status.AutoEllipsis = true;
@@ -200,6 +223,7 @@ namespace HS175D
             _tip.SetToolTip(_chkAiDetect, "Periodically grab a frame, run it through the drone's on-device NPU object detector, and draw bounding boxes over the live video. The live feed itself is never delayed by this — only the boxes update on the interval below.");
             _tip.SetToolTip(_aiInterval, "Seconds between NPU detection cycles (0.5–10). Lower = fresher boxes but more load; the live video framerate is unaffected either way.");
             _tip.SetToolTip(btnStartNpu, "Re-push and start the on-device NPU stack (kernel module, OpenVX libs, detector). Needed once after every drone reboot/power-cycle — it all lives in tmpfs and is wiped on power loss. Safe to click even if it's already running.");
+            _tip.SetToolTip(_reconnectInterval, "Seconds between proactive video reconnects. The drone's RTSP server hard-caps sessions at roughly 60-70s regardless of activity, so this refreshes the connection before that happens — set it comfortably under that, or a bit over it if you're relying on the reactive stall-catch as backup instead.");
             //
             // VideoPanel
             //
@@ -228,6 +252,8 @@ namespace HS175D
         private Label _lblAiInterval;
         private NumericUpDown _aiInterval;
         private Button btnStartNpu;
+        private Label _lblReconnectInterval;
+        private NumericUpDown _reconnectInterval;
         private Panel _videoHost;
         private ToolTip _tip;
     }

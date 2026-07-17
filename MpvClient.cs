@@ -70,7 +70,11 @@ namespace HS175D
             SetOption("vd-lavc-threads", "1");         // frame-threaded decode buffers frames; 1 = no reorder delay
             SetOption("vd-lavc-o", "flags=low_delay"); // tell the H.264/265 decoder to emit frames ASAP
             SetOption("swapchain-depth", "1");         // shortest GPU present queue (1) vs the default 3
-            SetOption("keep-open", "no");
+            // Hold the last decoded frame on screen instead of clearing to black when the current
+            // stream ends/errors (e.g. the RTSP session getting torn down) — makes our proactive
+            // reconnect (VideoPanel's FlushWatchdog_Tick) look like a brief freeze instead of a
+            // flash, since the old frame stays up until the new stream's first frame replaces it.
+            SetOption("keep-open", "yes");
             // Purely a render target: silence terminal, disable input/OSD.
             SetOption("terminal", "no");
             SetOption("osc", "no");

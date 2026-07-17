@@ -13,8 +13,10 @@
 </div>
 <p class="intro">
   The RV1109's onboard NPU (~1.2 TOPS) is <strong>confirmed working</strong> — real inference, on the
-  actual hardware, from a cold boot with no vendor driver support shipped in this unit's firmware. This
-  page is the reproduction recipe. See <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a>
+  actual hardware, from a cold boot with no vendor driver support shipped in this unit's firmware. What
+  started as a single classifier demo is now real-time multi-object detection with bounding boxes drawn
+  live over the camera feed inside the project's own C# desktop app — reconnect-proof, survives a drone
+  reboot with one click, and stable enough to fly with. See <a href="overview.html" onclick="return hubNav('overview.html', null)">Overview</a>
   for the two-brains framing this feeds into.
 </p>
 
@@ -30,53 +32,195 @@
   drone's own camera-SoC NPU.
 </p>
 
-<h2 id="requirements">What's needed</h2>
+<h2 id="what-exists">What already exists on the drone vs. what you have to acquire</h2>
+<p>
+  The single most important thing to get right before starting: know exactly which pieces are already
+  sitting on the device and which ones you're bringing over yourself. Get this wrong and you'll waste
+  time debugging a "missing" file that's actually there, or trusting a stock file that's actually a
+  useless stub.
+</p>
 <table>
-<thead><tr><th>Piece</th><th>Source</th><th>Notes</th></tr></thead>
+<thead><tr><th>Component</th><th>Stock on this firmware?</th><th>If not, where it comes from</th></tr></thead>
+<tbody>
+<tr><td><code>librknn_api.so</code>, <code>librknn_runtime.so</code></td><td><span class="badge conf-good">✅ yes</span> — <code>/usr/lib/</code></td><td>—</td></tr>
+<tr><td>NPU kernel module (<code>galcore</code>)</td><td><span class="badge conf-bad">❌ no</span></td><td>Acquire — <a href="#acquire-driver">below</a></td></tr>
+<tr><td>Userspace OpenVX/GAL stack (<code>libOpenVX.so.1.2</code> + deps)</td><td><span class="badge conf-bad">❌ no</span></td><td>Acquire — <a href="#acquire-driver">below</a></td></tr>
+<tr><td><code>rknn_server</code> + its plugins</td><td><span class="badge conf-bad">❌ no</span></td><td>Acquire — <a href="#acquire-driver">below</a></td></tr>
+<tr><td>Cross-compile toolchain (host-side)</td><td>n/a — host tool</td><td>Bootlin, see below</td></tr>
+<tr><td><code>rknn-toolkit</code> v1.7.5 (host-side, converts models)</td><td>n/a — host tool</td><td>GitHub release, see <a href="#model-conversion">Model conversion</a></td></tr>
+<tr><td><code>.rknn</code> model files</td><td><span class="badge conf-bad">❌ no</span></td><td>Convert yourself from public <code>.onnx</code> exports — <a href="#model-conversion">below</a></td></tr>
+<tr><td>Demo / persistent-loop binaries</td><td><span class="badge conf-bad">❌ no</span></td><td>Build yourself from <code>rknn_model_zoo</code> — <a href="#build-binaries">below</a></td></tr>
+</tbody>
+</table>
+
+<h2 id="acquire-driver">Acquiring the driver stack</h2>
+<p>
+  The stock firmware ships the RKNN API/runtime shim but is completely missing the driver stack
+  underneath it — no NPU kernel module, no userspace OpenVX/GAL library, no <code>rknn_server</code>.
+  Rockchip open-sourced the exact missing stack under their own GitHub org:
+  <a href="https://github.com/rockchip-linux/rknpu" target="_blank">rockchip-linux/rknpu</a>. Everything
+  below is a raw file in that repo — no build step, just download and push.
+</p>
+<table>
+<thead><tr><th>Piece</th><th>Path in the repo</th><th>Notes</th></tr></thead>
 <tbody>
 <tr>
-  <td>Cross-compile toolchain</td>
+  <td>Cross-compile toolchain (host-side, needed later for building demo binaries)</td>
   <td>Bootlin <code>armv7-eabihf--glibc--stable-2018.11-1</code> (GCC 7.3.0 / glibc 2.27) —
     <a href="https://toolchains.bootlin.com/" target="_blank">toolchains.bootlin.com</a></td>
   <td>Must match the drone's glibc <strong>2.28</strong> (Buildroot, Nov 2021). A newer host toolchain's
     glibc headers (2.34+) bake in symbol requirements (isoc23 stdlib aliases, post-2.34 pthread-in-libc)
-    that don't exist on-device — this shows up as <code>GLIBC_2.34</code>/<code>2.38</code> not-found
-    errors at runtime, and can't be fixed by swapping runtime <code>.so</code> files after the fact.</td>
+    that don't exist on-device — shows up as <code>GLIBC_2.34</code>/<code>2.38</code> not-found errors
+    at runtime, and can't be fixed by swapping runtime <code>.so</code> files after the fact.</td>
 </tr>
 <tr>
   <td>Kernel module</td>
-  <td><code>drivers/npu_ko/galcore_puma.ko</code> in
-    <a href="https://github.com/rockchip-linux/rknpu" target="_blank">rockchip-linux/rknpu</a></td>
+  <td><code>drivers/npu_ko/galcore_puma.ko</code></td>
   <td>"puma" = Rockchip's internal codename for the RV1109/RV1126 NPU variant. Loads clean against this
-    unit's kernel (4.19.111) — no version-magic rejection.</td>
+    unit's kernel (4.19.111) — no version-magic rejection. Once loaded it <strong>cannot be unloaded</strong>
+    (see Caveats) — always reboot to a clean state before reloading.</td>
 </tr>
 <tr>
-  <td>Userspace OpenVX/GAL stack</td>
-  <td><code>drivers/linux-armhf-puma/usr/lib/</code> in the same repo</td>
-  <td><code>libOpenVX.so.1.2</code> + its full Vivante dependency chain: <code>libGAL.so</code>,
-    <code>libVSC.so</code>, <code>libCLC.so</code>, <code>libNNGPUBinary.so</code>,
-    <code>libNNVXCBinary.so</code>, <code>libOvx12VXCBinary.so</code>, <code>libOpenVXU.so</code>,
-    <code>libOpenCL.so.1.2</code>, and this package's own <code>librknn_runtime.so</code>. Recreate the
-    symlink chain (<code>libOpenVX.so</code> → <code>.so.1</code> → <code>.so.1.2</code>, same for
-    <code>libOpenCL.so.1</code>) since they ship as git symlinks, not plain files.</td>
+  <td>Userspace OpenVX/GAL stack — <strong>"mini" variant (what's actually used in production)</strong></td>
+  <td><code>drivers/linux-armhf-puma-mini/usr/lib/</code></td>
+  <td><code>libArchModelSw.so</code>, <code>libGAL.so</code>, <code>libNNArchPerf.so</code>,
+    <code>libOpenVX.so</code>/<code>.so.1</code>/<code>.so.1.2</code>, <code>libOpenVXU.so</code>,
+    <code>libVSC_Lite.so</code>, <code>librknn_runtime.so</code>. The mini bundle swaps the full runtime
+    shader compiler for a much smaller <code>libVSC_Lite.so</code> and drops several GB-scale binaries
+    (<code>libNNVXCBinary.so</code> alone is 51MB in the full bundle) — ~5.3MB total vs. ~93MB for the
+    full set, and this device's RAM budget makes that difference matter. <code>libOpenVX.so</code> and
+    <code>libOpenVX.so.1</code> are git-LFS symlink placeholders (16 bytes) in a plain
+    <code>git clone</code>/raw-download — harmless, only <code>libOpenVX.so.1.2</code> (the real 2.4MB
+    file) is actually needed at runtime.</td>
 </tr>
 <tr>
-  <td>Model + demo binary</td>
-  <td><code>npu_poc/rknn_mobilenet_demo/</code> (in this repo)</td>
-  <td>Build with the Bootlin toolchain above (<code>CMAKE_C_COMPILER</code>/<code>CMAKE_CXX_COMPILER</code>
-    pointed at its <code>arm-buildroot-linux-gnueabihf-gcc</code>/<code>g++</code>; pass
-    <code>-DCMAKE_POLICY_VERSION_MINIMUM=3.5</code> for modern CMake). Ships its own
-    <code>mobilenet_v1_rv1109_rv1126.rknn</code> model + test image.</td>
+  <td><code>rknn_server</code> + its plugins</td>
+  <td><code>drivers/linux-armhf-puma/usr/bin/rknn_server</code> (note: <strong>full</strong> bundle path,
+    not mini — the mini bundle doesn't include the server binary or plugins) plus
+    <code>drivers/linux-armhf-puma/usr/lib/npu/rknn/plugins/{libann_plugin.so,librknn_plugin.so}</code>
+    and <code>drivers/linux-armhf-puma/usr/lib/libneuralnetworks.so</code></td>
+  <td>Not required for the single-shot classifier demo below, but <strong>required</strong> for the
+    detection/persistent-loop setup — <code>rknn_server</code> hosts the actual NPU transfer session,
+    and its plugin path is set via the <code>RKNN_SERVER_PLUGINS</code> env var (found the same way as
+    the <code>VIV_VX_*</code> vars below — grepping the binary's own strings for env-var names). Startup
+    logs a harmless <code>dlopen: libOpenVX.so.1: file too short</code> warning (that LFS-placeholder
+    file again) — ignore it, the real dependency resolves fine.</td>
 </tr>
 </tbody>
 </table>
 
-<h2 id="recipe">Reproduction recipe</h2>
-<p>From a fresh boot (the kernel module can't be unloaded once loaded — see Caveats — so start clean):</p>
+<h2 id="model-conversion">Model conversion, start to finish</h2>
+<p>
+  The stock firmware has zero <code>.rknn</code> model files. Converting a public ONNX export into one
+  needs the <strong>old</strong> <code>rknn-toolkit</code> (v1, not <code>rknn-toolkit2</code> — the
+  current toolkit2 releases dropped <code>rv1109</code>/<code>rv1126</code> as valid
+  <code>target_platform</code> values entirely, since Rockchip's moved on to newer chips). This needs
+  Python 3.8 specifically (the wheel is <code>cp38</code>-only) in an environment that's otherwise fairly
+  hostile to a 2021-era Python/ML dependency set. Full recipe, WSL/Ubuntu-flavored:
+</p>
+<ol>
+<li>Install Python 3.8 (a fresh Ubuntu release won't have it) — <code>sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt-get install python3.8 python3.8-venv</code></li>
+<li><code>python3.8 -m venv ~/rknn_env_v1 && source ~/rknn_env_v1/bin/activate</code></li>
+<li>Download the toolkit release tarball from <a href="https://github.com/rockchip-linux/rknn-toolkit/releases" target="_blank">rockchip-linux/rknn-toolkit</a> — use <strong>v1.7.5</strong> (matches the <code>rknn_server</code> version confirmed working above).</li>
+<li>Pre-install CPU-only PyTorch <em>first</em>, or pip will happily pull the full CUDA stack (~2.5GB — enough to fill a size-limited <code>/tmp</code> tmpfs and abort the whole install): <code>pip install torch==1.10.1+cpu --extra-index-url https://download.pytorch.org/whl/torch_stable.html</code></li>
+<li>Install the pinned dependency set — pip's own conflict-resolution error output reveals the exact full pin list if you guess wrong, but the confirmed set is: <code>numpy==1.19.5 protobuf==3.13.0 onnx==1.10.0</code> plus <code>tensorflow</code>, <code>mxnet</code>, <code>psutil</code>. Two host-environment gotchas:
+  <ul>
+    <li>Old <code>torch</code>/<code>onnxruntime</code> <code>.so</code> files need <code>patchelf --clear-execstack &lt;file&gt;</code> to load on a modern kernel (executable-stack ELF flag rejected otherwise).</li>
+    <li><code>ruamel.yaml</code>'s exact old pin doesn't build on a modern compiler/glibc from source — just let a newer prebuilt wheel satisfy the import; it works fine at runtime despite pip's version complaint.</li>
+  </ul>
+</li>
+<li>Install the toolkit wheel from the extracted tarball: <code>pip install --no-deps rknn_toolkit-1.7.5-cp38-cp38-linux_x86_64.whl</code> (<code>--no-deps</code> since the deps above are already satisfied manually — letting pip resolve them itself tends to silently drop packages when one pin in the batch fails to build).</li>
+<li>Grab a COCO calibration subset (a 20-image list, <code>coco_subset_20.txt</code> + the images it references, from the model_zoo repo's dataset area) and the conversion script (<code>convert.py</code>, bundled with the toolkit release / model_zoo examples) — both are just files, no special handling.</li>
+<li>Download the <code>.onnx</code> export for whichever model you want (all hosted at the same base URL, swap the filename):
+<pre>https://ftrg.zbox.filez.com/v2/delivery/data/95f00b0fc900458ba134f8b180b3f7a1/examples/&lt;family&gt;/&lt;model&gt;.onnx</pre>
+  e.g. <code>examples/yolov5/yolov5n.onnx</code>, <code>examples/yolov5/yolov5s.onnx</code>,
+  <code>examples/yolov8/yolov8n.onnx</code>, <code>examples/yolo11/yolo11n.onnx</code> — see
+  <a href="#model-comparison">Model comparison</a> for which ones actually run on this hardware.</li>
+<li>Convert: <code>python3 convert.py &lt;model&gt;.onnx rv1109 u8 &lt;model&gt;.rknn</code></li>
+</ol>
+
+<h2 id="build-binaries">Building the demo &amp; persistent-loop binaries</h2>
+<p>
+  Both the single-shot classifier demo and every YOLO detection binary come from the same repo,
+  <a href="https://github.com/airockchip/rknn_model_zoo" target="_blank">airockchip/rknn_model_zoo</a>
+  (a different, much larger repo than the driver-stack one above — don't confuse the two). It's large
+  enough that a full clone is wasteful; sparse-checkout just the pieces needed:
+</p>
+<pre>git clone --filter=blob:none --sparse https://github.com/airockchip/rknn_model_zoo
+cd rknn_model_zoo
+git sparse-checkout add examples/yolov5/cpp examples/yolov5/model utils 3rdparty</pre>
+<p>Then, with the Bootlin toolchain from above:</p>
+<pre>export GCC_COMPILER=~/toolchains/armv7-eabihf--glibc--stable-2018.11-1/bin/arm-linux
+bash build-linux.sh -t rv1109 -a armhf -d yolov5 -r 1</pre>
+<p>
+  <code>GCC_COMPILER</code> <strong>must</strong> be set before running <code>build-linux.sh</code> — the
+  script otherwise falls back to whatever <code>arm-linux-gnueabihf-*</code> it finds on <code>PATH</code>
+  (usually a much newer system cross-toolchain), silently producing a binary linked against a glibc newer
+  than the drone's, which fails at runtime with <code>GLIBC_2.34 not found</code> errors identical to the
+  host-toolchain mismatch described above. <code>-r 1</code> disables RGA (Rockchip's hardware image
+  scaler) so it falls back to CPU-based resize — avoids needing an RGA kernel driver whose presence on
+  this unit was never verified; note the RGA headers/lib are still linked unconditionally regardless of
+  this flag (it only gates code paths, not the build wiring), so <code>librga.so</code> still needs to be
+  present in the sparse checkout and pushed alongside the binary.
+</p>
+<p>
+  <strong>To build the persistent-loop variant</strong> (loads the model once, then polls for new frames
+  instead of exiting after one — see <a href="#reliability">Reliability fixes</a> for why this matters):
+  copy this repo's <code>main_loop.cc</code> (adapted per model family — the API shape
+  <code>init_&lt;model&gt;_model</code>/<code>inference_&lt;model&gt;_model</code>/<code>release_&lt;model&gt;_model</code>
+  is identical across <code>yolov5</code>/<code>yolov8</code>/<code>yolo11</code>, so it's a near-verbatim
+  copy per family) into the model's <code>cpp/</code> directory, then append a matching
+  <code>add_executable</code> block to that directory's <code>CMakeLists.txt</code> (mirror the existing
+  <code>rknn_&lt;model&gt;_demo</code> target — same source files except <code>main.cc</code> →
+  <code>main_loop.cc</code>) before rebuilding with the same <code>build-linux.sh</code> command.
+</p>
+
+<h2 id="full-bringup">Full on-device bring-up (current production sequence)</h2>
+<p>
+  Putting all of the above together — this is the exact sequence the app's own "⚙ Start NPU" button
+  (<code>NpuBringup.cs</code>) automates, spelled out as raw <code>adb</code> commands for reproducing
+  without the app. Everything lands in <code>/tmp</code> (tmpfs) — nothing here touches flash/rootfs, so
+  the worst case is always "needs a reboot," never damage. Run from a fresh boot.
+</p>
 <ol>
 <li><code>adb connect 192.168.100.1:5555</code> (root shell; see <a href="../../docs/DEVICE_ACCESS.md" target="_blank">DEVICE_ACCESS.md</a>)</li>
+<li><code>mkdir -p /tmp/npu/mini /tmp/npu/plugins /tmp/npu/yolov5/model</code></li>
+<li>Push <code>galcore_puma.ko</code>, the mini OpenVX lib set, <code>rknn_server</code> + its plugins, and the persistent-loop binary + <code>.rknn</code> model + labels file into those directories.</li>
+<li><code>chmod +x</code> the two pushed binaries (adb push doesn't preserve the executable bit).</li>
+<li><strong>Protect the camera/command process from the OOM killer</strong> before doing anything else: <code>echo -1000 &gt; /proc/$(pidof img_trans_app)/oom_score_adj</code> (see <a href="#reliability">Reliability fixes</a> for why).</li>
+<li><code>echo 1 &gt; /proc/sys/vm/drop_caches</code> — reclaims a few extra MB of headroom before loading anything.</li>
+<li><code>insmod /tmp/npu/galcore_puma.ko</code></li>
+<li>Start <code>rknn_server</code>:
+<pre>cd /tmp/npu/plugins && LD_LIBRARY_PATH=/tmp/npu/mini:/tmp/npu/plugins \
+RKNN_SERVER_PLUGINS=/tmp/npu/plugins nohup ./rknn_server > /tmp/npu/rknn_server.log 2>&1 & sleep 1</pre></li>
+<li>Verify via <code>ps</code> that it actually stayed running (see the backgrounding gotcha in <a href="#reliability">Reliability fixes</a>) — retry the launch once if not.</li>
+<li>Start the persistent detector:
+<pre>cd /tmp/npu/yolov5 && LD_LIBRARY_PATH=/tmp/npu/mini \
+VIV_VX_ENABLE_SHADER=0 VIV_VX_ENABLE_TP_TENSOR_SOFTMAX=1 VIV_VX_ENABLE_CACHE_GRAPH_BINARY=0 \
+nohup ./rknn_yolov5_loop model/yolov5s.rknn /tmp/npu/yolov5/live_in.jpg /tmp/npu/yolov5/live_out.jpg \
+  > /tmp/npu/loop_proc.log 2>&1 & sleep 1</pre></li>
+<li>Poll <code>/tmp/npu/loop_proc.log</code> for a line reading <code>READY</code> — model init takes
+  anywhere from 5s (<code>yolov5n</code>) to ~28s (<code>yolov5s</code> on a cold cache), so don't assume
+  failure too early; the app's own poll loop waits up to 60s before giving up.</li>
+</ol>
+<p>Once <code>READY</code> appears, push any JPEG to <code>live_in.jpg</code> (atomically — write to
+<code>live_in.jpg.tmp</code> then <code>mv</code> it into place, so the loop never reads a half-written
+file) and read back <code>live_out.jpg</code> (annotated image) or <code>live_out.txt</code> (plain
+<code>label x1 y1 x2 y2 confidence</code> lines, one per detection) a few hundred ms later.</p>
+
+<h2 id="classifier-recipe">Original single-shot classifier recipe (historical)</h2>
+<p>
+  The very first working recipe, kept for reference — simpler than the full sequence above (no
+  <code>rknn_server</code>, no persistent loop, no OOM protection needed since it's one-and-done), but
+  superseded by the sequence above for anything beyond a quick "does the driver stack work at all" check.
+  Uses the full (not mini) OpenVX bundle and the in-repo <code>npu_poc/rknn_mobilenet_demo/</code>
+  (built the same way as <a href="#build-binaries">above</a>, pointed at
+  <code>drivers/linux-armhf-puma/usr/lib/</code> instead of the mini variant — the mini bundle wasn't
+  identified as sufficient until the detection work later on).
+</p>
+<ol>
 <li>Push <code>galcore_puma.ko</code> to <code>/tmp/</code> and <code>insmod</code> it.</li>
-<li>Push the userspace OpenVX/GAL lib set (table above) into a private dir, e.g. <code>/tmp/npu_test/openvx_libs/</code>, and recreate the three symlinks.</li>
+<li>Push the full OpenVX/GAL lib set into a private dir, e.g. <code>/tmp/npu_test/openvx_libs/</code>, and recreate the symlink chain (<code>libOpenVX.so</code> → <code>.so.1</code> → <code>.so.1.2</code>, same for <code>libOpenCL.so.1</code>) since they ship as git symlinks, not plain files.</li>
 <li>Push the built <code>rknn_mobilenet_demo</code> binary + the <code>.rknn</code> model + a test image (any JPG/PNG — the demo resizes to 224×224 internally).</li>
 <li>Run it with the library path pointed at the pushed libs <em>and</em> three environment variables set:</li>
 </ol>
@@ -107,7 +251,7 @@ VIV_VX_ENABLE_CACHE_GRAPH_BINARY=0 \
 <ul>
 <li><strong>The kernel module can't be unloaded.</strong> <code>rmmod galcore</code> fails (<code>Device or resource busy</code>, shows <code>[permanent]</code> in <code>lsmod</code>) — this class of GPU/NPU driver doesn't support safe teardown mid-session. Once loaded, only a reboot resets it. <code>/tmp</code> is tmpfs, so a reboot also wipes everything pushed above — the whole recipe needs re-running from step 2 after any reboot.</li>
 <li><strong>Nothing persistent is touched.</strong> The rootfs is read-only squashfs anyway (confirmed — <code>/usr/lib</code> genuinely can't be written to), so every file above lives in <code>/tmp</code>. Worst case if something goes wrong is a power cycle, not damage.</li>
-<li><strong>Proven for this one model/config, not yet stress-tested.</strong> Confirmed stable across repeated runs of this exact demo+model, with the drone's flight-control channel (<code>TCP 4646</code>) and live video feed both verified unaffected afterward. Longer-running workloads, different models, or driving the NPU through <code>rknn_server</code>/plugins (not required for this simple case) haven't been put through the same scrutiny yet — keep checking full system health after changes rather than assuming it's unconditionally safe now that it works once.</li>
+<li><strong>Now stress-tested well beyond this original single-shot case.</strong> Confirmed stable across repeated runs of this exact demo+model, with the drone's flight-control channel (<code>TCP 4646</code>) and live video feed both verified unaffected afterward — and since then, extended to a persistent process running continuously through <code>rknn_server</code>, driven live for extended flight sessions with a proactive video-reconnect running alongside it (see <a href="#reliability">Reliability fixes</a>, <a href="#live-integration">Live integration</a>). Still worth checking full system health after any change rather than assuming it's unconditionally safe just because it's worked before.</li>
 <li><strong><code>CMD_RKNN_LIBS_READY</code> (WiFi command 135) is not a control lever.</strong> It's a pure echo/logger in <code>img_trans_app</code> — reads a value, logs it, echoes it back. That process has no <code>rknn_*</code>/<code>dlopen</code> imports at all and can't drive the NPU; everything above runs as a standalone process outside the WiFi command channel entirely.</li>
 </ul>
 
@@ -136,53 +280,26 @@ VIV_VX_ENABLE_CACHE_GRAPH_BINARY=0 \
   Extended past single-label classification to real multi-object detection with bounding boxes, using
   <a href="https://github.com/airockchip/rknn_model_zoo" target="_blank">airockchip/rknn_model_zoo</a>'s
   YOLOv5 example. Same underlying driver stack and <code>VIV_VX_*</code> env vars as the classifier above
-  — this is additive, not a different setup.
+  — this is additive, not a different setup. Model conversion and the C++ demo build are exactly the
+  general recipes in <a href="#model-conversion">Model conversion</a> and
+  <a href="#build-binaries">Building the demo binaries</a> above — nothing detection-specific about
+  either step. Model choice started at <code>yolov5n.onnx</code> (nano) — the first one that fit — and
+  was later upgraded to <code>yolov5s.onnx</code> once the real cause of the OOM crashes was found and
+  fixed (see <a href="#reliability">Reliability fixes</a>); see <a href="#model-comparison">Model
+  comparison</a> for the full picture of what else was tried.
 </p>
-<table>
-<thead><tr><th>Piece</th><th>Source</th><th>Notes</th></tr></thead>
-<tbody>
-<tr>
-  <td>Model conversion</td>
-  <td><code>rockchip-linux/rknn-toolkit</code> v1.7.5 (<strong>not</strong> <code>rknn-toolkit2</code>)</td>
-  <td>Current <code>rknn-toolkit2</code> releases dropped <code>rv1109</code>/<code>rv1126</code> as valid
-    <code>target_platform</code> values entirely (Rockchip moved on to newer chip variants). This older
-    chip needs the older v1 toolkit — matches the <code>rknn_server</code> version (1.7.5) already
-    confirmed on-device. Needs Python 3.8 specifically (wheel is <code>cp38</code>-only) and an old,
-    exactly-pinned dependency set (numpy==1.19.5, protobuf==3.13.0, onnx==1.10.0, etc. — pip's own conflict
-    output reveals the full pin list if guessing). Two host-environment gotchas hit along the way:
-    old <code>torch</code>/<code>onnxruntime</code> <code>.so</code> files need
-    <code>patchelf --clear-execstack</code> to run on a modern kernel (executable-stack ELF flag), and
-    <code>ruamel.yaml</code>'s exact old pin doesn't build on a modern compiler/glibc — a newer prebuilt
-    <code>ruamel.yaml</code> wheel works fine at runtime despite pip's version complaint.</td>
-</tr>
-<tr>
-  <td>C++ demo build</td>
-  <td><code>examples/yolov5/cpp</code> in the same model_zoo repo, via <code>build-linux.sh -t rv1109 -a armhf -d yolov5 -r 1</code></td>
-  <td>Needs <code>3rdparty/rknpu1</code> (the old-generation runtime — <code>rknpu2</code> is for newer
-    chips and incompatible), plus <code>3rdparty/librga</code>, <code>libsndfile</code>,
-    <code>jpeg_turbo</code>, <code>stb_image</code> — all bundled in-repo, added via
-    <code>git sparse-checkout add</code> as each missing header/lib surfaced. <code>-r 1</code>
-    (disable RGA) avoids needing the RGA kernel driver, whose presence on this unit was never verified —
-    note RGA's headers/lib are still linked unconditionally regardless of this flag (it only gates code
-    paths, not the build wiring), so <code>librga.so</code> still needs to be present and pushed.</td>
-</tr>
-<tr>
-  <td>Model used</td>
-  <td><code>yolov5n.onnx</code> (nano) — <strong>not</strong> <code>yolov5s_relu.onnx</code></td>
-  <td>See memory constraint below — this is the fix, not just a preference.</td>
-</tr>
-</tbody>
-</table>
 <p>
-  <span class="badge conf-bad">❓ important</span> <strong>This SoC only has 236MB total RAM</strong>
+  <span class="badge conf-good">✅ resolved</span> <strong>This SoC only has 236MB total RAM</strong>
   (confirmed via <code>free</code>), and the stock system (camera pipeline, WiFi, etc.) already uses
-  ~210MB of it at idle — roughly 25MB genuinely free at any given time. The larger <code>yolov5s_relu</code>
-  model got reliably <strong>OOM-killed</strong> (confirmed via <code>dmesg</code>:
-  <code>Out of memory: Kill process ... (rknn_yolov5_dem) score 72</code>) — this looked like a hang at
-  first (no output for a long time) but was actually the whole system thrashing under memory pressure, not
-  a stuck process. Switching to <code>yolov5n</code> (2.0MB <code>.rknn</code> vs 7.4MB) fixed it outright.
-  <strong>Any future model choice on this unit needs to respect this ~25MB headroom</strong> — this is the
-  binding constraint for this hardware, more so than compute.
+  most of it at idle — the genuinely free headroom is tight (roughly 15-70MB depending on what else is
+  running) and is the binding constraint on this hardware, more so than compute. The larger
+  <code>yolov5s_relu</code> model got reliably <strong>OOM-killed</strong> at first (confirmed via
+  <code>dmesg</code>: <code>Out of memory: Kill process ... (rknn_yolov5_dem) score 72</code>) — this
+  looked like a hang at first (no output for a long time) but was actually the whole system thrashing
+  under memory pressure, not a stuck process. Switching to <code>yolov5n</code> (2.0MB <code>.rknn</code>
+  vs 7.4MB) fixed it at the time. <strong>Later found the real fix</strong> (see next section) and
+  confirmed <code>yolov5s</code> also runs fine once applied — the model-size workaround wasn't actually
+  the necessary fix, just the first thing that happened to dodge the real problem.
 </p>
 <p><strong>Confirmed result</strong> (stock <code>bus.jpg</code> test image, unmodified):</p>
 <pre>model input num: 1, output num: 3
@@ -191,13 +308,168 @@ rknn_run
 person @ (209 251 285 502) 0.538
 person @ (109 249 198 512) 0.377</pre>
 <p>Visually verified against the written <code>out.png</code> — both bounding boxes correctly locate the two people in frame, no false positives.</p>
+
+<h2 id="reliability">Reliability fixes for a persistent, always-on detector <span class="badge conf-good">✅ resolved</span></h2>
 <p>
-  <span class="badge conf-warn">🔶 known side-effect</span> Running the detection model triggered the
-  same pre-existing <code>img_trans_app</code> crash signature documented before (WiFi/adb stay fully
-  alive, but the <code>TCP 4646</code> command channel and RTSP video both go down, unrecoverable without
-  a reboot) — this is a known weak point in that binary under memory pressure, not something specific to
-  or newly caused by the NPU work. Recovery is the same as always: power cycle.
+  Running the detector once per invocation (load model, run one image, exit) is fine for a demo but far
+  too slow for a live viewer — model init alone takes 5-28s depending on model size. The real fix was a
+  <strong>persistent process</strong> (<code>main_loop.cc</code>, built into a second binary alongside
+  the stock demo, e.g. <code>rknn_yolov5_loop</code>) that loads the model once and then polls a fixed
+  input path (<code>stat()</code> on mtime) for new frames, running inference in-place — this is what
+  actually made the "img_trans_app crashes under NPU load" problem show up in the first place, since a
+  resident process holds its memory continuously instead of releasing it after one shot.
 </p>
+<table>
+<thead><tr><th>Problem</th><th>Real cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>img_trans_app</code> (camera/command process) dies under memory pressure, taking WiFi
+    video/commands down with it (survives adb/ping, but <code>TCP 4646</code> and RTSP both go dark,
+    unrecoverable without reboot)</td>
+  <td>It's a prime OOM-kill target itself — its OOM score (81) was <em>higher</em> than our own test
+    process's (72) at the time, so the kernel picked it essentially at random under pressure</td>
+  <td><code>echo -1000 &gt; /proc/&lt;pid&gt;/oom_score_adj</code> right after each boot, before doing
+    anything NPU-related. Confirmed 4/4 clean runs afterward — the kernel sacrifices the (harmless,
+    retry-able) detector process instead every time memory gets tight.</td>
+</tr>
+<tr>
+  <td>Extra free-memory headroom needed before a detection run</td>
+  <td>Page cache/buffers accumulate and aren't reclaimed automatically under light pressure</td>
+  <td><code>echo 1 &gt; /proc/sys/vm/drop_caches</code> before each run — reclaimed ~14MB in testing,
+    enough to matter at this device's tight margins. Write-only (reads back "Permission denied" even
+    though the write itself works).</td>
+</tr>
+<tr>
+  <td>A backgrounded process (<code>nohup ... &amp;</code> as the last thing in an <code>adb shell</code>
+    command) occasionally never actually starts — the log file stays completely empty, not even the
+    dynamic linker's startup warnings</td>
+  <td>If the adb shell session has nothing left to do after backgrounding, it can tear itself (and the
+    just-spawned child) down before the child fully detaches from it</td>
+  <td>Append <code>&amp;&amp; sleep 1</code> (or just <code>&amp; sleep 1</code>) <em>inside the same
+    shell command</em>, after the <code>&amp;</code>, giving the child a moment to detach before the
+    session closes. Belt-and-suspenders: verify via <code>ps</code> afterward and retry once if it
+    didn't survive, rather than trusting the launch blindly.</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="model-comparison">Model comparison — how big a model actually fits <span class="badge conf-good">✅ tested</span></h2>
+<p>
+  With the reliability fixes above in place, went back and systematically tried bigger/newer models to
+  see what this hardware can actually sustain <em>as a persistent process</em> (the realistic case, not
+  a one-shot demo — see the caveat below on why that distinction matters a lot). All conversions used
+  <code>rockchip-linux/rknn-toolkit</code> v1.7.5 (Python 3.8), targeting <code>rv1109</code>; all demo
+  binaries built via <code>build-linux.sh -t rv1109 -a armhf -d &lt;name&gt; -r 1</code> against each
+  model family's <code>rknpu1</code> C++ implementation in
+  <a href="https://github.com/airockchip/rknn_model_zoo" target="_blank">airockchip/rknn_model_zoo</a>.
+</p>
+<table>
+<thead><tr><th>Model</th><th>.rknn size</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>yolov5n</td><td>2.0MB</td><td><span class="badge conf-good">✅ works</span></td></tr>
+<tr><td><strong>yolov5s</strong></td><td>7.4MB</td><td><span class="badge conf-good">✅ works — current default</span>, ~700-800ms/inference, best accuracy actually running on this unit</td></tr>
+<tr><td>yolov5m</td><td>21MB</td><td><span class="badge conf-bad">❌ OOM-killed</span> during model load itself (<code>score 202</code>, ~118MB total-vm) — a real hard ceiling, not a bug</td></tr>
+<tr><td>yolov8n</td><td>3.3MB</td><td><span class="badge conf-bad">❌ works but impractical</span> — see caveat below</td></tr>
+<tr><td>yolov8s</td><td>11.3MB</td><td><span class="badge conf-bad">❌ OOM-killed</span> (<code>score 189</code>, ~100MB total-vm)</td></tr>
+<tr><td>yolo11n</td><td>2.8MB</td><td><span class="badge conf-bad">❌ OOM-killed</span> (<code>score 188</code>, ~90MB total-vm) despite being the smallest file tested</td></tr>
+</tbody>
+</table>
+<p>
+  <span class="badge conf-bad">❓ important caveat</span> <strong>File size does not predict whether a
+  model fits</strong> — runtime (persistent, resident) memory footprint is what matters, and it doesn't
+  track file size cleanly across architectures. <code>yolov8n</code>'s one-shot demo looked
+  spectacular at first (4/4 correct detections, 77-84% confidence, better than <code>yolov5s</code>) —
+  but that test never printed timing, and a controlled re-run timed the same one-shot invocation
+  externally at <strong>48.2 seconds</strong> end-to-end. Under sustained/persistent-loop conditions
+  (the actual production case) it ran with only 13-14MB free (vs. <code>yolov5s</code>'s comfortable
+  54-68MB) and took ~2.7s per inference — both numbers pointing the same direction: <code>yolov8</code>'s
+  decoupled/multi-output head (9 output tensors vs. <code>yolov5</code>'s 3) doesn't map efficiently onto
+  this old NPU generation's (<code>rknpu1</code>/RV1109) driver, regardless of nominal model size. The
+  lesson: a quick single-shot demo with no timing output can hide a real problem — always test the
+  <em>actual</em> usage pattern (persistent/resident) before trusting a result, and always print/measure
+  timing rather than assume.
+</p>
+<p><strong>Conclusion: <code>yolov5s</code> remains the best real option on this hardware</strong> — newer
+architectures (v8, v10, 11) exist in the model zoo for this chip family but don't run efficiently on this
+particular old NPU generation, at least not at any size small enough to fit its memory budget.</p>
+
+<h2 id="live-integration">Live integration: bounding boxes in the app's own video feed <span class="badge conf-good">✅ working</span></h2>
+<p>
+  The NPU detector is now wired directly into the C# desktop app's <code>VideoPanel</code> (mpv-based
+  RTSP viewer), drawing real-time bounding boxes on top of the live feed — not a separate viewer, not a
+  static snapshot. Confirmed smooth even at a 1-second detection interval with no perceptible video delay.
+</p>
+<table>
+<thead><tr><th>Piece</th><th>File</th><th>Role</th></tr></thead>
+<tbody>
+<tr>
+  <td>On-device sidecar output</td>
+  <td><code>main_loop.cc</code></td>
+  <td>Alongside the annotated image, also writes a tiny plaintext <code>live_out.txt</code>
+    (<code>label x1 y1 x2 y2 confidence</code> per line, atomically) — a few hundred bytes instead of a
+    ~100-150KB image, so the app can draw its own boxes instead of pulling a whole re-rendered frame.</td>
+</tr>
+<tr>
+  <td><code>NpuDetector.cs</code></td>
+  <td>new</td>
+  <td>One detect cycle: grab an mpv screenshot of the currently-playing video (no separate RTSP
+    connection — this drone's RTSP server only supports one client, confirmed the hard way, see
+    <a href="#video-reconnect">Video reconnect</a>), push it to <code>live_in.jpg</code>, wait ~450ms,
+    pull &amp; parse <code>live_out.txt</code>.</td>
+</tr>
+<tr>
+  <td><code>DetectionOverlay.cs</code></td>
+  <td>new</td>
+  <td>A borderless, click-through, per-pixel-transparent <code>Form</code> (same
+    <code>TransparencyKey</code>/<code>WS_EX_LAYERED</code> trick as the existing <code>ArmOverlay.cs</code>)
+    positioned over the video host, drawing boxes mapped from the NPU's fixed 1280x720 source space into
+    whatever the video panel's current Fit/Fill scale mode produces.</td>
+</tr>
+<tr>
+  <td><code>NpuBringup.cs</code></td>
+  <td>new</td>
+  <td>One-click "⚙ Start NPU" button — replays the full on-device bring-up (push kernel module + OpenVX
+    libs + <code>rknn_server</code> + detector binary/model from a permanent in-repo
+    <code>npu_runtime/</code> folder, apply the OOM-protection/drop_caches fixes above, start everything,
+    poll for <code>READY</code>). Needed once per drone power-cycle since it all lives in tmpfs.</td>
+</tr>
+<tr>
+  <td>UI controls</td>
+  <td><code>VideoPanel.Designer.cs</code>/<code>.cs</code></td>
+  <td>"AI Detect" checkbox + interval NumericUpDown, on their own timer completely independent of video
+    playback — detection cadence never touches video framerate.</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="video-reconnect">Video reconnect (RTSP session cap) <span class="badge conf-good">✅ resolved</span></h2>
+<p>
+  Separate from the NPU work, but directly blocking "usable while flying": the drone's RTSP server
+  (reports itself as <code>OnDemandRTSPServer</code>) hard-caps sessions at roughly <strong>60-70
+  seconds regardless of activity</strong> — confirmed independently via a plain <code>ffmpeg</code>
+  capture and the app's own mpv player hitting the identical pattern. adb/AI-detect traffic keeps working
+  fine through it, so it's just the RTSP session dying server-side, not the whole drone connection.
+</p>
+<ul>
+<li><strong>Two simultaneous RTSP connections don't work on this server</strong> — tested directly: a
+  second connection starting while the first is active doesn't hand off cleanly; in one controlled test
+  the first connection never even completed its handshake, and in another the second connection "won"
+  briefly then both went dead. An observed ~5s "alternating" pattern between two open app instances
+  turned out to be an artifact of each instance's own reactive stall-watchdog (4s no-data threshold)
+  repeatedly stealing the single session back from the other — not a real server capability to build on.</li>
+<li><strong>Fix: proactive reconnect</strong>, not reactive. <code>VideoPanel</code>'s existing latency
+  watchdog timer now also tracks mpv's <code>time-pos</code>; if it's been advancing and reconnect isn't
+  yet due, nothing happens, but on a fixed interval (configurable, default/confirmed sweet spot
+  <strong>60s</strong> in actual flight testing — 65-70s still showed a noticeable delay) it proactively
+  calls <code>Load()</code> again <em>before</em> the server's own cutoff, so the session never actually
+  dies. A reactive stall-check (4s no-progress) remains as a backup for anything that drops sooner.</li>
+<li><strong>Smoothing the transition:</strong> <code>MpvClient</code>'s <code>keep-open</code> option
+  flipped from <code>no</code> to <code>yes</code> — holds the last decoded frame on screen through the
+  reconnect gap instead of flashing to black, so each reconnect now reads as a brief freeze rather than a
+  flicker. User-confirmed result: better than the project's own Android app (1-2s visible freeze) and
+  close to the factory Android app's near-imperceptible stutter, without needing anything as invasive as
+  a dual-connection scheme.</li>
+</ul>
 
 </body>
 </html>
