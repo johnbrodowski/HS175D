@@ -16,6 +16,10 @@
     <!-- native libmpv-2.dll for the low-latency mpv RTSP engine (own P/Invoke wrapper in MpvClient.cs).
          Replaced LibVLCSharp/VideoLAN.LibVLC.Windows — mpv tracks the live feed with far less delay. -->
     <PackageReference Include="Endpne.LibMPV.Windows" Version="0.41.0" />
+    <!-- Low-level msgpack codec only (MessagePackWriter/Reader) - AirSim has no official C# client,
+         so AirSim/MsgpackRpcClient.cs hand-rolls rpclib's msgpack-rpc wire protocol itself; this
+         package just supplies the binary encode/decode primitives instead of reinventing those too. -->
+    <PackageReference Include="MessagePack" Version="3.1.8" />
   </ItemGroup>
 
   <ItemGroup>
