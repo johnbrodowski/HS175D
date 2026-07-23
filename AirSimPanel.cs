@@ -105,6 +105,7 @@ namespace HS175D
         readonly Label _dotConnected = Theme.Lbl("● Connected", 0, 0, Theme.Danger);
         readonly Label _dotArmed = Theme.Lbl("● Armed", 0, 0, Theme.Danger);
         readonly Label _dotSticks = Theme.Lbl("● Sticks", 0, 0, Theme.Danger);
+        readonly Label _dotGamepad = Theme.Lbl("● Gamepad", 0, 0, Theme.Danger);
 
         readonly Button _btnApiControl = Theme.Btn("Enable API Control", 0, 0, 150);
         readonly Button _btnArm = Theme.Btn("Arm", 0, 0, 96);
@@ -177,11 +178,13 @@ namespace HS175D
             _dotConnected.Location = new Point(560, 13);
             _dotArmed.Location = new Point(680, 13);
             _dotSticks.Location = new Point(770, 13);
+            _dotGamepad.Location = new Point(860, 13);
             _tip.SetToolTip(_host, "AirSim RPC host - 127.0.0.1 since AirSimNH runs on this PC.");
             _tip.SetToolTip(_port, "AirSim RPC port - 41451 is the default (settings.json didn't override it).");
+            _tip.SetToolTip(_dotGamepad, "Lights up when an XInput controller (Xbox/compatible) is detected - left stick drives yaw/climb, right stick drives roll/pitch, same mapping as the on-screen sticks. Still gated by Arm + Sticks like everything else.");
             top.Controls.AddRange(new Control[]
             {
-                lblHost, _host, lblPort, _port, _btnConnect, _status, _dotConnected, _dotArmed, _dotSticks
+                lblHost, _host, lblPort, _port, _btnConnect, _status, _dotConnected, _dotArmed, _dotSticks, _dotGamepad
             });
 
             var toolbar = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg1 };
@@ -383,6 +386,7 @@ namespace HS175D
             _ = Task.Run(() => TelemetryLoop(_lifetimeCts.Token));
             _ = Task.Run(() => VideoLoop(_lifetimeCts.Token));
             _ = Task.Run(() => AirSimProcessWatchLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => GamepadLoop(_lifetimeCts.Token));
             Disposed += (s, e) => { _lifetimeCts.Cancel(); _client.Dispose(); _videoClient.Dispose(); _video.Image?.Dispose(); _baseFrame?.Dispose(); };
         }
 
@@ -757,6 +761,43 @@ namespace HS175D
                         }
                     });
                     await Task.Delay(1500, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        // Xbox/XInput-compatible controller support (XInputGamepad.cs). Polled continuously
+        // regardless of connection/arm state - harmless, since these fields only actually reach
+        // AirSim once ControlLoop's own _armed && _sticksLive gate lets them through, same safety
+        // gate the mouse-dragged on-screen sticks are already subject to. Left stick = yaw/climb,
+        // right stick = roll/pitch - identical mapping to the on-screen sticks (left = yaw+throttle,
+        // right = roll+pitch), and the on-screen sticks visually mirror the controller's position
+        // (JoystickState.SetVisualPosition) so both stay in sync rather than looking stale.
+        async Task GamepadLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    bool connected = XInputGamepad.TryGetState(0, out var gp);
+                    if (connected)
+                    {
+                        _yaw = gp.LeftX;
+                        _throttle = gp.LeftY;
+                        _roll = gp.RightX;
+                        _pitch = gp.RightY;
+                    }
+                    UiInvoke(() =>
+                    {
+                        SetDot(_dotGamepad, connected);
+                        if (connected)
+                        {
+                            _stickLeft.SetVisualPosition(gp.LeftX, gp.LeftY);
+                            _stickRight.SetVisualPosition(gp.RightX, gp.RightY);
+                            RecomposeVideo();
+                        }
+                    });
+                    await Task.Delay(16, ct);   // ~60Hz, typical game-controller poll rate
                 }
             }
             catch (OperationCanceledException) { }

@@ -28,6 +28,8 @@ namespace HS175D
         const int MaxTravel = Radius - KnobRadius;
 
         int _knobX, _knobY;   // pixel offset from centre
+        Point _dragAnchorCursor;      // cursor position at MouseDown
+        int _dragAnchorKnobX, _dragAnchorKnobY;   // knob position at MouseDown - drag moves relative to THIS, not to the click point
 
         /// <summary>Centre of the stick, in the same pixel space Draw()/HitTest() are called with
         /// (AirSimPanel keeps this as _video's own local coordinates).</summary>
@@ -47,19 +49,25 @@ namespace HS175D
             return dx * dx + dy * dy <= (double)Radius * Radius;
         }
 
-        public void MouseDown(Point p) { Dragging = true; UpdateKnob(p); }
-        public void MouseMove(Point p) { if (Dragging) UpdateKnob(p); }
-
-        public void MouseUp()
+        // Relative dragging, not click-to-position: MouseDown just "grabs" the knob wherever it
+        // currently sits (0,0 in the common case, since MouseUp always snaps back there) - it does
+        // NOT jump the knob to the click point. Only actual cursor MOVEMENT after that moves the
+        // knob, by the same delta the cursor moved. Clicking anywhere within the ring/knob (even
+        // right at its edge) therefore does nothing on its own and can't cause a surprise value
+        // change/drone movement the instant you click, which absolute click-to-position did.
+        public void MouseDown(Point p)
         {
-            Dragging = false;
-            _knobX = 0; _knobY = 0;
-            Report();
+            Dragging = true;
+            _dragAnchorCursor = p;
+            _dragAnchorKnobX = _knobX;
+            _dragAnchorKnobY = _knobY;
         }
 
-        void UpdateKnob(Point p)
+        public void MouseMove(Point p)
         {
-            int dx = p.X - Center.X, dy = p.Y - Center.Y;
+            if (!Dragging) return;
+            int dx = _dragAnchorKnobX + (p.X - _dragAnchorCursor.X);
+            int dy = _dragAnchorKnobY + (p.Y - _dragAnchorCursor.Y);
             double dist = Math.Sqrt((double)dx * dx + (double)dy * dy);
             if (dist > MaxTravel)
             {
@@ -68,6 +76,25 @@ namespace HS175D
             }
             _knobX = dx; _knobY = dy;
             Report();
+        }
+
+        public void MouseUp()
+        {
+            Dragging = false;
+            _knobX = 0; _knobY = 0;
+            Report();
+        }
+
+        /// <summary>Purely visual - moves the knob to reflect an external input source (a game
+        /// controller) WITHOUT firing ValueChanged, since that source (AirSimPanel.GamepadLoop)
+        /// already drives the panel's roll/pitch/yaw/throttle fields directly and independently;
+        /// this only keeps the on-screen stick showing where the physical stick actually is. nx/ny
+        /// are normalized -1..1, ny positive = pushed up (matches XInputGamepad's convention).</summary>
+        public void SetVisualPosition(float nx, float ny)
+        {
+            if (Dragging) return;   // an active mouse drag wins visually over a stale controller poll
+            _knobX = (int)(Math.Clamp(nx, -1f, 1f) * MaxTravel);
+            _knobY = (int)(-Math.Clamp(ny, -1f, 1f) * MaxTravel);   // internal _knobY is screen-space (down-positive), hence the negation
         }
 
         void Report()
