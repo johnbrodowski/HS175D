@@ -5,11 +5,13 @@ namespace HS175D.AirSim
     /// <summary>Decoded subset of AirSim's MultirotorState/KinematicsState (see
     /// MultirotorRpcLibAdaptors.hpp) - position in the sim's local NED frame (metres), attitude in
     /// degrees from the orientation quaternion, landed state from the LandedState enum (0=Landed,
-    /// 1=Flying).</summary>
+    /// 1=Flying). VxMps/VyMps/VzMps are linear_velocity straight from kinematics_estimated, same
+    /// NED convention as X/Y/Z (+z down, so climbing is negative VzMps).</summary>
     public readonly record struct AirSimTelemetry(
         double X, double Y, double Z,
         double RollDeg, double PitchDeg, double YawDeg,
-        int LandedState);
+        int LandedState,
+        double VxMps, double VyMps, double VzMps);
 
     /// <summary>
     /// Everything this app needs from AirSim's multirotor RPC API, built directly against the
@@ -144,11 +146,13 @@ namespace HS175D.AirSim
             var map = AsMap(result);
             var pos = AsMap(map["position"]);
             var ori = AsMap(map["orientation"]);
+            var vel = AsMap(map["linear_velocity"]);
             var (roll, pitch, yaw) = QuatToEulerDeg(
                 ToDouble(ori["w_val"]), ToDouble(ori["x_val"]), ToDouble(ori["y_val"]), ToDouble(ori["z_val"]));
             return new AirSimTelemetry(
                 ToDouble(pos["x_val"]), ToDouble(pos["y_val"]), ToDouble(pos["z_val"]),
-                roll, pitch, yaw, 0);
+                roll, pitch, yaw, 0,
+                ToDouble(vel["x_val"]), ToDouble(vel["y_val"]), ToDouble(vel["z_val"]));
         }
 
         /// <summary>getMultirotorState - adds landed_state (armed/flying/landed feedback) over
@@ -164,43 +168,49 @@ namespace HS175D.AirSim
             var kin = AsMap(map["kinematics_estimated"]);
             var pos = AsMap(kin["position"]);
             var ori = AsMap(kin["orientation"]);
+            var vel = AsMap(kin["linear_velocity"]);
             var (roll, pitch, yaw) = QuatToEulerDeg(
                 ToDouble(ori["w_val"]), ToDouble(ori["x_val"]), ToDouble(ori["y_val"]), ToDouble(ori["z_val"]));
             int landed = map.TryGetValue("landed_state", out var ls) ? Convert.ToInt32(ls) : 0;
             return new AirSimTelemetry(
                 ToDouble(pos["x_val"]), ToDouble(pos["y_val"]), ToDouble(pos["z_val"]),
-                roll, pitch, yaw, landed);
+                roll, pitch, yaw, landed,
+                ToDouble(vel["x_val"]), ToDouble(vel["y_val"]), ToDouble(vel["z_val"]));
         }
 
-        /// <summary>Repositions camera "0" (the vehicle's own onboard camera, not an external/world
-        /// camera) to a fixed offset from the vehicle body - APIPCamera::setCameraPose's own
-        /// parameter is literally named relative_pose in AirSim's C++ source, so this is relative to
-        /// the vehicle, not world space: no settings.json ExternalCameras entry needed, and no
-        /// per-frame repose required, since a body-relative camera rides along with the vehicle
-        /// automatically. xyz in metres (NED: +x forward, +z down, so a chase view wants negative x
-        /// and negative z), angles in radians.</summary>
-        public void SimSetCameraPose(string cameraName, float x, float y, float z, float pitchRad, float rollRad, float yawRad) =>
+        /// <summary>Repositions a camera - external=false targets camera "0", the vehicle's own
+        /// onboard camera (APIPCamera::setCameraPose's own parameter is literally named
+        /// relative_pose in AirSim's C++ source, so the pose is relative to the vehicle body, no
+        /// per-frame repose needed since it just rides along automatically). external=true instead
+        /// targets AirSim's world "ExternalCamera" actor (the one ViewMode="Manual" points the
+        /// visible window at - see WriteViewMode's comment) - confirmed via PIPCamera.cpp that BOTH
+        /// paths call the identical SetActorRelativeLocation, but ExternalCamera isn't attached to
+        /// the vehicle at all (it's a standalone level actor), so for it "relative" means relative to
+        /// nothing, i.e. world-absolute - the pose must be recomputed and resent every tick to
+        /// actually track the vehicle (see AirSimPanel's camera-tracking loop). xyz in metres (NED:
+        /// +x forward, +z down), angles in radians.</summary>
+        public void SimSetCameraPose(string cameraName, float x, float y, float z, float pitchRad, float rollRad, float yawRad, bool external = false) =>
             _rpc.Call("simSetCameraPose", (ref MessagePackWriter w) =>
             {
                 w.WriteArrayHeader(4);
                 w.Write(cameraName);
                 WritePose(ref w, x, y, z, pitchRad, rollRad, yawRad);
                 w.Write(VehicleName);
-                w.Write(false);   // external=false - reposition the vehicle's own camera, not a world camera
+                w.Write(external);
             });
 
         /// <summary>True optical zoom (narrower FOV = more zoomed in), not a physical dolly move -
         /// AirSim's own simSetCameraFov RPC, confirmed 4-arg shape (camera_name, fov_degrees,
         /// vehicle_name, external) via RpcLibClientBase.hpp. AirSim's own CameraDefaults default is
         /// 90 degrees.</summary>
-        public void SimSetCameraFov(string cameraName, float fovDegrees) =>
+        public void SimSetCameraFov(string cameraName, float fovDegrees, bool external = false) =>
             _rpc.Call("simSetCameraFov", (ref MessagePackWriter w) =>
             {
                 w.WriteArrayHeader(4);
                 w.Write(cameraName);
                 w.Write(fovDegrees);
                 w.Write(VehicleName);
-                w.Write(false);
+                w.Write(external);
             });
 
         /// <summary>One PNG-compressed frame from the given camera (ImageType.Scene=0). This is a
@@ -208,7 +218,7 @@ namespace HS175D.AirSim
         /// streaming protocol for external/chase views, so polling this in a loop is the only
         /// option and will look more like a slideshow than smooth video (expect single-digit to
         /// low-teens FPS depending on round-trip + encode/decode overhead).</summary>
-        public byte[] SimGetImage(string cameraName = "0")
+        public byte[] SimGetImage(string cameraName = "0", bool external = false)
         {
             var result = _rpc.Call("simGetImage", (ref MessagePackWriter w) =>
             {
@@ -216,7 +226,7 @@ namespace HS175D.AirSim
                 w.Write(cameraName);
                 w.Write(0);   // ImageType.Scene
                 w.Write(VehicleName);
-                w.Write(false);
+                w.Write(external);
             }, timeoutMs: 3000);
             return result switch
             {
@@ -225,6 +235,51 @@ namespace HS175D.AirSim
                 null => Array.Empty<byte>(),
                 _ => throw new AirSimRpcException($"unexpected simGetImage result type {result.GetType().Name}")
             };
+        }
+
+        /// <summary>Runs an arbitrary Unreal console command server-side (e.g. "DisableAllScreenMessages"
+        /// to hide AirSim's own on-screen log/debug text - relevant now that window capture shows the
+        /// whole window, warts and all, unlike simGetImage which only ever rendered a clean camera
+        /// image). Confirmed against AirSim's own RpcLibServerBase.cpp - simRunConsoleCommand(command)
+        /// forwards straight to Unreal's console, so anything you could type into it works here too.</summary>
+        public bool SimRunConsoleCommand(string command)
+        {
+            var result = _rpc.Call("simRunConsoleCommand", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(1);
+                w.Write(command);
+            });
+            return result is bool b && b;
+        }
+
+        /// <summary>Raw (uncompressed) BGR24 pixels via simGetImages (plural) with compress=false -
+        /// skips PNG encode server-side and decode client-side entirely, unlike SimGetImage above,
+        /// at the cost of a bigger transfer (irrelevant on localhost). ImageRequest/ImageResponse
+        /// use MSGPACK_DEFINE_MAP in AirSim's C++ (RpcLibAdaptorsBase.hpp), hence the map-of-fields
+        /// writes below instead of positional array elements like every other call in this file.
+        /// Returns (pixels, width, height); pixels is empty on any failure.</summary>
+        public (byte[] Pixels, int Width, int Height) SimGetImageRaw(string cameraName = "0", bool external = false)
+        {
+            var result = _rpc.Call("simGetImages", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(3);
+                w.WriteArrayHeader(1);          // vector<ImageRequest>, one request
+                w.WriteMapHeader(4);
+                w.Write("camera_name"); w.Write(cameraName);
+                w.Write("image_type"); w.Write(0);   // ImageType.Scene
+                w.Write("pixels_as_float"); w.Write(false);
+                w.Write("compress"); w.Write(false);
+                w.Write(VehicleName);
+                w.Write(external);
+            }, timeoutMs: 3000);
+
+            if (result is not object[] responses || responses.Length == 0) return (Array.Empty<byte>(), 0, 0);
+            if (responses[0] is not IDictionary<object, object> map) return (Array.Empty<byte>(), 0, 0);
+
+            byte[] pixels = map.TryGetValue("image_data_uint8", out var pv) && pv is byte[] b ? b : Array.Empty<byte>();
+            int width = map.TryGetValue("width", out var wv) ? Convert.ToInt32(wv) : 0;
+            int height = map.TryGetValue("height", out var hv) ? Convert.ToInt32(hv) : 0;
+            return (pixels, width, height);
         }
 
         static void WritePose(ref MessagePackWriter w, float x, float y, float z, float pitchRad, float rollRad, float yawRad)

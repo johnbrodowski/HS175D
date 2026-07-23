@@ -6,6 +6,11 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Needed for the OnnxRuntime.DirectML package's native runtimes\win-x64\native\*.dll assets
+         (onnxruntime.dll, DirectML.dll) to actually get copied to the output directory - a plain
+         RID-less "dotnet build" doesn't resolve/copy those without a concrete RuntimeIdentifier. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +25,9 @@
          so AirSim/MsgpackRpcClient.cs hand-rolls rpclib's msgpack-rpc wire protocol itself; this
          package just supplies the binary encode/decode primitives instead of reinventing those too. -->
     <PackageReference Include="MessagePack" Version="3.1.8" />
+    <!-- Local YOLOv5s inference (YoloOnnxDetector.cs) against AirSim frames - DirectML backend since
+         this machine only has an integrated GPU (Intel Iris Plus), not an NVIDIA/CUDA one. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.20.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,6 +43,8 @@
     <None Update="webroot\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- optional: drop mediamtx.exe in the project root to bundle the WebRTC video bridge -->
     <None Update="mediamtx.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('mediamtx.exe')" />
+    <!-- yolov5s.onnx (see YoloOnnxDetector.cs) - same export used to build the drone's own .rknn model -->
+    <None Update="models\yolov5s.onnx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
