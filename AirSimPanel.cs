@@ -180,12 +180,7 @@ namespace HS175D
         // control-call duration parameter was. Flight control and video now can't block each other.
         readonly AirSimMultirotorClient _videoClient = new();
         readonly CancellationTokenSource _lifetimeCts = new();
-        // Auto-close for the settings popups. Driven by polling the cursor rather than by MouseLeave,
-        // because MouseLeave fires on a panel the instant the pointer moves onto one of its OWN child
-        // controls - every slider in there would have slammed the panel shut the moment it was touched.
-        readonly System.Windows.Forms.Timer _popupWatch = new() { Interval = 150 };
-        Panel[] _popups = Array.Empty<Panel>();
-        readonly HashSet<Panel> _popupEntered = new();
+        readonly System.Windows.Forms.Timer _settingsFlush = new() { Interval = 400 };
         volatile bool _apiControlEnabled;
         volatile bool _armed;
         volatile bool _sticksLive;   // gate on MoveByStick, mirrors DroneControl.cs's "_armed gates ControlLoop" pattern
@@ -239,6 +234,173 @@ namespace HS175D
         // WindLoop computes them each tick from the base settings below plus the gust/veer cycles, so
         // everything downstream (ApplyWind, WindInBodyFrame) just reads the current value and never has
         // to know whether gusting is on.
+        static string CaptureFolder(Environment.SpecialFolder root, string leaf)
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(root), leaf);
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        /// <summary>Called from VideoLoop with the full-resolution capture, before it's scaled for
+        /// display or disposed. Both paths are best-effort: a failed write updates the status line and
+        /// is otherwise swallowed, because losing a frame must never take the video loop down.</summary>
+        void CaptureIfRequested(Bitmap frame)
+        {
+            bool recording;
+            lock (_recordGate) recording = _recorder != null;
+            if (!_photoRequested && !recording) return;
+
+            // Detection boxes are burned in only when asked for, and onto a COPY - the frame passed in
+            // is still going on to be scaled for display, and drawing on it would put a second, stale
+            // set of boxes under the live ones the UI composites itself.
+            Bitmap output = frame;
+            Bitmap? annotated = null;
+            if (_burnBoxes)
+            {
+                // Snapshot the reference: the UI thread REPLACES this list rather than mutating it, so
+                // grabbing it once gives a stable set to iterate without a lock.
+                var dets = _detections;
+                var src = _detectionSourceSize;
+                if (dets.Count > 0 && src.Width > 0 && src.Height > 0)
+                {
+                    annotated = (Bitmap)frame.Clone();
+                    using var g = Graphics.FromImage(annotated);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    DrawDetectionsAt(g, dets, src, annotated.Size);
+                    output = annotated;
+                }
+            }
+
+            try
+            {
+                if (_photoRequested)
+                {
+                    _photoRequested = false;
+                    try
+                    {
+                        string path = Path.Combine(CaptureFolder(Environment.SpecialFolder.MyPictures, "HS175D Sim"),
+                                                   $"shot_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+                        output.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                        SetCaptureStatus($"Saved {Path.GetFileName(path)}");
+                    }
+                    catch (Exception ex) { SetCaptureStatus($"Photo failed: {ex.Message}"); }
+                }
+
+                lock (_recordGate)
+                {
+                    if (_recorder == null) return;
+                    try
+                    {
+                        _recorder.AddFrame(output);
+                        SetCaptureStatus($"● REC  {_recorder.Elapsed:mm\\:ss}  ({_recorder.FrameCount} frames)");
+                    }
+                    catch (Exception ex) { SetCaptureStatus($"Recording error: {ex.Message}"); }
+                }
+            }
+            finally { annotated?.Dispose(); }
+        }
+
+        /// <summary>Draws detections onto a target of arbitrary size, letterbox-fitting from the size
+        /// they were computed against - the same mapping DrawDetections uses for the on-screen
+        /// composite, but expressed against an explicit target so it can also be used for the
+        /// full-resolution burn-in, where the scale is normally 1:1.</summary>
+        static void DrawDetectionsAt(Graphics g, List<(string Label, Rectangle Box, float Confidence)> dets, Size src, Size dst)
+        {
+            float srcAspect = (float)src.Width / src.Height;
+            float dstAspect = (float)dst.Width / dst.Height;
+            float scale; float padX = 0, padY = 0;
+            if (srcAspect > dstAspect) { scale = dst.Width / (float)src.Width; padY = (dst.Height - src.Height * scale) / 2f; }
+            else { scale = dst.Height / (float)src.Height; padX = (dst.Width - src.Width * scale) / 2f; }
+
+            // Line and text scale with the image so boxes stay legible on a 1280x720 recording rather
+            // than turning into hairlines the way a fixed 2px pen would.
+            float k = Math.Max(1f, dst.Height / 480f);
+            using var pen = new Pen(Color.Lime, 2f * k);
+            using var font = new Font("Consolas", 10f * k, FontStyle.Bold);
+            using var textBrush = new SolidBrush(Color.Lime);
+            using var shadowBrush = new SolidBrush(Color.Black);
+            foreach (var (label, box, confidence) in dets)
+            {
+                var rect = new RectangleF(padX + box.Left * scale, padY + box.Top * scale, box.Width * scale, box.Height * scale);
+                g.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
+                string text = $"{label} {confidence * 100:F0}%";
+                float ty = rect.Y - 18f * k;
+                g.DrawString(text, font, shadowBrush, rect.X + 1, ty + 1);
+                g.DrawString(text, font, textBrush, rect.X, ty);
+            }
+        }
+
+        void SetCaptureStatus(string text) => UiInvoke(() => _lblCapture.Text = text);
+
+        /// <summary>Toggles recording. The file's frame size is fixed at whatever the first frame is,
+        /// so this needs a frame in hand before it can start - hence starting from _latestFullFrame's
+        /// size rather than guessing.</summary>
+        void ToggleRecording()
+        {
+            lock (_recordGate)
+            {
+                if (_recorder != null)
+                {
+                    string aviPath = _recorder.FilePath;
+                    int frames = _recorder.FrameCount;
+                    var recordedSize = _recorderSize;
+                    _recorder.Dispose();   // closes the file, so the converter can open it
+                    _recorder = null;
+                    _btnRecord.Text = "⏺ Record";
+                    SetActive(_btnRecord, false);
+                    if (_convertMp4 && frames > 0) StartMp4Conversion(aviPath, recordedSize);
+                    else SetCaptureStatus($"Saved {Path.GetFileName(aviPath)} ({frames} frames)");
+                    return;
+                }
+
+                Size size;
+                lock (_fullFrameLock) size = _latestFullFrame?.Size ?? Size.Empty;
+                if (size.IsEmpty) size = _lastCaptureSize;
+                if (size.Width <= 0 || size.Height <= 0)
+                {
+                    SetCaptureStatus("Can't record - no video yet");
+                    return;
+                }
+                try
+                {
+                    string path = Path.Combine(CaptureFolder(Environment.SpecialFolder.MyVideos, "HS175D Sim"),
+                                               $"flight_{DateTime.Now:yyyyMMdd_HHmmss}.avi");
+                    _recorder = new MjpegAviWriter(path, size.Width, size.Height);
+                    _recorderSize = size;   // remembered for the MP4 pass, which needs it after Dispose
+                    _btnRecord.Text = "⏹ Stop";
+                    SetActive(_btnRecord, true);
+                    SetCaptureStatus($"● REC  {Path.GetFileName(path)}");
+                }
+                catch (Exception ex) { SetCaptureStatus($"Can't record: {ex.Message}"); }
+            }
+        }
+
+        Size _lastCaptureSize;   // fallback frame size for ToggleRecording when detection is off
+        Size _recorderSize;      // frame size of the recording in progress
+
+        /// <summary>Runs the MJPEG -> MP4 pass off the UI thread. The .avi is deleted only after
+        /// ConvertAsync has confirmed the result actually parses back as playable media - an earlier
+        /// version gated on "the file is non-empty", which a structurally broken MP4 passed, and the
+        /// source was thrown away behind it. Every failure path keeps the .avi.</summary>
+        void StartMp4Conversion(string aviPath, Size size)
+        {
+            SetCaptureStatus("Converting to MP4...");
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var (mp4Path, duration) = await Mp4Converter.ConvertAsync(aviPath, size.Width, size.Height);
+                    var info = new FileInfo(mp4Path);
+                    try { File.Delete(aviPath); } catch { /* a stray .avi beats failing after a good convert */ }
+                    SetCaptureStatus($"Saved {info.Name}  ({duration:mm\\:ss}, {info.Length / 1048576.0:F1} MB)");
+                }
+                catch (Exception ex)
+                {
+                    SetCaptureStatus($"MP4 failed ({ex.Message}) - kept the .avi");
+                }
+            });
+        }
+
         volatile float _windSpeedMps;
         volatile float _windFromDeg = 270f;
         volatile float _windBaseMps;        // Flight panel "Wind speed" - the calm-end of a gust cycle
@@ -421,6 +583,23 @@ namespace HS175D
         // version was too short for even 2 rows, clipping the bottom one.
         int _stickBottomMargin = 24;
         int _stickSideMargin = 24;
+        // Stills + video recording of the drone's own feed. Exists because screen-recording software
+        // contends with the simulator over the graphics path; capturing from inside the app sidesteps
+        // that entirely, and records the clean camera image rather than a picture of a window.
+        // A field rather than a constructor local: handlers wired earlier in the constructor call
+        // RepositionOverlay, which reads this, and C# definite-assignment rejects a local used that way.
+        readonly FlatScrollHost _sideBar = new() { Dock = DockStyle.Right, Width = 212 };
+        readonly Button _btnPhoto = Theme.Btn("📷 Photo", 0, 0, 194);
+        readonly Button _btnRecord = Theme.Btn("⏺ Record", 0, 0, 194);
+        readonly Label _lblCapture = Theme.Lbl("Ready", 8, 0, Theme.Muted);
+        readonly CheckBox _chkBurnBoxes = new() { Text = "Include detection boxes", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = false };
+        volatile bool _burnBoxes;
+        readonly CheckBox _chkMp4 = new() { Text = "Convert to MP4 on stop", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
+        volatile bool _convertMp4 = true;
+        readonly object _recordGate = new();
+        MjpegAviWriter? _recorder;
+        volatile bool _photoRequested;
+
         // Settings persistence + per-panel "reset to defaults". Each panel registers its controls under
         // a group name; the button below it restores just that group.
         readonly SettingsStore _settings = new("airsim_panel.json");
@@ -430,7 +609,6 @@ namespace HS175D
         readonly Button _btnResetAirSim = Theme.Btn("Reset to defaults", 0, 0, 150);
         readonly Button _btnResetCamera = Theme.Btn("Reset to defaults", 0, 0, 160);
         readonly TrackBar _sldStickSize = new() { Minimum = 30, Maximum = 120, Value = 55, TickFrequency = 10, AutoSize = false };
-        readonly Button _btnStickSettings = Theme.Btn("⚙ Sticks", 0, 0, 90);
         // Two columns rather than one tall stack - eight sliders in a single column would run off the
         // bottom of the video area. Every TrackBar here is AutoSize=false so its explicit 25px height
         // is honoured; left at the default the control sizes itself taller than its SetBounds height
@@ -462,7 +640,6 @@ namespace HS175D
         // zoom slider get clipped by too-short a panel). Tilt range +-60deg around the initial
         // 0.3rad (~17deg) down-tilt; zoom is real FOV (narrower = more zoomed in), range picked to
         // stay sane (a very wide FOV distorts, a very narrow one is hard to frame the vehicle in).
-        readonly Button _btnFlightSettings = Theme.Btn("🛩 Flight", 0, 0, 86);
         readonly Panel _flightSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(584, 220) };
         readonly TrackBar _sldTiltAggression = new() { Minimum = 0, Maximum = 100, Value = 20, TickFrequency = 25, AutoSize = false };
         readonly TrackBar _sldYawAggression = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 25, AutoSize = false };
@@ -508,7 +685,6 @@ namespace HS175D
         // explicitly hidden (simRunConsoleCommand "DisableAllScreenMessages") - defaults ON since
         // that clutter is never wanted. Telemetry-overlay visibility is local-only (no RPC).
         bool _hideAirSimMessages = true;
-        readonly Button _btnAirSimOptions = Theme.Btn("🛰 AirSim", 0, 0, 90);
         readonly Panel _airSimOptionsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(240, 96) };
         readonly CheckBox _chkHideMessages = new() { Text = "Hide AirSim on-screen messages", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
         readonly CheckBox _chkShowTelemetry = new() { Text = "Show telemetry overlay", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
@@ -527,7 +703,6 @@ namespace HS175D
         volatile bool _videoRedrawPending;
         int _renderQuality;   // 0-3, maps to Unreal's sg.*Quality scalability levels
         ProcessPriorityClass _airSimPriority = ProcessPriorityClass.Normal;
-        readonly Button _btnPerfSettings = Theme.Btn("⚡ Performance", 0, 0, 110);
         readonly Panel _perfSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(260, 360) };
         readonly ComboBox _cmbResolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Bg2, ForeColor = Theme.Text };
         readonly ComboBox _cmbPriority = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Bg2, ForeColor = Theme.Text };
@@ -679,24 +854,33 @@ namespace HS175D
             // Tablet-adjustable stick position/spacing/opacity (mirrors DronePage.xaml.cs's own
             // Height/Spacing sliders, plus Opacity since these sticks are now genuinely see-through
             // over the video - JoystickState.cs - rather than the MAUI app's fixed translucency).
-            // Left column: placement + opacity. Right column: colour + trim. 50px row pitch (18px
-            // label, 25px slider, 7px gap) - the sliders are AutoSize=false so 25 is what they get.
-            var lblStickHeight = Theme.Lbl("Height", 8, 6);
-            _sldStickHeight.SetBounds(8, 24, 210, 25);
-            var lblStickSpacing = Theme.Lbl("Spacing", 8, 56);
-            _sldStickSpacing.SetBounds(8, 74, 210, 25);
-            var lblRingOpacity = Theme.Lbl("Outer ring opacity", 8, 106);
-            _sldRingOpacity.SetBounds(8, 124, 210, 25);
-            var lblKnobOpacity = Theme.Lbl("Inner circle opacity", 232, 6);
-            _sldKnobOpacity.SetBounds(232, 24, 210, 25);
-            var lblRingHue = Theme.Lbl("Outer ring colour", 232, 56);
-            _sldRingHue.SetBounds(232, 74, 210, 25);
-            var lblKnobHue = Theme.Lbl("Inner circle colour", 232, 106);
-            _sldKnobHue.SetBounds(232, 124, 210, 25);
-            var lblStickSize = Theme.Lbl("Stick size", 8, 156);
-            _sldStickSize.SetBounds(8, 174, 210, 25);
-            _chkShowSticks.SetBounds(8, 206, 230, 22);
-            _btnResetSticks.SetBounds(8, 232, 150, 24);
+            // Every settings group is laid out as one 194px column by these helpers off a shared running
+            // cursor, then sized to fit. That's what keeps the groups aligned with each other: there are
+            // no per-control coordinates left to get out of step, and adding a row can't shift anything
+            // below it out of position. 50px row pitch = 18px label + 25px control + 7px gap.
+            const int secW = 194;
+            int secY = 0;
+            void SecBegin() => secY = 0;
+            void SecEnd(Panel p) => p.Size = new Size(secW, secY);
+            Label SecRow(string caption, Control c, int h = 25)
+            {
+                var l = Theme.Lbl(caption, 0, secY); secY += 18;
+                c.SetBounds(0, secY, secW, h); secY += h + 7;
+                return l;
+            }
+            void SecControl(Control c, int h) { c.SetBounds(0, secY, secW, h); secY += h + 6; }
+
+            SecBegin();
+            var lblStickHeight = SecRow("Height", _sldStickHeight);
+            var lblStickSpacing = SecRow("Spacing", _sldStickSpacing);
+            var lblRingOpacity = SecRow("Outer ring opacity", _sldRingOpacity);
+            var lblKnobOpacity = SecRow("Inner circle opacity", _sldKnobOpacity);
+            var lblRingHue = SecRow("Outer ring colour", _sldRingHue);
+            var lblKnobHue = SecRow("Inner circle colour", _sldKnobHue);
+            var lblStickSize = SecRow("Stick size", _sldStickSize);
+            SecControl(_chkShowSticks, 22);
+            SecControl(_btnResetSticks, 26);
+            SecEnd(_stickSettingsPanel);
 
             BindValueLabel(lblStickHeight, _sldStickHeight, "Height", "px");
             BindValueLabel(lblStickSpacing, _sldStickSpacing, "Spacing", "px");
@@ -723,12 +907,14 @@ namespace HS175D
                 lblStickSize, _sldStickSize,
                 _chkShowSticks, _btnResetSticks
             });
-            _tip.SetToolTip(_btnStickSettings, "Adjust stick placement, transparency, colour, and visibility. Trim lives on the HUD beside the right stick.");
 
             // Trim HUD - sits with the right stick (the one it corrects) rather than in the settings
             // panel, so it can be nudged mid-flight the way a transmitter's trim tabs are.
-            _sldRollTrim.SetBounds(8, 22, 148, 25);
-            _sldPitchTrim.SetBounds(8, 52, 148, 25);
+            SecBegin();
+            SecControl(_lblTrim, 18);
+            SecControl(_sldRollTrim, 25);
+            SecControl(_sldPitchTrim, 25);
+            SecEnd(_trimHud);
             void UpdateTrimLabel() => _lblTrim.Text = $"Trim  L/R {_sldRollTrim.Value:+0;-0;0}%   F/B {_sldPitchTrim.Value:+0;-0;0}%";
             UpdateTrimLabel();
             _tip.SetToolTip(_sldRollTrim, "Left/right trim, as a percentage of full stick travel. Positive drifts right, negative left. Leave at 0 unless correcting a steady drift - anything non-zero means the drone keeps moving with the sticks centred, by design.");
@@ -736,7 +922,6 @@ namespace HS175D
             _trimHud.Controls.AddRange(new Control[] { _lblTrim, _sldRollTrim, _sldPitchTrim });
             _sldPitchTrim.ValueChanged += (s, e) => { _pitchTrim = _sldPitchTrim.Value / 100f; UpdateTrimLabel(); };
             _sldRollTrim.ValueChanged += (s, e) => { _rollTrim = _sldRollTrim.Value / 100f; UpdateTrimLabel(); };
-            _btnStickSettings.Click += (s, e) => _stickSettingsPanel.Visible = !_stickSettingsPanel.Visible;
             _sldStickHeight.ValueChanged += (s, e) => { _stickBottomMargin = _sldStickHeight.Value; RepositionOverlay(); };
             _sldStickSpacing.ValueChanged += (s, e) => { _stickSideMargin = _sldStickSpacing.Value; RepositionOverlay(); };
             _sldRingOpacity.ValueChanged += (s, e) => { _stickLeft.RingOpacity = _stickRight.RingOpacity = _sldRingOpacity.Value / 100f; RecomposeVideo(); };
@@ -754,17 +939,17 @@ namespace HS175D
             // call (not on the UI thread, same reasoning as every other RPC call in this file)
             // whenever their sliders move, using whatever connection is up (_videoClient); harmless
             // no-op if not connected yet.
-            _btnBottomCam.SetBounds(8, 6, 160, 26);
-            var lblCameraTilt = Theme.Lbl("Tilt", 8, 38);
-            _sldCameraTilt.SetBounds(8, 56, 160, 25);
-            var lblCameraZoom = Theme.Lbl("Zoom (FOV)", 8, 88);
-            _sldCameraZoom.SetBounds(8, 106, 160, 25);
+            SecBegin();
+            SecControl(_btnBottomCam, 26);
+            var lblCameraTilt = SecRow("Tilt", _sldCameraTilt);
+            var lblCameraZoom = SecRow("Zoom (FOV)", _sldCameraZoom);
             BindValueLabel(lblCameraTilt, _sldCameraTilt, "Tilt", "°");
             BindValueLabel(lblCameraZoom, _sldCameraZoom, "Zoom (FOV)", "°");
             _tip.SetToolTip(_sldCameraTilt, "Camera pitch: 0 = straight ahead, -90 = straight down. Locked while the bottom camera is selected.");
             _tip.SetToolTip(_sldCameraZoom, "Camera field of view in degrees - lower = more zoomed in, higher = wider angle.");
             _tip.SetToolTip(_btnBottomCam, "Switches between the forward and downward views. There's only one camera on this airframe, so 'bottom' pins the tilt to -90 and locks the slider; switching back restores the tilt you had.");
-            _btnResetCamera.SetBounds(8, 138, 160, 24);
+            SecControl(_btnResetCamera, 26);
+            SecEnd(_cameraHud);
             _tip.SetToolTip(_btnResetCamera, "Restores the camera tilt and zoom to their built-in defaults.");
             _cameraHud.Controls.AddRange(new Control[] { _btnBottomCam, lblCameraTilt, _sldCameraTilt, lblCameraZoom, _sldCameraZoom, _btnResetCamera });
             // Driving the slider (rather than _cameraTiltRad directly) keeps its label, its position and
@@ -820,33 +1005,21 @@ namespace HS175D
             // so it takes effect on the very next control tick with nothing to reconnect or relaunch.
             // Three columns: response/feel, flight-model limits, weather. 192px pitch, same 50px row
             // pitch as everywhere else.
-            const int fc1 = 8, fc2 = 200, fc3 = 392, fw = 184;
-            var lblTiltAggression = Theme.Lbl("Tilt aggressiveness", fc1, 6);
-            _sldTiltAggression.SetBounds(fc1, 24, fw, 25);
-            var lblYawAggression = Theme.Lbl("Rotation stop", fc1, 56);
-            _sldYawAggression.SetBounds(fc1, 74, fw, 25);
-            var lblStickExpo = Theme.Lbl("Stick expo", fc1, 106);
-            _sldStickExpo.SetBounds(fc1, 124, fw, 25);
-
-            var lblMaxSpeed = Theme.Lbl("Max speed", fc2, 6);
-            _sldMaxSpeed.SetBounds(fc2, 24, fw, 25);
-            var lblMaxClimb = Theme.Lbl("Max climb rate", fc2, 56);
-            _sldMaxClimb.SetBounds(fc2, 74, fw, 25);
-            var lblMaxYawRate = Theme.Lbl("Max yaw rate", fc2, 106);
-            _sldMaxYawRate.SetBounds(fc2, 124, fw, 25);
-
-            var lblWindSpeed = Theme.Lbl("Wind speed", fc3, 6);
-            _sldWindSpeed.SetBounds(fc3, 24, fw, 25);
-            var lblWindDir = Theme.Lbl("Wind from", fc3, 56);
-            _sldWindDir.SetBounds(fc3, 74, fw, 25);
-            var lblGustTo = Theme.Lbl("Gust to", fc3, 106);
-            _sldGustTo.SetBounds(fc3, 124, fw, 25);
-            var lblGustPeriod = Theme.Lbl("Gust period", fc3, 156);
-            _sldGustPeriod.SetBounds(fc3, 174, fw, 25);
-            var lblWindWander = Theme.Lbl("Direction wander", fc2, 156);
-            _sldWindWander.SetBounds(fc2, 174, fw, 25);
-            _chkWindGusts.SetBounds(fc1, 160, 120, 22);
-            _btnResetFlight.SetBounds(fc1, 186, 150, 24);
+            SecBegin();
+            var lblTiltAggression = SecRow("Tilt aggressiveness", _sldTiltAggression);
+            var lblYawAggression = SecRow("Rotation stop", _sldYawAggression);
+            var lblStickExpo = SecRow("Stick expo", _sldStickExpo);
+            var lblMaxSpeed = SecRow("Max speed", _sldMaxSpeed);
+            var lblMaxClimb = SecRow("Max climb rate", _sldMaxClimb);
+            var lblMaxYawRate = SecRow("Max yaw rate", _sldMaxYawRate);
+            var lblWindSpeed = SecRow("Wind speed", _sldWindSpeed);
+            var lblWindDir = SecRow("Wind from", _sldWindDir);
+            var lblGustTo = SecRow("Gust to", _sldGustTo);
+            var lblGustPeriod = SecRow("Gust period", _sldGustPeriod);
+            var lblWindWander = SecRow("Direction wander", _sldWindWander);
+            SecControl(_chkWindGusts, 22);
+            SecControl(_btnResetFlight, 26);
+            SecEnd(_flightSettingsPanel);
 
             BindValueLabel(lblTiltAggression, _sldTiltAggression, "Tilt aggressiveness", "%");
             BindValueLabel(lblYawAggression, _sldYawAggression, "Rotation stop", "%");
@@ -887,8 +1060,6 @@ namespace HS175D
                 lblWindSpeed, _sldWindSpeed, lblWindDir, _sldWindDir, lblGustTo, _sldGustTo, lblGustPeriod, _sldGustPeriod,
                 _chkWindGusts, _btnResetFlight
             });
-            _tip.SetToolTip(_btnFlightSettings, "Flight response, speed limits, and weather - tilt/rotation feel, stick expo, max speeds, and wind including gusts and veering.");
-            _btnFlightSettings.Click += (s, e) => _flightSettingsPanel.Visible = !_flightSettingsPanel.Visible;
             _sldTiltAggression.ValueChanged += (s, e) => _tiltAggressiveness = _sldTiltAggression.Value / 100f;
             _sldYawAggression.ValueChanged += (s, e) => _yawAggressiveness = _sldYawAggression.Value / 100f;
             _sldStickExpo.ValueChanged += (s, e) => _stickExpo = _sldStickExpo.Value / 100f;
@@ -904,15 +1075,15 @@ namespace HS175D
             _sldWindWander.ValueChanged += (s, e) => _windWanderDeg = _sldWindWander.Value;
             _chkWindGusts.CheckedChanged += (s, e) => _windGusting = _chkWindGusts.Checked;
 
-            _chkHideMessages.SetBounds(8, 6, 224, 20);
-            _chkShowTelemetry.SetBounds(8, 32, 224, 20);
+            SecBegin();
+            SecControl(_chkHideMessages, 20);
+            SecControl(_chkShowTelemetry, 20);
             _tip.SetToolTip(_chkHideMessages, "Sends DisableAllScreenMessages to AirSim so its own on-screen log/debug text doesn't show up in the captured video - only relevant for Window capture (the RPC capture methods only ever grab a clean camera image, never the window's on-screen text).");
             _tip.SetToolTip(_chkShowTelemetry, "Shows/hides the altitude/heading/pitch/roll/speed readout in the corner of the video.");
-            _btnResetAirSim.SetBounds(8, 62, 150, 24);
+            SecControl(_btnResetAirSim, 26);
+            SecEnd(_airSimOptionsPanel);
             _tip.SetToolTip(_btnResetAirSim, "Restores every setting in this panel to its built-in default.");
             _airSimOptionsPanel.Controls.AddRange(new Control[] { _chkHideMessages, _chkShowTelemetry, _btnResetAirSim });
-            _tip.SetToolTip(_btnAirSimOptions, "AirSim-specific display options: hide its on-screen messages, show/hide the telemetry overlay.");
-            _btnAirSimOptions.Click += (s, e) => _airSimOptionsPanel.Visible = !_airSimOptionsPanel.Visible;
             _chkHideMessages.CheckedChanged += (s, e) =>
             {
                 _hideAirSimMessages = _chkHideMessages.Checked;
@@ -929,28 +1100,24 @@ namespace HS175D
             // an external RPC call), so those two controls are deliberately NOT wired to fire
             // anything immediately - they just update the fields ToggleAirSimProcess/settings.json
             // read at launch time. Everything else below them (size/raw/poll/priority) is live.
-            var lblResolution = Theme.Lbl("Resolution (on next launch)", 8, 6);
-            _cmbResolution.SetBounds(8, 24, 244, 24);
+            SecBegin();
+            var lblResolution = SecRow("Resolution (next launch)", _cmbResolution, 24);
             _cmbResolution.Items.AddRange(new object[] { "640x360 (fastest)", "854x480 (default)", "1280x720 (sharpest)" });
             _cmbResolution.SelectedIndex = 1;
-            var lblPriority = Theme.Lbl("AirSim process priority", 8, 54);
-            _cmbPriority.SetBounds(8, 72, 244, 24);
+            var lblPriority = SecRow("AirSim process priority", _cmbPriority, 24);
             _cmbPriority.Items.AddRange(new object[] { "Normal", "Below Normal", "High" });
             _cmbPriority.SelectedIndex = 0;
-            var lblCaptureMethod = Theme.Lbl("Capture method", 8, 102);
-            _cmbCaptureMethod.SetBounds(8, 120, 244, 24);
+            var lblCaptureMethod = SecRow("Capture method", _cmbCaptureMethod, 24);
             _cmbCaptureMethod.Items.AddRange(new object[] { "Window capture (best quality)", "RPC - PNG", "RPC - Raw (uncompressed)" });
             _cmbCaptureMethod.SelectedIndex = 0;
-            var lblVideoSize = Theme.Lbl("Video display size", 8, 150);
-            _sldVideoSize.SetBounds(8, 168, 244, 25);
-            var lblPollDelay = Theme.Lbl("Capture poll delay", 8, 212);
-            _sldPollDelay.SetBounds(8, 230, 244, 25);
-            var lblRenderQuality = Theme.Lbl("Render quality (on next launch)", 8, 274);
-            _sldRenderQuality.SetBounds(8, 292, 244, 25);
+            var lblVideoSize = SecRow("Video display size", _sldVideoSize);
+            var lblPollDelay = SecRow("Capture poll delay", _sldPollDelay);
+            var lblRenderQuality = SecRow("Render quality (next launch)", _sldRenderQuality);
             BindValueLabel(lblVideoSize, _sldVideoSize, "Video display size", "%");
             BindValueLabel(lblPollDelay, _sldPollDelay, "Capture poll delay", "ms");
             BindValueLabel(lblRenderQuality, _sldRenderQuality, "Render quality (next launch)", "");
-            _btnResetPerf.SetBounds(8, 322, 150, 24);
+            SecControl(_btnResetPerf, 26);
+            SecEnd(_perfSettingsPanel);
             _tip.SetToolTip(_btnResetPerf, "Restores every setting in this panel to its built-in default.");
             _tip.SetToolTip(_cmbResolution, "AirSim capture resolution - only used by the RPC capture methods (written to settings.json, next-launch only). Window capture ignores this - it grabs the window at its own native size instead.");
             _tip.SetToolTip(_cmbPriority, "Windows process priority for the AirSim process itself - applied immediately if it's already running, and on every future launch.");
@@ -964,8 +1131,6 @@ namespace HS175D
                 lblVideoSize, _sldVideoSize, lblPollDelay, _sldPollDelay, lblRenderQuality, _sldRenderQuality,
                 _btnResetPerf
             });
-            _tip.SetToolTip(_btnPerfSettings, "Adjust resolution, capture method, render quality, and process priority to trade quality for speed.");
-            _btnPerfSettings.Click += (s, e) => _perfSettingsPanel.Visible = !_perfSettingsPanel.Visible;
             _cmbResolution.SelectedIndexChanged += (s, e) =>
             {
                 var (w, h) = _cmbResolution.SelectedIndex switch { 0 => (640, 360), 2 => (1280, 720), _ => (854, 480) };
@@ -989,25 +1154,86 @@ namespace HS175D
             // The sticks are NOT added here - they're not Controls any more, they're drawn directly
             // onto _video's own bitmap (RecomposeVideo). Only the HUD/buttons/settings panels are
             // real overlapping Controls now.
+            // Only genuinely heads-up things stay ON the video now: the telemetry readout, the detection
+            // line, and the sticks - and the sticks are painted onto the frame itself (JoystickState),
+            // so they're the only ones that can actually be translucent. Every persistent control moved
+            // off to the sidebar, because a WinForms control cannot alpha-blend over a sibling
+            // PictureBox, and a scattered row of opaque buttons sitting on the picture is precisely
+            // what made this look thrown together.
             videoArea.Controls.Add(_video);
             videoArea.Controls.Add(_telemetry);
             videoArea.Controls.Add(_detectLog);
-            videoArea.Controls.Add(_btnToggleControls);
-            videoArea.Controls.Add(_btnStickSettings);
-            videoArea.Controls.Add(_stickSettingsPanel);
-            videoArea.Controls.Add(_cameraHud);
-            videoArea.Controls.Add(_trimHud);
-            videoArea.Controls.Add(_btnPerfSettings);
-            videoArea.Controls.Add(_perfSettingsPanel);
-            videoArea.Controls.Add(_btnAirSimOptions);
-            videoArea.Controls.Add(_airSimOptionsPanel);
-            videoArea.Controls.Add(_btnFlightSettings);
-            videoArea.Controls.Add(_flightSettingsPanel);
             // WinForms z-order is the opposite of what Add-order suggests: Controls[0] is the
             // FRONT-most (topmost) control, and later Adds land further back - so _video, added
-            // first, was actually painting IN FRONT of the HUD/buttons the whole time, hiding them
+            // first, was actually painting IN FRONT of the overlay the whole time, hiding it
             // completely even though the video itself rendered fine. SendToBack fixes that.
             _video.SendToBack();
+
+            // Right-hand control column. One x, one width, one running y cursor for everything, so the
+            // alignment can't drift the way hand-placed per-control coordinates did.
+            // Everything lives in this one scrolling column now - no popups. Each group is a Panel
+            // already laid out to secW by the Sec* helpers, so all this does is stack them under their
+            // headings. x is 9 and the groups are 194 wide, which inside a 212 host minus the 8px bar
+            // leaves a margin either side and, crucially, no child ever exceeds the viewport width -
+            // that is what guarantees no horizontal scrollbar can appear.
+            const int sbX = 9;
+            int sbY = 10;
+            var sideControls = new List<Control>();
+            void SideSection(string text)
+            {
+                sbY += sideControls.Count == 0 ? 0 : 10;
+                var heading = Theme.Lbl(text, sbX, sbY, Theme.Muted);
+                // Labels treat '&' as an access-key prefix by default, which ate it out of
+                // "FLIGHT & WEATHER" and underlined the W instead.
+                heading.UseMnemonic = false;
+                sideControls.Add(heading);
+                sbY += 21;
+            }
+            void SideItem(Control c, int h)
+            {
+                c.SetBounds(sbX, sbY, c is Panel p ? p.Width : 194, h);
+                sideControls.Add(c);
+                sbY += h + 6;
+            }
+
+            SideSection("CAMERA");
+            SideItem(_cameraHud, _cameraHud.Height);
+            SideSection("TRIM");
+            SideItem(_trimHud, _trimHud.Height);
+            SideSection("CAPTURE");
+            SideItem(_btnPhoto, 28);
+            SideItem(_btnRecord, 28);
+            SideItem(_chkBurnBoxes, 22);
+            SideItem(_chkMp4, 22);
+            SideItem(_lblCapture, 18);
+            SideSection("VIEW");
+            SideItem(_btnToggleControls, 28);
+            SideSection("FLIGHT & WEATHER");
+            SideItem(_flightSettingsPanel, _flightSettingsPanel.Height);
+            SideSection("STICKS");
+            SideItem(_stickSettingsPanel, _stickSettingsPanel.Height);
+            SideSection("PERFORMANCE");
+            SideItem(_perfSettingsPanel, _perfSettingsPanel.Height);
+            SideSection("AIRSIM OPTIONS");
+            SideItem(_airSimOptionsPanel, _airSimOptionsPanel.Height);
+
+            // The groups were built hidden as popups; they're permanent content now.
+            foreach (var p in new[] { _flightSettingsPanel, _stickSettingsPanel, _perfSettingsPanel, _airSimOptionsPanel })
+                p.Visible = true;
+
+            _sideBar.Content.Controls.AddRange(sideControls.ToArray());
+            _sideBar.Content.Height = sbY + 12;
+            _sideBar.ContentChanged();
+
+            _tip.SetToolTip(_btnPhoto, "Saves a still of the drone's camera to Pictures\\HS175D Sim. Captures the full-resolution feed before any display scaling, sticks or detection boxes are drawn on - it's the camera image, not a screenshot of this window.");
+            _tip.SetToolTip(_btnRecord, "Records the drone's camera feed to Videos\\HS175D Sim as a Motion-JPEG .avi. Recorded from inside the app, so it doesn't contend with the simulator over the graphics path the way screen-capture software does.");
+            _tip.SetToolTip(_chkBurnBoxes, "Burns the YOLO detection boxes and labels into saved photos and recordings. Off = the clean camera image. Requires Detect to be ON - this only draws what the detector is already finding, it doesn't run detection by itself.");
+            _btnPhoto.Click += (s, e) => { _photoRequested = true; SetCaptureStatus("Capturing..."); };
+            _btnRecord.Click += (s, e) => ToggleRecording();
+            _chkBurnBoxes.CheckedChanged += (s, e) => _burnBoxes = _chkBurnBoxes.Checked;
+            _tip.SetToolTip(_chkMp4, "After you press Stop, re-encodes the recording to H.264 .mp4 with Windows' own encoder - typically 20-40x smaller, since MJPEG stores every frame whole. The .avi is deleted only once the .mp4 is confirmed written; if the conversion fails for any reason the .avi is kept untouched.");
+            _chkMp4.CheckedChanged += (s, e) => _convertMp4 = _chkMp4.Checked;
+
             void RepositionOverlay()
             {
                 int half = _stickLeft.Diameter / 2;   // instance now - the size slider drives it
@@ -1015,51 +1241,17 @@ namespace HS175D
                 _stickRight.Center = new Point(videoArea.ClientSize.Width - _stickSideMargin - half, videoArea.ClientSize.Height - _stickBottomMargin - half);
                 _telemetry.Location = new Point(12, 12);
                 _detectLog.Location = new Point(12, videoArea.ClientSize.Height - _detectLog.Height - 10);
-                _btnToggleControls.Location = new Point(videoArea.ClientSize.Width - _btnToggleControls.Width - 12, 12);
-                _btnStickSettings.Location = new Point(_btnToggleControls.Left - _btnStickSettings.Width - 8, 12);
-                _stickSettingsPanel.Location = new Point(_btnStickSettings.Left - _stickSettingsPanel.Width + _btnStickSettings.Width, _btnStickSettings.Bottom + 4);
-                _btnPerfSettings.Location = new Point(_btnStickSettings.Left - _btnPerfSettings.Width - 8, 12);
-                _perfSettingsPanel.Location = new Point(_btnPerfSettings.Left - _perfSettingsPanel.Width + _btnPerfSettings.Width, _btnPerfSettings.Bottom + 4);
-                _btnAirSimOptions.Location = new Point(_btnPerfSettings.Left - _btnAirSimOptions.Width - 8, 12);
-                _airSimOptionsPanel.Location = new Point(_btnAirSimOptions.Left - _airSimOptionsPanel.Width + _btnAirSimOptions.Width, _btnAirSimOptions.Bottom + 4);
-                _btnFlightSettings.Location = new Point(_btnAirSimOptions.Left - _btnFlightSettings.Width - 8, 12);
-                _flightSettingsPanel.Location = new Point(_btnFlightSettings.Left - _flightSettingsPanel.Width + _btnFlightSettings.Width, _btnFlightSettings.Bottom + 4);
-
-                // HUD cards, both pinned to the right edge and stacked - the trim card deliberately does
-                // NOT track the sticks. Following them meant it shifted around whenever Height/Spacing
-                // moved, and a control that wanders is harder to reach for than one that's simply always
-                // in the same place.
-                _cameraHud.Location = new Point(videoArea.ClientSize.Width - _cameraHud.Width - 12, 52);
-                _trimHud.Location = new Point(videoArea.ClientSize.Width - _trimHud.Width - 12, _cameraHud.Bottom + 8);
                 RecomposeVideo();
             }
+
             videoArea.Resize += (s, e) => RepositionOverlay();
             RepositionOverlay();
 
-            // A popup closes once the pointer has been inside it and then leaves. The "has been
-            // entered" gate matters: without it, opening a panel would close it again on the very next
-            // tick, since the pointer is still up on the button that opened it and not yet on the panel.
-            _popups = new[] { _stickSettingsPanel, _perfSettingsPanel, _airSimOptionsPanel, _flightSettingsPanel };
-            _popupWatch.Tick += (s, e) =>
-            {
-                // Mid-drag, hands off entirely - dragging a slider far enough to leave the panel would
-                // otherwise close it out from under the drag that's still in progress.
-                if (MouseButtons != MouseButtons.None) return;
-                // Flushed here rather than only at shutdown, so a crash or a kill doesn't lose the
-                // session's settings. Gated behind the no-button-held check above, which debounces a
-                // slider drag down to a single write when the drag ends instead of one per tick.
-                _settings.SaveIfDirty();
-                foreach (var p in _popups)
-                {
-                    if (!p.Visible) { _popupEntered.Remove(p); continue; }
-                    // An open combo's dropdown is its own window outside the panel's bounds, so the
-                    // cursor reads as "left the panel" while the list is still open.
-                    if (p.Controls.OfType<ComboBox>().Any(c => c.DroppedDown)) continue;
-                    if (p.ClientRectangle.Contains(p.PointToClient(Cursor.Position))) _popupEntered.Add(p);
-                    else if (_popupEntered.Remove(p)) p.Visible = false;
-                }
-            };
-            _popupWatch.Start();
+            // Settings are flushed on a timer rather than only at shutdown, so a crash or a kill doesn't
+            // cost the session's settings. Skipping while a mouse button is held debounces a slider drag
+            // down to a single write when the drag ends, instead of one write per tick.
+            _settingsFlush.Tick += (s, e) => { if (MouseButtons == MouseButtons.None) _settings.SaveIfDirty(); };
+            _settingsFlush.Start();
 
             // Persisted settings. Registration captures each control's current value as its default, so
             // it has to happen after everything above has configured them and before Load() applies the
@@ -1100,6 +1292,8 @@ namespace HS175D
             _settings.Register("perf", "pollDelay", _sldPollDelay);
             _settings.Register("perf", "renderQuality", _sldRenderQuality);
 
+            _settings.Register("capture", "burnBoxes", _chkBurnBoxes);
+            _settings.Register("capture", "convertMp4", _chkMp4);
             _settings.Register("airsim", "hideMessages", _chkHideMessages);
             _settings.Register("airsim", "showTelemetry", _chkShowTelemetry);
 
@@ -1117,7 +1311,12 @@ namespace HS175D
             _btnResetPerf.Click += (s, e) => _settings.ResetGroup("perf");
             _btnResetAirSim.Click += (s, e) => _settings.ResetGroup("airsim");
 
+            // Dock order is resolved from the LAST child backwards, so the Fill goes in first and the
+            // bars added after it claim their edges before it gets the remainder: the three top bars
+            // span the full width, then the sidebar takes the right of what's left, then videoArea
+            // fills the rest.
             Controls.Add(videoArea);
+            Controls.Add(_sideBar);
             Controls.Add(toolbar);
             Controls.Add(top);
             Controls.Add(airSimBar);   // added last -> frontmost in z-order -> docks above "top"
@@ -1173,8 +1372,9 @@ namespace HS175D
             _ = Task.Run(() => WindLoop(_lifetimeCts.Token));
             Disposed += (s, e) =>
             {
-                _popupWatch.Stop(); _popupWatch.Dispose();
+                _settingsFlush.Stop(); _settingsFlush.Dispose();
                 _settings.Save();
+                lock (_recordGate) { _recorder?.Dispose(); _recorder = null; }
                 _lifetimeCts.Cancel(); _client.Dispose(); _videoClient.Dispose();
                 _video.Image?.Dispose(); _baseFrame?.Dispose();
                 lock (_fullFrameLock) { _latestFullFrame?.Dispose(); }
@@ -1678,6 +1878,13 @@ namespace HS175D
                             };
                             if (frame != null)
                             {
+                                // Stills and recording take the FULL-resolution capture, before any
+                                // display scaling and before the sticks/boxes are composited on - what
+                                // gets saved is the drone's camera image, not a picture of this UI.
+                                // Done synchronously here so it can't race the UI callback that owns
+                                // disposing this bitmap.
+                                _lastCaptureSize = frame.Size;
+                                CaptureIfRequested(frame);
                                 // Full-resolution clone for DetectionLoop, taken BEFORE any display
                                 // scaling below - so turning the "Video display size" slider down
                                 // doesn't also degrade what YOLO sees. Only bother cloning when

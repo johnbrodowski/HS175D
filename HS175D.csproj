@@ -2,7 +2,11 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Windows SDK version pinned onto the TFM (rather than a plain net10.0-windows) so the WinRT
+         projections are available - specifically Windows.Media.Transcoding, which is what converts a
+         finished MJPEG recording to H.264 MP4 using Windows' own encoder instead of a bundled tool.
+         19041 is the 2004 SDK, comfortably older than any machine this runs on. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
