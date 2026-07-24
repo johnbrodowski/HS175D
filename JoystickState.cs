@@ -22,10 +22,14 @@ namespace HS175D
     /// </summary>
     public sealed class JoystickState
     {
-        public const int Radius = 55;
-        public const int KnobRadius = 22;
-        public const int Diameter = 2 * Radius + 16;   // matches the old Control's Size (padding included)
-        const int MaxTravel = Radius - KnobRadius;
+        /// <summary>Ring radius in pixels, operator-adjustable (Sticks panel). Was a const; a fixed
+        /// size can't suit both a desktop monitor and a tablet being flown with thumbs. KnobRadius is
+        /// derived rather than separately settable so the stick always scales as one piece - 0.4 is the
+        /// ratio the original fixed 55/22 pair used.</summary>
+        public int Radius = 55;
+        public int KnobRadius => (int)(Radius * 0.4f);
+        public int Diameter => 2 * Radius + 16;   // matches the old Control's Size (padding included)
+        int MaxTravel => Radius - KnobRadius;
 
         int _knobX, _knobY;   // pixel offset from centre
         Point _dragAnchorCursor;      // cursor position at MouseDown
