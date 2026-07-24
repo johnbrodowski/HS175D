@@ -7,11 +7,15 @@ namespace HS175D.AirSim
     /// degrees from the orientation quaternion, landed state from the LandedState enum (0=Landed,
     /// 1=Flying). VxMps/VyMps/VzMps are linear_velocity straight from kinematics_estimated, same
     /// NED convention as X/Y/Z (+z down, so climbing is negative VzMps).</summary>
+    /// <summary>Lat/Lon/GpsAltM come from getMultirotorState's gps_location (a GeoPoint), which is the
+    /// sim's own geodetic position derived from the OriginGeopoint in settings.json. They're 0 when the
+    /// telemetry came from GetGroundTruthKinematics, which carries no GPS at all.</summary>
     public readonly record struct AirSimTelemetry(
         double X, double Y, double Z,
         double RollDeg, double PitchDeg, double YawDeg,
         int LandedState,
-        double VxMps, double VyMps, double VzMps);
+        double VxMps, double VyMps, double VzMps,
+        double Lat = 0, double Lon = 0, double GpsAltM = 0);
 
     /// <summary>
     /// Everything this app needs from AirSim's multirotor RPC API, built directly against the
@@ -172,11 +176,35 @@ namespace HS175D.AirSim
             var (roll, pitch, yaw) = QuatToEulerDeg(
                 ToDouble(ori["w_val"]), ToDouble(ori["x_val"]), ToDouble(ori["y_val"]), ToDouble(ori["z_val"]));
             int landed = map.TryGetValue("landed_state", out var ls) ? Convert.ToInt32(ls) : 0;
+            // gps_location is a GeoPoint on the MultirotorState - no extra RPC needed, it's already in
+            // this response. Guarded because it's absent from the ground-truth-kinematics shape and
+            // there's no reason to make telemetry fail over a missing optional field.
+            double lat = 0, lon = 0, gpsAlt = 0;
+            if (map.TryGetValue("gps_location", out var geo) && geo != null)
+            {
+                var g = AsMap(geo);
+                if (g.TryGetValue("latitude", out var la)) lat = ToDouble(la);
+                if (g.TryGetValue("longitude", out var lo)) lon = ToDouble(lo);
+                if (g.TryGetValue("altitude", out var al)) gpsAlt = ToDouble(al);
+            }
             return new AirSimTelemetry(
                 ToDouble(pos["x_val"]), ToDouble(pos["y_val"]), ToDouble(pos["z_val"]),
                 roll, pitch, yaw, landed,
-                ToDouble(vel["x_val"]), ToDouble(vel["y_val"]), ToDouble(vel["z_val"]));
+                ToDouble(vel["x_val"]), ToDouble(vel["y_val"]), ToDouble(vel["z_val"]),
+                lat, lon, gpsAlt);
         }
+
+        /// <summary>simSetWind - a single world-frame NED Vector3r in m/s, applied to every vehicle.
+        /// Persists until set again, so it's re-sent on connect rather than assumed to survive.</summary>
+        public void SimSetWind(float vx, float vy, float vz) =>
+            _rpc.Call("simSetWind", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(1);
+                w.WriteMapHeader(3);
+                w.Write("x_val"); w.Write(vx);
+                w.Write("y_val"); w.Write(vy);
+                w.Write("z_val"); w.Write(vz);
+            });
 
         /// <summary>Repositions a camera - external=false targets camera "0", the vehicle's own
         /// onboard camera (APIPCamera::setCameraPose's own parameter is literally named

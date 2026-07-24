@@ -35,8 +35,20 @@ namespace HS175D
         /// (AirSimPanel keeps this as _video's own local coordinates).</summary>
         public Point Center;
 
-        /// <summary>0.0 (invisible) - 1.0 (fully opaque); scales both the ring and knob alpha together.</summary>
-        public float Opacity = 1f;
+        /// <summary>0.0 (invisible) - 1.0 (fully opaque). Ring and knob are separate so the outer ring
+        /// can be faded almost away while the knob stays readable, or the reverse.</summary>
+        public float RingOpacity = 1f;
+        public float KnobOpacity = 1f;
+
+        /// <summary>Ring (fill + outline) and knob colours. The ring uses one colour for both its fill
+        /// and its outline so a single control can drive it.</summary>
+        public Color RingColor = Theme.Text;
+        public Color KnobColor = Theme.Accent;
+
+        /// <summary>Hides the stick entirely. Also switches off hit-testing - an invisible stick that
+        /// still swallowed drags would be a trap, particularly when flying on the gamepad with the
+        /// on-screen sticks turned off deliberately.</summary>
+        public bool Visible = true;
 
         public bool Dragging { get; private set; }
 
@@ -45,6 +57,7 @@ namespace HS175D
 
         public bool HitTest(Point p)
         {
+            if (!Visible) return false;
             double dx = p.X - Center.X, dy = p.Y - Center.Y;
             return dx * dx + dy * dy <= (double)Radius * Radius;
         }
@@ -110,13 +123,18 @@ namespace HS175D
         /// AirSimPanel.RecomposeVideo, which draws this onto a copy of the latest video frame).</summary>
         public void Draw(Graphics g)
         {
+            if (!Visible) return;
             int cx = Center.X, cy = Center.Y;
-            using (var ringBrush = new SolidBrush(Color.FromArgb((int)(70 * Opacity), Theme.Text)))
+            using (var ringBrush = new SolidBrush(Color.FromArgb(Alpha(70, RingOpacity), RingColor)))
                 g.FillEllipse(ringBrush, cx - Radius, cy - Radius, Radius * 2, Radius * 2);
-            using (var ringPen = new Pen(Color.FromArgb((int)(120 * Opacity), Theme.Muted)))
+            using (var ringPen = new Pen(Color.FromArgb(Alpha(120, RingOpacity), RingColor)))
                 g.DrawEllipse(ringPen, cx - Radius, cy - Radius, Radius * 2, Radius * 2);
-            using (var knobBrush = new SolidBrush(Color.FromArgb((int)(190 * Opacity), Theme.Accent)))
+            using (var knobBrush = new SolidBrush(Color.FromArgb(Alpha(190, KnobOpacity), KnobColor)))
                 g.FillEllipse(knobBrush, cx + _knobX - KnobRadius, cy + _knobY - KnobRadius, KnobRadius * 2, KnobRadius * 2);
         }
+
+        // The base alphas above are what the original fixed styling used; opacity scales them, and the
+        // clamp keeps a rounding overshoot from throwing out of Color.FromArgb's 0-255 range.
+        static int Alpha(int baseAlpha, float opacity) => Math.Clamp((int)(baseAlpha * opacity), 0, 255);
     }
 }

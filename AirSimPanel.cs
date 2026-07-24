@@ -97,6 +97,35 @@ namespace HS175D
 
         static float Expo(float v) => StickExpo * v * v * v + (1f - StickExpo) * v;   // v^3 keeps the sign
 
+        // A TrackBar has no built-in value readout, so each slider's own caption doubles as one.
+        // Wired here rather than at each call site so no slider can be added later without one.
+        static void BindValueLabel(Label label, TrackBar slider, string caption, string suffix)
+        {
+            void Update() => label.Text = $"{caption}   {slider.Value}{suffix}";
+            slider.ValueChanged += (s, e) => Update();
+            Update();
+        }
+
+        // Single-slider colour control: hue only, held at a moderate saturation so every position on
+        // the slider lands somewhere readable over video rather than on a screaming primary. Standard
+        // HSV->RGB; hue wraps at 360 so the slider's two ends meet.
+        static Color FromHue(int hueDeg)
+        {
+            const float sat = 0.65f, val = 1f;
+            float h = (hueDeg % 360) / 60f;
+            float c = val * sat, x = c * (1f - MathF.Abs(h % 2f - 1f)), m = val - c;
+            (float r, float g, float b) = (int)h switch
+            {
+                0 => (c, x, 0f),
+                1 => (x, c, 0f),
+                2 => (0f, c, x),
+                3 => (0f, x, c),
+                4 => (x, 0f, c),
+                _ => (c, 0f, x),
+            };
+            return Color.FromArgb((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255));
+        }
+
         // Operator-facing "tilt aggressiveness" (0-1, driven by the Flight panel's 0-100% slider).
         // A multirotor can only accelerate horizontally BY tilting - that's not a tuning choice, it's
         // how the airframe works - so 0% can't mean literally zero tilt. What it does mean is easing
@@ -111,7 +140,7 @@ namespace HS175D
         // let go. Braking does tilt, but that's a tilt the operator asked for by centring the stick,
         // and it's over quickly - unlike acceleration tilt, which is the part that was unwanted.
         const float GentleSmoothingTau = 5.0f;   // seconds, the 0% end
-        volatile float _tiltAggressiveness = 1f;   // 1.0 = 100% = the measured-best tau=0.8s tuning
+        volatile float _tiltAggressiveness = 0.2f;   // 20%, matching _sldTiltAggression's default
 
         // Blends on 1/tau rather than on tau directly. Residual velocity error - and so the tilt
         // actually seen - goes roughly as 1/tau, so interpolating the reciprocal makes the slider
@@ -148,6 +177,12 @@ namespace HS175D
         // control-call duration parameter was. Flight control and video now can't block each other.
         readonly AirSimMultirotorClient _videoClient = new();
         readonly CancellationTokenSource _lifetimeCts = new();
+        // Auto-close for the settings popups. Driven by polling the cursor rather than by MouseLeave,
+        // because MouseLeave fires on a panel the instant the pointer moves onto one of its OWN child
+        // controls - every slider in there would have slammed the panel shut the moment it was touched.
+        readonly System.Windows.Forms.Timer _popupWatch = new() { Interval = 150 };
+        Panel[] _popups = Array.Empty<Panel>();
+        readonly HashSet<Panel> _popupEntered = new();
         volatile bool _apiControlEnabled;
         volatile bool _armed;
         volatile bool _sticksLive;   // gate on MoveByStick, mirrors DroneControl.cs's "_armed gates ControlLoop" pattern
@@ -171,8 +206,8 @@ namespace HS175D
         // ahead of the prop disc, so the drone is behind the lens and simply never rendered - the
         // nose-cam view a real FPV rig gives, without having to hide the mesh.
         const float CameraOffsetX = 0.5f, CameraOffsetZ = 0f;
-        volatile float _cameraTiltRad = 0.3f;
-        volatile float _cameraFovDeg = 90f;   // AirSim's own CameraDefaults default
+        volatile float _cameraTiltRad = 0f;     // straight ahead, matching _sldCameraTilt's default
+        volatile float _cameraFovDeg = 120f;    // fully zoomed out, matching _sldCameraZoom's default
 
         // The two vehicle-mounted cameras the sliders have to drive to cover every capture method:
         // "0" is what the RPC methods render (simGetImage/simGetImages take a camera name), "fpv" is
@@ -195,6 +230,48 @@ namespace HS175D
         {
             foreach (var cam in ViewCameras)
                 try { _videoClient.SimSetCameraFov(cam, fovDeg, external: false); } catch { }
+        }
+
+        volatile float _windSpeedMps;
+        volatile float _windFromDeg = 270f;
+        volatile float _yawDeg;   // latest heading from TelemetryLoop, for the world->body wind rotation
+
+        // Fraction of the wind's speed the airframe actually gets carried at, once it stops being
+        // rejected. This exists because simSetWind ALONE is barely felt: we command velocity through
+        // moveByVelocityBodyFrame, and SimpleFlight's velocity controller treats wind as a disturbance
+        // and cancels it - which is exactly what a closed-loop controller is supposed to do. Pushing
+        // the m/s higher just fights that controller. Adding the wind to the SETPOINT instead means the
+        // drone is genuinely asked to travel downwind, so it drifts and has to be flown against, the
+        // way the real aircraft behaves. simSetWind is still sent as well, so the airframe keeps
+        // tilting into it and the physics stays honest - this only supplies the part the controller
+        // was eating. 0.6 => a 6 m/s wind carries the drone at ~3.6 m/s if it isn't corrected, which
+        // against MaxForwardSpeed=7.5 is a shove you have to actively hold against.
+        const float WindDriftFactor = 0.6f;
+
+        // World NED (+X north, +Y east) rotated into the body frame MoveByStick expects. Wind direction
+        // is the bearing it blows FROM, hence both components negated.
+        (float Bx, float By) WindInBodyFrame()
+        {
+            float speed = _windSpeedMps * WindDriftFactor;
+            if (speed <= 0f) return (0f, 0f);
+            float fromRad = _windFromDeg * MathF.PI / 180f;
+            float wx = -speed * MathF.Cos(fromRad);
+            float wy = -speed * MathF.Sin(fromRad);
+            float yawRad = _yawDeg * MathF.PI / 180f;
+            float c = MathF.Cos(yawRad), s = MathF.Sin(yawRad);
+            return (wx * c + wy * s, -wx * s + wy * c);
+        }
+
+        // Meteorological convention: the slider is the bearing the wind blows FROM, so the velocity
+        // vector points the opposite way - hence both components negated. World-frame NED, +X north
+        // and +Y east, and no vertical component (a steady horizontal wind is what's wanted here).
+        void ApplyWind()
+        {
+            if (!_videoClient.Connected) return;
+            float rad = _windFromDeg * MathF.PI / 180f;
+            float vx = -_windSpeedMps * MathF.Cos(rad);
+            float vy = -_windSpeedMps * MathF.Sin(rad);
+            Task.Run(() => { try { _videoClient.SimSetWind(vx, vy, 0f); } catch { } });
         }
 
         // WindowCapture.cs support - AirSimProcessWatchLoop finds+repositions the window, VideoLoop
@@ -285,23 +362,65 @@ namespace HS175D
         int _stickBottomMargin = 24;
         int _stickSideMargin = 24;
         readonly Button _btnStickSettings = Theme.Btn("⚙ Sticks", 0, 0, 90);
-        readonly Panel _stickSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(230, 176) };
-        readonly TrackBar _sldStickHeight = new() { Minimum = 0, Maximum = 300, Value = 24, TickFrequency = 25 };
-        readonly TrackBar _sldStickSpacing = new() { Minimum = 0, Maximum = 450, Value = 24, TickFrequency = 45 };
-        readonly TrackBar _sldStickOpacity = new() { Minimum = 5, Maximum = 100, Value = 100, TickFrequency = 10 };
+        // Two columns rather than one tall stack - eight sliders in a single column would run off the
+        // bottom of the video area. Every TrackBar here is AutoSize=false so its explicit 25px height
+        // is honoured; left at the default the control sizes itself taller than its SetBounds height
+        // and consecutive rows overlap each other.
+        readonly Panel _stickSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(460, 246) };
+        readonly CheckBox _chkShowSticks = new() { Text = "Show on-screen sticks", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
+        readonly TrackBar _sldStickHeight = new() { Minimum = 0, Maximum = 300, Value = 24, TickFrequency = 25, AutoSize = false };
+        readonly TrackBar _sldStickSpacing = new() { Minimum = 0, Maximum = 450, Value = 24, TickFrequency = 45, AutoSize = false };
+        // Minimum 1 (not 0) so "nearly invisible" stays reachable without the sticks vanishing entirely
+        // - that's what the Show checkbox is for, and a 0% slider would be an easy way to think they'd
+        // broken rather than hidden them.
+        readonly TrackBar _sldRingOpacity = new() { Minimum = 1, Maximum = 100, Value = 100, TickFrequency = 10, AutoSize = false };
+        readonly TrackBar _sldKnobOpacity = new() { Minimum = 1, Maximum = 100, Value = 100, TickFrequency = 10, AutoSize = false };
+        readonly TrackBar _sldRingHue = new() { Minimum = 0, Maximum = 360, Value = 210, TickFrequency = 30, AutoSize = false };
+        readonly TrackBar _sldKnobHue = new() { Minimum = 0, Maximum = 360, Value = 195, TickFrequency = 30, AutoSize = false };
+        // Trim, as a percentage of full stick travel, added AFTER the expo curve so a given trim step
+        // is the same size wherever the stick is - run through expo instead, the cubic would squash
+        // small trims to almost nothing near centre, which is exactly where trim has to work.
+        // Two bidirectional sliders cover all four directions, the way a real transmitter's trims do.
+        readonly TrackBar _sldPitchTrim = new() { Minimum = -25, Maximum = 25, Value = 0, TickFrequency = 5, AutoSize = false };
+        readonly TrackBar _sldRollTrim = new() { Minimum = -25, Maximum = 25, Value = 0, TickFrequency = 5, AutoSize = false };
+        volatile float _pitchTrim, _rollTrim;
+        // Trims ride on the HUD next to the right stick - that's the stick they act on (roll/pitch), and
+        // it mirrors where a real transmitter puts its trim tabs: on the stick they correct.
+        readonly Panel _trimHud = new() { BackColor = Theme.Bg1, Size = new Size(164, 82) };
+        readonly Label _lblTrim = Theme.Lbl("Trim", 8, 4);
 
         // Chase-cam tilt/zoom, live-adjustable, side by side (an earlier stacked layout let the
         // zoom slider get clipped by too-short a panel). Tilt range +-60deg around the initial
         // 0.3rad (~17deg) down-tilt; zoom is real FOV (narrower = more zoomed in), range picked to
         // stay sane (a very wide FOV distorts, a very narrow one is hard to frame the vehicle in).
         readonly Button _btnFlightSettings = Theme.Btn("🛩 Flight", 0, 0, 86);
-        readonly Panel _flightSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(400, 76) };
-        readonly TrackBar _sldTiltAggression = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 25 };
-        readonly TrackBar _sldYawAggression = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 25 };
-        readonly Button _btnCameraSettings = Theme.Btn("📷 Camera", 0, 0, 90);
-        readonly Panel _cameraSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(340, 76) };
-        readonly TrackBar _sldCameraTilt = new() { Minimum = -60, Maximum = 60, Value = 17, TickFrequency = 15 };
-        readonly TrackBar _sldCameraZoom = new() { Minimum = 20, Maximum = 120, Value = 90, TickFrequency = 20 };
+        readonly Panel _flightSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(400, 126) };
+        readonly TrackBar _sldTiltAggression = new() { Minimum = 0, Maximum = 100, Value = 20, TickFrequency = 25, AutoSize = false };
+        readonly TrackBar _sldYawAggression = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 25, AutoSize = false };
+        // Wind, in tenths of a m/s so the slider can resolve a genuinely light breeze - Beaufort 2 is
+        // only 1.6-3.3 m/s, which would be three whole steps on a 0-10 integer slider. Direction is the
+        // compass bearing the wind blows FROM, the way wind is normally quoted.
+        //
+        // Ceiling raised 10 -> 50 m/s to make the wind hit harder. Deliberately done by widening the
+        // range rather than by quietly multiplying the commanded vector: any given slider POSITION now
+        // yields 5x the wind it did before (20% of travel was 2 m/s, it's now 10 m/s), which is the
+        // requested 5x force, while the number on the label stays a truthful m/s figure that matches
+        // what AirSim is actually being told. A hidden multiplier would have made the readout a lie.
+        readonly TrackBar _sldWindSpeed = new() { Minimum = 0, Maximum = 500, Value = 0, TickFrequency = 50, AutoSize = false };
+        readonly TrackBar _sldWindDir = new() { Minimum = 0, Maximum = 359, Value = 270, TickFrequency = 45, AutoSize = false };
+        // Camera controls live on the HUD itself (always visible, pinned to the right edge) rather than
+        // behind a toggle button the way the tuning panels do - these are in-flight controls, the same
+        // as the gimbal buttons on the real app's bar, so hiding them behind a click is wrong.
+        readonly Panel _cameraHud = new() { BackColor = Theme.Bg1, Size = new Size(176, 128) };
+        // -90 = straight down (the "bottom camera"), 0 = straight ahead. Sign is inverted when converted
+        // to radians, since AirSim's camera pitch takes POSITIVE as looking down.
+        readonly TrackBar _sldCameraTilt = new() { Minimum = -90, Maximum = 0, Value = 0, TickFrequency = 15, AutoSize = false };
+        readonly TrackBar _sldCameraZoom = new() { Minimum = 20, Maximum = 120, Value = 120, TickFrequency = 20, AutoSize = false };
+        // Stands in for the real drone's camera switch: there's only one camera, so "bottom" just pins
+        // tilt to -90 and locks the slider until it's switched back.
+        readonly Button _btnBottomCam = Theme.Btn("Cam: Forward", 0, 0, 160);
+        bool _bottomCam;
+        int _tiltBeforeBottomCam;
 
         // AirSim options: window capture shows the WHOLE window, unlike simGetImage's clean
         // camera-only render, so AirSim's own on-screen log/debug text is now visible too unless
@@ -332,9 +451,9 @@ namespace HS175D
         readonly ComboBox _cmbResolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Bg2, ForeColor = Theme.Text };
         readonly ComboBox _cmbPriority = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Bg2, ForeColor = Theme.Text };
         readonly ComboBox _cmbCaptureMethod = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Bg2, ForeColor = Theme.Text };
-        readonly TrackBar _sldVideoSize = new() { Minimum = 30, Maximum = 100, Value = 100, TickFrequency = 10 };
-        readonly TrackBar _sldPollDelay = new() { Minimum = 0, Maximum = 100, Value = 10, TickFrequency = 10 };
-        readonly TrackBar _sldRenderQuality = new() { Minimum = 0, Maximum = 3, Value = 0, TickFrequency = 1 };
+        readonly TrackBar _sldVideoSize = new() { Minimum = 30, Maximum = 100, Value = 100, TickFrequency = 10, AutoSize = false };
+        readonly TrackBar _sldPollDelay = new() { Minimum = 0, Maximum = 100, Value = 10, TickFrequency = 10, AutoSize = false };
+        readonly TrackBar _sldRenderQuality = new() { Minimum = 0, Maximum = 3, Value = 0, TickFrequency = 1, AutoSize = false };
 
         readonly ToolTip _tip = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 80, ShowAlways = true };
 
@@ -479,38 +598,114 @@ namespace HS175D
             // Tablet-adjustable stick position/spacing/opacity (mirrors DronePage.xaml.cs's own
             // Height/Spacing sliders, plus Opacity since these sticks are now genuinely see-through
             // over the video - JoystickState.cs - rather than the MAUI app's fixed translucency).
+            // Left column: placement + opacity. Right column: colour + trim. 50px row pitch (18px
+            // label, 25px slider, 7px gap) - the sliders are AutoSize=false so 25 is what they get.
             var lblStickHeight = Theme.Lbl("Height", 8, 6);
-            _sldStickHeight.SetBounds(8, 24, 210, 40);
-            var lblStickSpacing = Theme.Lbl("Spacing", 8, 62);
-            _sldStickSpacing.SetBounds(8, 80, 210, 40);
-            var lblStickOpacity = Theme.Lbl("Opacity", 8, 118);
-            _sldStickOpacity.SetBounds(8, 136, 210, 40);
+            _sldStickHeight.SetBounds(8, 24, 210, 25);
+            var lblStickSpacing = Theme.Lbl("Spacing", 8, 56);
+            _sldStickSpacing.SetBounds(8, 74, 210, 25);
+            var lblRingOpacity = Theme.Lbl("Outer ring opacity", 8, 106);
+            _sldRingOpacity.SetBounds(8, 124, 210, 25);
+            var lblKnobOpacity = Theme.Lbl("Inner circle opacity", 232, 6);
+            _sldKnobOpacity.SetBounds(232, 24, 210, 25);
+            var lblRingHue = Theme.Lbl("Outer ring colour", 232, 56);
+            _sldRingHue.SetBounds(232, 74, 210, 25);
+            var lblKnobHue = Theme.Lbl("Inner circle colour", 232, 106);
+            _sldKnobHue.SetBounds(232, 124, 210, 25);
+            _chkShowSticks.SetBounds(8, 156, 230, 22);
+
+            BindValueLabel(lblStickHeight, _sldStickHeight, "Height", "px");
+            BindValueLabel(lblStickSpacing, _sldStickSpacing, "Spacing", "px");
+            BindValueLabel(lblRingOpacity, _sldRingOpacity, "Outer ring opacity", "%");
+            BindValueLabel(lblKnobOpacity, _sldKnobOpacity, "Inner circle opacity", "%");
+            BindValueLabel(lblRingHue, _sldRingHue, "Outer ring colour", "°");
+            BindValueLabel(lblKnobHue, _sldKnobHue, "Inner circle colour", "°");
+
+            _tip.SetToolTip(_chkShowSticks, "Hides the on-screen sticks completely - useful when flying on a gamepad. While hidden they also stop accepting mouse/touch drags, so there's nothing invisible to catch a click.");
             _tip.SetToolTip(_sldStickHeight, "How far up from the bottom edge the sticks sit.");
             _tip.SetToolTip(_sldStickSpacing, "How far the sticks are inset from the side edges - higher = closer together, for easier reach on a tablet.");
-            _tip.SetToolTip(_sldStickOpacity, "How see-through the sticks are over the video.");
-            _stickSettingsPanel.Controls.AddRange(new Control[] { lblStickHeight, _sldStickHeight, lblStickSpacing, _sldStickSpacing, lblStickOpacity, _sldStickOpacity });
-            _tip.SetToolTip(_btnStickSettings, "Adjust how far up, how close together, and how see-through the flight sticks are.");
+            _tip.SetToolTip(_sldRingOpacity, "How see-through the big outer ring is, from nearly invisible to solid.");
+            _tip.SetToolTip(_sldKnobOpacity, "How see-through the inner circle (the part that follows the stick) is, from nearly invisible to solid.");
+            _tip.SetToolTip(_sldRingHue, "Colour of both outer rings.");
+            _tip.SetToolTip(_sldKnobHue, "Colour of both inner circles.");
+            _stickSettingsPanel.Controls.AddRange(new Control[]
+            {
+                lblStickHeight, _sldStickHeight, lblStickSpacing, _sldStickSpacing,
+                lblRingOpacity, _sldRingOpacity, lblKnobOpacity, _sldKnobOpacity,
+                lblRingHue, _sldRingHue, lblKnobHue, _sldKnobHue,
+                _chkShowSticks
+            });
+            _tip.SetToolTip(_btnStickSettings, "Adjust stick placement, transparency, colour, and visibility. Trim lives on the HUD beside the right stick.");
+
+            // Trim HUD - sits with the right stick (the one it corrects) rather than in the settings
+            // panel, so it can be nudged mid-flight the way a transmitter's trim tabs are.
+            _sldRollTrim.SetBounds(8, 22, 148, 25);
+            _sldPitchTrim.SetBounds(8, 52, 148, 25);
+            void UpdateTrimLabel() => _lblTrim.Text = $"Trim  L/R {_sldRollTrim.Value:+0;-0;0}%   F/B {_sldPitchTrim.Value:+0;-0;0}%";
+            UpdateTrimLabel();
+            _tip.SetToolTip(_sldRollTrim, "Left/right trim, as a percentage of full stick travel. Positive drifts right, negative left. Leave at 0 unless correcting a steady drift - anything non-zero means the drone keeps moving with the sticks centred, by design.");
+            _tip.SetToolTip(_sldPitchTrim, "Forward/back trim, as a percentage of full stick travel. Positive drifts forward, negative back. Same caveat as the left/right trim.");
+            _trimHud.Controls.AddRange(new Control[] { _lblTrim, _sldRollTrim, _sldPitchTrim });
+            _sldPitchTrim.ValueChanged += (s, e) => { _pitchTrim = _sldPitchTrim.Value / 100f; UpdateTrimLabel(); };
+            _sldRollTrim.ValueChanged += (s, e) => { _rollTrim = _sldRollTrim.Value / 100f; UpdateTrimLabel(); };
             _btnStickSettings.Click += (s, e) => _stickSettingsPanel.Visible = !_stickSettingsPanel.Visible;
             _sldStickHeight.ValueChanged += (s, e) => { _stickBottomMargin = _sldStickHeight.Value; RepositionOverlay(); };
             _sldStickSpacing.ValueChanged += (s, e) => { _stickSideMargin = _sldStickSpacing.Value; RepositionOverlay(); };
-            _sldStickOpacity.ValueChanged += (s, e) => { _stickLeft.Opacity = _stickRight.Opacity = _sldStickOpacity.Value / 100f; RecomposeVideo(); };
+            _sldRingOpacity.ValueChanged += (s, e) => { _stickLeft.RingOpacity = _stickRight.RingOpacity = _sldRingOpacity.Value / 100f; RecomposeVideo(); };
+            _sldKnobOpacity.ValueChanged += (s, e) => { _stickLeft.KnobOpacity = _stickRight.KnobOpacity = _sldKnobOpacity.Value / 100f; RecomposeVideo(); };
+            _sldRingHue.ValueChanged += (s, e) => { _stickLeft.RingColor = _stickRight.RingColor = FromHue(_sldRingHue.Value); RecomposeVideo(); };
+            _sldKnobHue.ValueChanged += (s, e) => { _stickLeft.KnobColor = _stickRight.KnobColor = FromHue(_sldKnobHue.Value); RecomposeVideo(); };
+            _chkShowSticks.CheckedChanged += (s, e) => { _stickLeft.Visible = _stickRight.Visible = _chkShowSticks.Checked; RecomposeVideo(); };
+            // Seed the colours from the sliders' defaults so what's drawn matches where they sit.
+            _stickLeft.RingColor = _stickRight.RingColor = FromHue(_sldRingHue.Value);
+            _stickLeft.KnobColor = _stickRight.KnobColor = FromHue(_sldKnobHue.Value);
 
             // Chase-cam tilt/zoom, side by side rather than stacked - applied live via a background
             // call (not on the UI thread, same reasoning as every other RPC call in this file)
             // whenever their sliders move, using whatever connection is up (_videoClient); harmless
             // no-op if not connected yet.
-            var lblCameraTilt = Theme.Lbl("Tilt", 8, 6);
-            _sldCameraTilt.SetBounds(8, 24, 150, 40);
-            var lblCameraZoom = Theme.Lbl("Zoom (FOV)", 172, 6);
-            _sldCameraZoom.SetBounds(172, 24, 150, 40);
-            _tip.SetToolTip(_sldCameraTilt, "Tilts the chase camera up/down. Negative = looks up, positive = looks down at the vehicle.");
+            _btnBottomCam.SetBounds(8, 6, 160, 26);
+            var lblCameraTilt = Theme.Lbl("Tilt", 8, 38);
+            _sldCameraTilt.SetBounds(8, 56, 160, 25);
+            var lblCameraZoom = Theme.Lbl("Zoom (FOV)", 8, 88);
+            _sldCameraZoom.SetBounds(8, 106, 160, 25);
+            BindValueLabel(lblCameraTilt, _sldCameraTilt, "Tilt", "°");
+            BindValueLabel(lblCameraZoom, _sldCameraZoom, "Zoom (FOV)", "°");
+            _tip.SetToolTip(_sldCameraTilt, "Camera pitch: 0 = straight ahead, -90 = straight down. Locked while the bottom camera is selected.");
             _tip.SetToolTip(_sldCameraZoom, "Camera field of view in degrees - lower = more zoomed in, higher = wider angle.");
-            _cameraSettingsPanel.Controls.AddRange(new Control[] { lblCameraTilt, _sldCameraTilt, lblCameraZoom, _sldCameraZoom });
-            _tip.SetToolTip(_btnCameraSettings, "Adjust the FPV camera's tilt and zoom.");
-            _btnCameraSettings.Click += (s, e) => _cameraSettingsPanel.Visible = !_cameraSettingsPanel.Visible;
+            _tip.SetToolTip(_btnBottomCam, "Switches between the forward and downward views. There's only one camera on this airframe, so 'bottom' pins the tilt to -90 and locks the slider; switching back restores the tilt you had.");
+            _cameraHud.Controls.AddRange(new Control[] { _btnBottomCam, lblCameraTilt, _sldCameraTilt, lblCameraZoom, _sldCameraZoom });
+            // Driving the slider (rather than _cameraTiltRad directly) keeps its label, its position and
+            // the committed angle in agreement; the explicit assignment afterwards covers the case where
+            // the value didn't actually change, which fires no ValueChanged.
+            _btnBottomCam.Click += (s, e) =>
+            {
+                _bottomCam = !_bottomCam;
+                _btnBottomCam.Text = _bottomCam ? "Cam: Bottom" : "Cam: Forward";
+                SetActive(_btnBottomCam, _bottomCam);
+                if (_bottomCam)
+                {
+                    _tiltBeforeBottomCam = _sldCameraTilt.Value;
+                    _sldCameraTilt.Value = _sldCameraTilt.Minimum;   // -90 = straight down
+                    _sldCameraTilt.Enabled = false;
+                }
+                else
+                {
+                    _sldCameraTilt.Enabled = true;
+                    _sldCameraTilt.Value = _tiltBeforeBottomCam;
+                }
+                _cameraTiltRad = -_sldCameraTilt.Value * MathF.PI / 180f;
+                if (_videoClient.Connected)
+                {
+                    float tilt = _cameraTiltRad;
+                    Task.Run(() => ApplyCameraTilt(tilt));
+                }
+            };
             _sldCameraTilt.ValueChanged += (s, e) =>
             {
-                _cameraTiltRad = _sldCameraTilt.Value * MathF.PI / 180f;
+                // Negated: the slider reads -90 for "looking down" (matching how the real aircraft's
+                // gimbal angle is described), while AirSim's camera pitch takes positive as down.
+                _cameraTiltRad = -_sldCameraTilt.Value * MathF.PI / 180f;
                 // Always external=false - see the _cameraPosed block's comment for why external=true
                 // is off the table entirely (crashes this AirSimNH build).
                 if (_videoClient.Connected)
@@ -532,9 +727,28 @@ namespace HS175D
             // Flight-feel settings. Purely client-side - this only shapes what velocity we ask for,
             // so it takes effect on the very next control tick with nothing to reconnect or relaunch.
             var lblTiltAggression = Theme.Lbl("Tilt aggressiveness", 8, 6);
-            _sldTiltAggression.SetBounds(8, 24, 184, 40);
+            _sldTiltAggression.SetBounds(8, 24, 184, 25);
             var lblYawAggression = Theme.Lbl("Rotation stop", 200, 6);
-            _sldYawAggression.SetBounds(200, 24, 184, 40);
+            _sldYawAggression.SetBounds(200, 24, 184, 25);
+            var lblWindSpeed = Theme.Lbl("Wind speed", 8, 56);
+            _sldWindSpeed.SetBounds(8, 74, 184, 25);
+            var lblWindDir = Theme.Lbl("Wind from", 200, 56);
+            _sldWindDir.SetBounds(200, 74, 184, 25);
+            BindValueLabel(lblTiltAggression, _sldTiltAggression, "Tilt aggressiveness", "%");
+            BindValueLabel(lblYawAggression, _sldYawAggression, "Rotation stop", "%");
+            void UpdateWindLabels()
+            {
+                lblWindSpeed.Text = $"Wind speed   {_sldWindSpeed.Value / 10f:F1} m/s";
+                lblWindDir.Text = $"Wind from   {_sldWindDir.Value}°";
+            }
+            UpdateWindLabels();
+            _tip.SetToolTip(_sldWindSpeed, "Steady wind speed in m/s, up to 50. A light breeze is roughly 1.6-3.3 m/s; a stiff wind you'd struggle to fly a small quad in is around 10-15. Applies to the whole sim and persists until changed - it's re-sent automatically on reconnect.");
+            _tip.SetToolTip(_sldWindDir, "Compass bearing the wind blows FROM, the way wind is normally quoted - 270 means a westerly, pushing the drone east.");
+            _flightSettingsPanel.Controls.AddRange(new Control[] { lblWindSpeed, _sldWindSpeed, lblWindDir, _sldWindDir });
+            // The slider values are mirrored into volatile fields because ApplyWind is also called from
+            // VideoLoop's connect path on a background thread, where touching a TrackBar isn't safe.
+            _sldWindSpeed.ValueChanged += (s, e) => { _windSpeedMps = _sldWindSpeed.Value / 10f; UpdateWindLabels(); ApplyWind(); };
+            _sldWindDir.ValueChanged += (s, e) => { _windFromDeg = _sldWindDir.Value; UpdateWindLabels(); ApplyWind(); };
             _tip.SetToolTip(_sldTiltAggression, "How hard the drone is allowed to tilt when SPEEDING UP. 100% = the responsive default. Lower values ease each speed increase in more gradually, so the airframe stays visually level instead of pitching into it - it still reaches the same top speed, it just takes longer to get there. Slowing down is unaffected at every setting: centring the sticks always stops the drone promptly and holds position.");
             _tip.SetToolTip(_sldYawAggression, "How sharply rotation starts and stops. 100% = centring the stick stops the turn almost immediately, like the real drone. Lower values let it coast round to a stop instead. Independent of tilt - changing yaw rate doesn't tilt the airframe, so there's no reason a snappy stop should cost you anything.");
             _flightSettingsPanel.Controls.AddRange(new Control[] { lblTiltAggression, _sldTiltAggression, lblYawAggression, _sldYawAggression });
@@ -579,11 +793,14 @@ namespace HS175D
             _cmbCaptureMethod.Items.AddRange(new object[] { "Window capture (best quality)", "RPC - PNG", "RPC - Raw (uncompressed)" });
             _cmbCaptureMethod.SelectedIndex = 0;
             var lblVideoSize = Theme.Lbl("Video display size", 8, 150);
-            _sldVideoSize.SetBounds(8, 168, 244, 40);
+            _sldVideoSize.SetBounds(8, 168, 244, 25);
             var lblPollDelay = Theme.Lbl("Capture poll delay", 8, 212);
-            _sldPollDelay.SetBounds(8, 230, 244, 40);
+            _sldPollDelay.SetBounds(8, 230, 244, 25);
             var lblRenderQuality = Theme.Lbl("Render quality (on next launch)", 8, 274);
-            _sldRenderQuality.SetBounds(8, 292, 244, 40);
+            _sldRenderQuality.SetBounds(8, 292, 244, 25);
+            BindValueLabel(lblVideoSize, _sldVideoSize, "Video display size", "%");
+            BindValueLabel(lblPollDelay, _sldPollDelay, "Capture poll delay", "ms");
+            BindValueLabel(lblRenderQuality, _sldRenderQuality, "Render quality (next launch)", "");
             _tip.SetToolTip(_cmbResolution, "AirSim capture resolution - only used by the RPC capture methods (written to settings.json, next-launch only). Window capture ignores this - it grabs the window at its own native size instead.");
             _tip.SetToolTip(_cmbPriority, "Windows process priority for the AirSim process itself - applied immediately if it's already running, and on every future launch.");
             _tip.SetToolTip(_cmbCaptureMethod, "Window capture grabs pixels straight off AirSim's own rendered window (native quality, no RPC/PNG round-trip) - requires AirSim running windowed (not headless), which is now the default from this panel's Launch button. RPC modes fall back to asking AirSim's API for a screenshot instead.");
@@ -626,8 +843,8 @@ namespace HS175D
             videoArea.Controls.Add(_btnToggleControls);
             videoArea.Controls.Add(_btnStickSettings);
             videoArea.Controls.Add(_stickSettingsPanel);
-            videoArea.Controls.Add(_btnCameraSettings);
-            videoArea.Controls.Add(_cameraSettingsPanel);
+            videoArea.Controls.Add(_cameraHud);
+            videoArea.Controls.Add(_trimHud);
             videoArea.Controls.Add(_btnPerfSettings);
             videoArea.Controls.Add(_perfSettingsPanel);
             videoArea.Controls.Add(_btnAirSimOptions);
@@ -649,18 +866,44 @@ namespace HS175D
                 _btnToggleControls.Location = new Point(videoArea.ClientSize.Width - _btnToggleControls.Width - 12, 12);
                 _btnStickSettings.Location = new Point(_btnToggleControls.Left - _btnStickSettings.Width - 8, 12);
                 _stickSettingsPanel.Location = new Point(_btnStickSettings.Left - _stickSettingsPanel.Width + _btnStickSettings.Width, _btnStickSettings.Bottom + 4);
-                _btnCameraSettings.Location = new Point(_btnStickSettings.Left - _btnCameraSettings.Width - 8, 12);
-                _cameraSettingsPanel.Location = new Point(_btnCameraSettings.Left - _cameraSettingsPanel.Width + _btnCameraSettings.Width, _btnCameraSettings.Bottom + 4);
-                _btnPerfSettings.Location = new Point(_btnCameraSettings.Left - _btnPerfSettings.Width - 8, 12);
+                _btnPerfSettings.Location = new Point(_btnStickSettings.Left - _btnPerfSettings.Width - 8, 12);
                 _perfSettingsPanel.Location = new Point(_btnPerfSettings.Left - _perfSettingsPanel.Width + _btnPerfSettings.Width, _btnPerfSettings.Bottom + 4);
                 _btnAirSimOptions.Location = new Point(_btnPerfSettings.Left - _btnAirSimOptions.Width - 8, 12);
                 _airSimOptionsPanel.Location = new Point(_btnAirSimOptions.Left - _airSimOptionsPanel.Width + _btnAirSimOptions.Width, _btnAirSimOptions.Bottom + 4);
                 _btnFlightSettings.Location = new Point(_btnAirSimOptions.Left - _btnFlightSettings.Width - 8, 12);
                 _flightSettingsPanel.Location = new Point(_btnFlightSettings.Left - _flightSettingsPanel.Width + _btnFlightSettings.Width, _btnFlightSettings.Bottom + 4);
+
+                // HUD cards, both pinned to the right edge and stacked - the trim card deliberately does
+                // NOT track the sticks. Following them meant it shifted around whenever Height/Spacing
+                // moved, and a control that wanders is harder to reach for than one that's simply always
+                // in the same place.
+                _cameraHud.Location = new Point(videoArea.ClientSize.Width - _cameraHud.Width - 12, 52);
+                _trimHud.Location = new Point(videoArea.ClientSize.Width - _trimHud.Width - 12, _cameraHud.Bottom + 8);
                 RecomposeVideo();
             }
             videoArea.Resize += (s, e) => RepositionOverlay();
             RepositionOverlay();
+
+            // A popup closes once the pointer has been inside it and then leaves. The "has been
+            // entered" gate matters: without it, opening a panel would close it again on the very next
+            // tick, since the pointer is still up on the button that opened it and not yet on the panel.
+            _popups = new[] { _stickSettingsPanel, _perfSettingsPanel, _airSimOptionsPanel, _flightSettingsPanel };
+            _popupWatch.Tick += (s, e) =>
+            {
+                // Mid-drag, hands off entirely - dragging a slider far enough to leave the panel would
+                // otherwise close it out from under the drag that's still in progress.
+                if (MouseButtons != MouseButtons.None) return;
+                foreach (var p in _popups)
+                {
+                    if (!p.Visible) { _popupEntered.Remove(p); continue; }
+                    // An open combo's dropdown is its own window outside the panel's bounds, so the
+                    // cursor reads as "left the panel" while the list is still open.
+                    if (p.Controls.OfType<ComboBox>().Any(c => c.DroppedDown)) continue;
+                    if (p.ClientRectangle.Contains(p.PointToClient(Cursor.Position))) _popupEntered.Add(p);
+                    else if (_popupEntered.Remove(p)) p.Visible = false;
+                }
+            };
+            _popupWatch.Start();
 
             Controls.Add(videoArea);
             Controls.Add(toolbar);
@@ -717,6 +960,7 @@ namespace HS175D
             _ = Task.Run(() => DetectionLoop(_lifetimeCts.Token));
             Disposed += (s, e) =>
             {
+                _popupWatch.Stop(); _popupWatch.Dispose();
                 _lifetimeCts.Cancel(); _client.Dispose(); _videoClient.Dispose();
                 _video.Image?.Dispose(); _baseFrame?.Dispose();
                 lock (_fullFrameLock) { _latestFullFrame?.Dispose(); }
@@ -891,7 +1135,7 @@ namespace HS175D
                 // actually touches it. Leaving ViewMode unset falls back to AirSim's own default
                 // (FlyWithMe for multirotor) - Unreal's own always-safe built-in chase camera, not
                 // controllable via our tilt/zoom sliders, but at least it doesn't crash the simulator.
-                WriteViewMode("Fpv");
+                WriteLaunchSettings(("ViewMode", "Fpv"), ("RecordUIVisible", false));
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,
@@ -948,8 +1192,16 @@ namespace HS175D
         // behind the vehicle, so the view stays roughly the chase view it was, but now genuinely
         // moves when the sliders do.
         //
-        // Written just before launch because AirSim only reads settings.json at startup.
-        static void WriteViewMode(string mode)
+        // RecordUIVisible=false is the other setting written here: it's what removes AirSim's red REC
+        // indicator from the lower-right of the viewport. That widget is composited into the window by
+        // Unreal itself, so window capture picks it up as part of the image - and being a bright red
+        // circle sitting in frame, it's exactly the sort of thing YOLO will keep finding. Removing it
+        // at the source beats masking a corner of the frame: nothing has to be excluded from detection,
+        // and the captured image is genuinely clean. Note it only affects window capture in the first
+        // place - the RPC methods render the camera alone and never include any UI.
+        //
+        // Both are written just before launch because AirSim only reads settings.json at startup.
+        static void WriteLaunchSettings(params (string Key, JsonNode? Value)[] entries)
         {
             try
             {
@@ -957,7 +1209,7 @@ namespace HS175D
                 if (!File.Exists(path)) return;
                 var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
                 if (root == null) return;
-                root["ViewMode"] = mode;
+                foreach (var (key, value) in entries) root[key] = value;
                 File.WriteAllText(path, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             }
             catch { /* best-effort - see WriteCaptureResolution's comment */ }
@@ -1082,10 +1334,21 @@ namespace HS175D
                         _lastControlTick = now;
 
                         // NED: climbing is negative vz, hence the negation on throttle (positive = stick pushed up = climb).
-                        float targetVx = Expo(_pitch) * MaxForwardSpeed;
-                        float targetVy = Expo(_roll) * MaxLateralSpeed;
+                        // Trim is added AFTER the expo curve on purpose - see _sldPitchTrim. Clamped so
+                        // trim can't push the commanded speed past full deflection.
+                        float targetVx = Math.Clamp(Expo(_pitch) + _pitchTrim, -1f, 1f) * MaxForwardSpeed;
+                        float targetVy = Math.Clamp(Expo(_roll) + _rollTrim, -1f, 1f) * MaxLateralSpeed;
                         float targetVz = -Expo(_throttle) * MaxVerticalSpeed;
                         float targetYawRate = Expo(_yaw) * MaxYawRateDeg;
+
+                        // Added to the setpoint, deliberately OUTSIDE the stick clamp above - wind can
+                        // legitimately carry the aircraft faster than its own commanded top speed, and
+                        // it must survive the sticks being centred. Note this means centring the sticks
+                        // no longer stops the drone dead once wind is dialled in: it drifts downwind
+                        // until corrected, which is the entire point.
+                        var (windBx, windBy) = WindInBodyFrame();
+                        targetVx += windBx;
+                        targetVy += windBy;
 
                         // alphaUp is what the Tilt slider scales; alphaDown is pinned to the measured
                         // tuning so letting go always stops the drone promptly and hands over to
@@ -1126,14 +1389,17 @@ namespace HS175D
                         try
                         {
                             var t = _client.GetMultirotorState();
+                            _yawDeg = (float)t.YawDeg;   // ControlLoop needs it to rotate world-frame wind into body frame
                             string landed = t.LandedState == 0 ? "Landed" : "Flying";
                             // NED: +z is down, so altitude/climb-rate are the negation of Z/VzMps.
                             double heading = t.YawDeg < 0 ? t.YawDeg + 360 : t.YawDeg;
                             double groundSpeed = Math.Sqrt(t.VxMps * t.VxMps + t.VyMps * t.VyMps);
+                            // 6dp is ~0.1m of latitude - any more is noise, any less loses real position.
                             string text = $"Altitude: {-t.Z:F1} m\r\n" +
                                           $"Heading: {heading:F0} deg\r\n" +
                                           $"Pitch: {t.PitchDeg:F1} deg   Roll: {t.RollDeg:F1} deg\r\n" +
                                           $"Speed: {groundSpeed:F1} m/s   Climb: {-t.VzMps:F1} m/s\r\n" +
+                                          $"GPS: {t.Lat:F6}, {t.Lon:F6}   ({t.GpsAltM:F1} m MSL)\r\n" +
                                           $"pos (x,y,z): {t.X:F2}, {t.Y:F2}, {t.Z:F2} m\r\n" +
                                           $"state: {landed}";
                             UiInvoke(() => _telemetry.Text = text);
@@ -1179,6 +1445,7 @@ namespace HS175D
                             {
                                 ApplyCameraTilt(_cameraTiltRad);
                                 ApplyCameraFov(_cameraFovDeg);
+                                ApplyWind();   // wind is sim-side state, so it needs re-sending per connection
                                 // Applies the AirSim Options panel's current checkbox state (defaults
                                 // checked) - the checkbox's own CheckedChanged only fires on a click,
                                 // so this is what makes the DEFAULT take effect on a fresh connection.
