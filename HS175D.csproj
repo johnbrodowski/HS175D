@@ -2,10 +2,19 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Windows SDK version pinned onto the TFM (rather than a plain net10.0-windows) so the WinRT
+         projections are available - specifically Windows.Media.Transcoding, which is what converts a
+         finished MJPEG recording to H.264 MP4 using Windows' own encoder instead of a bundled tool.
+         19041 is the 2004 SDK, comfortably older than any machine this runs on. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Needed for the OnnxRuntime.DirectML package's native runtimes\win-x64\native\*.dll assets
+         (onnxruntime.dll, DirectML.dll) to actually get copied to the output directory - a plain
+         RID-less "dotnet build" doesn't resolve/copy those without a concrete RuntimeIdentifier. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +25,13 @@
     <!-- native libmpv-2.dll for the low-latency mpv RTSP engine (own P/Invoke wrapper in MpvClient.cs).
          Replaced LibVLCSharp/VideoLAN.LibVLC.Windows — mpv tracks the live feed with far less delay. -->
     <PackageReference Include="Endpne.LibMPV.Windows" Version="0.41.0" />
+    <!-- Low-level msgpack codec only (MessagePackWriter/Reader) - AirSim has no official C# client,
+         so AirSim/MsgpackRpcClient.cs hand-rolls rpclib's msgpack-rpc wire protocol itself; this
+         package just supplies the binary encode/decode primitives instead of reinventing those too. -->
+    <PackageReference Include="MessagePack" Version="3.1.8" />
+    <!-- Local YOLOv5s inference (YoloOnnxDetector.cs) against AirSim frames - DirectML backend since
+         this machine only has an integrated GPU (Intel Iris Plus), not an NVIDIA/CUDA one. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.20.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,6 +47,8 @@
     <None Update="webroot\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- optional: drop mediamtx.exe in the project root to bundle the WebRTC video bridge -->
     <None Update="mediamtx.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('mediamtx.exe')" />
+    <!-- yolov5s.onnx (see YoloOnnxDetector.cs) - same export used to build the drone's own .rknn model -->
+    <None Update="models\yolov5s.onnx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -39,16 +57,22 @@
     <Compile Remove="WiFiClientBasic\**" />
     <Compile Remove="archive\**" />
     <Compile Remove="aircard_dump\**" />
+    <Compile Remove="RtspClientBinding\**" />
+    <Compile Remove="HS175D_MAUI\**" />
     <EmbeddedResource Remove="docs\**" />
     <EmbeddedResource Remove="drone_protocol\**" />
     <EmbeddedResource Remove="WiFiClientBasic\**" />
     <EmbeddedResource Remove="archive\**" />
     <EmbeddedResource Remove="aircard_dump\**" />
+    <EmbeddedResource Remove="RtspClientBinding\**" />
+    <EmbeddedResource Remove="HS175D_MAUI\**" />
     <None Remove="docs\**" />
     <None Remove="drone_protocol\**" />
     <None Remove="WiFiClientBasic\**" />
     <None Remove="archive\**" />
     <None Remove="aircard_dump\**" />
+    <None Remove="RtspClientBinding\**" />
+    <None Remove="HS175D_MAUI\**" />
   </ItemGroup>
 
 </Project>

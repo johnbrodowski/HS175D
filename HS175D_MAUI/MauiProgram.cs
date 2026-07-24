@@ -15,7 +15,14 @@ namespace HS175D_MAUI
                 {
                     fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
                     fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
-                });
+                })
+#if ANDROID
+                .ConfigureMauiHandlers(handlers =>
+                {
+                    handlers.AddHandler<RtspVideoView, RtspVideoViewHandler>();
+                })
+#endif
+                ;
 
 #if DEBUG
     		builder.Logging.AddDebug();

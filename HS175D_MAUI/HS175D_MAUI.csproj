@@ -42,7 +42,9 @@
 
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">15.0</SupportedOSPlatformVersion>
-		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>
+		<!-- 24.0 (was 21.0): the low-latency RTSP engine (rtsp-client-android) requires API 24;
+		     test phone is API 27 so this is a safe floor to raise. -->
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
 		<TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
 	</PropertyGroup>
@@ -70,6 +72,23 @@
 		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
 		<PackageReference Include="LibVLCSharp.MAUI" Version="3.10.0" />
 		<PackageReference Include="VideoLAN.LibVLC.Android" Version="3.6.5" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'" />
+	</ItemGroup>
+
+	<!-- Pin these explicitly to a matching pair - the RTSP engine's transitive deps (camera-core,
+	     media3-exoplayer) requested different, incompatible AndroidX Core/Core.Ktx versions and NuGet
+	     didn't fully unify them, leaving both an old separate core-ktx and a newer core (which now
+	     bundles the same Kotlin extensions internally) in the APK - "type X is defined multiple times"
+	     at D8/R8 dex time. Pinning both here to the same version forces one consistent copy. -->
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<PackageReference Include="Xamarin.AndroidX.Core" Version="1.19.0.1" />
+		<PackageReference Include="Xamarin.AndroidX.Core.Core.Ktx" Version="1.19.0.1" />
+	</ItemGroup>
+
+	<!-- Android-only low-latency RTSP engine (alexeyvasilyev/rtsp-client-android), see
+	     RtspVideoView.cs/Platforms/Android/RtspVideoViewHandler.cs. Conditioned to the android TFM
+	     since RtspClientBinding itself only targets net10.0-android. -->
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<ProjectReference Include="..\RtspClientBinding\RtspClientBinding.csproj" />
 	</ItemGroup>
 
 	<!-- VideoLAN.LibVLC.Android's own .targets only adds its native libs when the (now-deprecated)

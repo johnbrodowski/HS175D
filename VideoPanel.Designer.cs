@@ -30,6 +30,12 @@ namespace HS175D
             _chkFlush = new CheckBox();
             btnCam = new Button();
             _status = new Label();
+            _chkAiDetect = new CheckBox();
+            _lblAiInterval = new Label();
+            _aiInterval = new NumericUpDown();
+            btnStartNpu = new Button();
+            _lblReconnectInterval = new Label();
+            _reconnectInterval = new NumericUpDown();
             _videoHost = new Panel();
             _tip = new ToolTip(components);
             _bar.SuspendLayout();
@@ -47,9 +53,15 @@ namespace HS175D
             _bar.Controls.Add(_chkFlush);
             _bar.Controls.Add(btnCam);
             _bar.Controls.Add(_status);
+            _bar.Controls.Add(_chkAiDetect);
+            _bar.Controls.Add(_lblAiInterval);
+            _bar.Controls.Add(_aiInterval);
+            _bar.Controls.Add(btnStartNpu);
+            _bar.Controls.Add(_lblReconnectInterval);
+            _bar.Controls.Add(_reconnectInterval);
             _bar.Dock = DockStyle.Top;
             _bar.Name = "_bar";
-            _bar.Size = new Size(448, 86);
+            _bar.Size = new Size(448, 142);
             //
             // btnPlay
             //
@@ -126,6 +138,62 @@ namespace HS175D
             btnCam.Text = "Cam csi:0";
             btnCam.Click += btnCam_Click;
             //
+            // _chkAiDetect  (enable/disable NPU bounding-box detection on the live feed)
+            //
+            _chkAiDetect.Location = new Point(8, 90);
+            _chkAiDetect.Name = "_chkAiDetect";
+            _chkAiDetect.Size = new Size(160, 20);
+            _chkAiDetect.Text = "AI Detect (NPU)";
+            _chkAiDetect.CheckedChanged += chkAiDetect_CheckedChanged;
+            //
+            // _lblAiInterval
+            //
+            _lblAiInterval.AutoSize = true;
+            _lblAiInterval.Location = new Point(174, 92);
+            _lblAiInterval.Name = "_lblAiInterval";
+            _lblAiInterval.Size = new Size(70, 15);
+            _lblAiInterval.Text = "interval (s):";
+            //
+            // _aiInterval  (seconds between detection cycles — decoupled from live video framerate)
+            //
+            _aiInterval.DecimalPlaces = 1;
+            _aiInterval.Increment = new decimal(new int[] { 5, 0, 0, 65536 });   // 0.5
+            _aiInterval.Minimum = new decimal(new int[] { 5, 0, 0, 65536 });     // 0.5
+            _aiInterval.Maximum = new decimal(new int[] { 10, 0, 0, 0 });        // 10
+            _aiInterval.Value = new decimal(new int[] { 2, 0, 0, 0 });          // 2.0 default
+            _aiInterval.Location = new Point(248, 89);
+            _aiInterval.Name = "_aiInterval";
+            _aiInterval.Size = new Size(60, 23);
+            _aiInterval.ValueChanged += aiInterval_ValueChanged;
+            //
+            // btnStartNpu  (re-pushes + starts the on-device NPU stack — needed after every drone
+            // reboot/power-cycle, since it all lives in tmpfs and is wiped on power loss)
+            //
+            btnStartNpu.Location = new Point(316, 88);
+            btnStartNpu.Name = "btnStartNpu";
+            btnStartNpu.Size = new Size(124, 24);
+            btnStartNpu.Text = "⚙ Start NPU";
+            btnStartNpu.Click += btnStartNpu_Click;
+            //
+            // _lblReconnectInterval
+            //
+            _lblReconnectInterval.AutoSize = true;
+            _lblReconnectInterval.Location = new Point(8, 122);
+            _lblReconnectInterval.Name = "_lblReconnectInterval";
+            _lblReconnectInterval.Size = new Size(140, 15);
+            _lblReconnectInterval.Text = "Video reconnect (s):";
+            //
+            // _reconnectInterval  (proactive RTSP reconnect — fires before the drone's own
+            // ~60-70s session cap so the video panel refreshes itself instead of freezing)
+            //
+            _reconnectInterval.Minimum = new decimal(new int[] { 15, 0, 0, 0 });
+            _reconnectInterval.Maximum = new decimal(new int[] { 120, 0, 0, 0 });
+            _reconnectInterval.Value = new decimal(new int[] { 60, 0, 0, 0 });   // sweet spot confirmed in flight testing — 65/70 still showed a delay
+            _reconnectInterval.Location = new Point(154, 119);
+            _reconnectInterval.Name = "_reconnectInterval";
+            _reconnectInterval.Size = new Size(60, 23);
+            _reconnectInterval.ValueChanged += reconnectInterval_ValueChanged;
+            //
             // _status
             //
             _status.AutoEllipsis = true;
@@ -152,6 +220,10 @@ namespace HS175D
             _tip.SetToolTip(btnLowLat, "While the stream is LIVE, toggle the camera between 2.7K@25 and 2K_L@50 (CMD 127). Sending it live is safe; sending it with no stream up wedges the drone's video until reboot. Text shows the mode a tap switches TO.");
             _tip.SetToolTip(_chkFlush, "When buffered latency exceeds ~0.5 s, drop the demuxer/decoder buffers and jump to the live edge instead of playing catch-up (mpv 'drop-buffers'). Keeps the feed near real-time.");
             _tip.SetToolTip(btnCam, "Switch camera source (CMD 75 CSI_SWITCH). Cycles csi_num 0→1→2 — click while streaming until you get the front/main camera. The number shows the current csi_num sent.");
+            _tip.SetToolTip(_chkAiDetect, "Periodically grab a frame, run it through the drone's on-device NPU object detector, and draw bounding boxes over the live video. The live feed itself is never delayed by this — only the boxes update on the interval below.");
+            _tip.SetToolTip(_aiInterval, "Seconds between NPU detection cycles (0.5–10). Lower = fresher boxes but more load; the live video framerate is unaffected either way.");
+            _tip.SetToolTip(btnStartNpu, "Re-push and start the on-device NPU stack (kernel module, OpenVX libs, detector). Needed once after every drone reboot/power-cycle — it all lives in tmpfs and is wiped on power loss. Safe to click even if it's already running.");
+            _tip.SetToolTip(_reconnectInterval, "Seconds between proactive video reconnects. The drone's RTSP server hard-caps sessions at roughly 60-70s regardless of activity, so this refreshes the connection before that happens — set it comfortably under that, or a bit over it if you're relying on the reactive stall-catch as backup instead.");
             //
             // VideoPanel
             //
@@ -176,6 +248,12 @@ namespace HS175D
         private CheckBox _chkFlush;
         private Button btnCam;
         private Label _status;
+        private CheckBox _chkAiDetect;
+        private Label _lblAiInterval;
+        private NumericUpDown _aiInterval;
+        private Button btnStartNpu;
+        private Label _lblReconnectInterval;
+        private NumericUpDown _reconnectInterval;
         private Panel _videoHost;
         private ToolTip _tip;
     }

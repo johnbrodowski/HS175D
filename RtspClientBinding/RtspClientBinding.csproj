@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<!-- .NET-for-Android bindings library (not an app) wrapping alexeyvasilyev/rtsp-client-android
+		     (JitPack artifact library-client-rtsp) - a low-latency RTSP client that renders H.264
+		     frames straight off MediaCodec with no read-ahead buffering, unlike LibVLCSharp's
+		     ~1s-tuned-best-case pipeline. See docs-hub/pages/android-app.html "Video" section. -->
+		<TargetFramework>net10.0-android</TargetFramework>
+		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<AndroidApplication>false</AndroidApplication>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- Pulls the AAR + transitive Maven deps straight from JitPack - no manual .aar download,
+		     no separate Java binding project. Version pinned to the latest tagged release
+		     (2026-06-19, "support split nals"). NOTE: JitPack publishes this multi-module repo's
+		     single publishable artifact under the REPO name, not the Gradle module name
+		     (library-client-rtsp) - confirmed via the repo's own JitPack build.log. -->
+		<AndroidMavenLibrary Include="com.github.alexeyvasilyev:rtsp-client-android" Version="5.6.5" Repository="https://jitpack.io" />
+
+		<!-- jcodec has no Microsoft-maintained NuGet binding and its API surface fails C# binding
+		     codegen outright (messy Java generics/naming - class-vs-member name collisions, missing
+		     abstract overrides from generic erasure, etc. - a well-known jcodec-specific pain point).
+		     It's only used by this library's RtspImageView (bitmap-frame) path, which we never call -
+		     our low-latency path is RtspSurfaceView/MediaCodec. Bind="false" packages the raw jar onto
+		     the Java classpath (satisfying the dependency check + runtime linking) without generating
+		     any C# bindings for it, sidestepping the whole codegen minefield. -->
+		<AndroidMavenLibrary Include="org.jcodec:jcodec" Version="0.2.5" Bind="false" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The rest of the library's transitive Java deps DO have Microsoft-maintained NuGet
+		     bindings (XA4242 pointed at each of these) - version-matched exactly to what
+		     rtsp-client-android 5.6.5 declares, so use those instead of re-binding them too. -->
+		<PackageReference Include="Xamarin.Kotlin.StdLib" Version="2.4.0.1" />
+		<PackageReference Include="Xamarin.AndroidX.Annotation" Version="1.10.0.1" />
+		<PackageReference Include="Xamarin.AndroidX.Camera.Core" Version="1.6.1.1" />
+		<PackageReference Include="Xamarin.AndroidX.Media3.ExoPlayer" Version="1.10.1.1" />
+	</ItemGroup>
+
+</Project>

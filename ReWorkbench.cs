@@ -57,6 +57,7 @@ namespace HS175D
             _tabVideo.Controls.Add(videoPanel);
             _tabEsp32.Controls.Add(new Esp32Panel());
             _tabNrf24.Controls.Add(new Nrf24Panel());
+            _tabAirSim.Controls.Add(new AirSimPanel());
 
             Theme.Apply(this);
             Theme.StyleTabs(_tabs);

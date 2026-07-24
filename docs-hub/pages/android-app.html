@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Android App (MAUI) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>Android App (MAUI)</h1>
+  <span class="crumbs">Tools &amp; Rigs ▸ Android App (MAUI)</span>
+</div>
+<p class="intro">
+  A standalone .NET MAUI phone app (Android target so far) that drives the drone directly, in
+  parallel with the WinForms desktop app — same wire protocols, reimplemented from scratch rather
+  than shared, since the two apps don't share a project. This page covers what exists, how it's
+  wired, and what's still a guess. The protocol facts themselves live in
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a> —
+  this page is about the app, not the drone.
+</p>
+
+<h2 id="location">Project location</h2>
+<p><code>HS175D_MAUI/</code> at the repo root — a separate <code>.csproj</code>, own git history
+within the mono-repo, not part of the WinForms app's build. Multi-targets
+<code>net10.0-android</code>/<code>-ios</code>/<code>-maccatalyst</code>/<code>-windows</code>, but
+only Android has been built/tested so far. <span class="badge conf-good">✅ confirmed</span></p>
+<p><code>RtspClientBinding/</code>, also at the repo root (a <strong>sibling</strong> of
+<code>HS175D_MAUI/</code>, not nested inside it - see the <a href="#rtsp-binding-gotchas">RtspClientBinding
+gotchas</a> table for why nesting broke other-TFM builds), is the .NET-for-Android bindings project for
+the low-latency video engine; referenced from <code>HS175D_MAUI.csproj</code> only on the android TFM.</p>
+
+<h2 id="pages">Three pages, one purpose each</h2>
+<table>
+<thead><tr><th>Page</th><th>Purpose</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Network</td><td>Generic raw TCP connect/send/receive test client — not drone-specific, used to validate connectivity independent of any drone protocol</td><td><span class="badge conf-good">✅ working</span></td></tr>
+<tr><td>Serial</td><td>USB-OTG serial via Android's USB Host API, CDC-ACM only (native-USB boards like Pico/ESP32-S2/S3 with <code>USB CDC On Boot</code> enabled) — does <strong>not</strong> handle CP2102/CH340 bridge chips</td><td><span class="badge conf-good">✅ working</span> on a real phone; the emulator has no USB passthrough at all</td></tr>
+<tr><td>Drone Control</td><td>The actual point of the app — video + full stick/gimbal/camera control</td><td><span class="badge conf-good">✅ working</span> end to end</td></tr>
+</tbody>
+</table>
+<p>Drone Control is opened as a <strong>plain modal page</strong>
+(<code>Navigation.PushModalAsync(new DronePage(), animated: false)</code>) from a button on the
+Network page, not as a Shell <code>TabBar</code> tab. See <a href="#surfaceview-gotchas">SurfaceView
+gotchas</a> for why.</p>
+
+<h2 id="video">Video: RtspSurfaceView (primary, Android) + LibVLCSharp (fallback/other platforms)</h2>
+<p>
+  <strong>Primary engine (Android):</strong> <code>com.alexvas.rtsp.widget.RtspSurfaceView</code>
+  from <a href="https://github.com/alexeyvasilyev/rtsp-client-android" target="_blank">alexeyvasilyev/rtsp-client-android</a>
+  — renders H.264 straight off <code>MediaCodec</code> with no read-ahead buffering, the same class
+  of fix as the WinForms app's LibVLC→mpv swap, but for Android. Operator-confirmed on-device: dramatically
+  faster and smoother than the tuned LibVLC path below.
+  <span class="badge conf-good">✅ confirmed: fast, smooth, operator-verified 2026-07-15</span>
+</p>
+<p>
+  Wired in via <code>RtspClientBinding/</code> (a standalone .NET-for-Android bindings project, JitPack
+  coordinate <code>com.github.alexeyvasilyev:rtsp-client-android:5.6.5</code>) + <code>RtspVideoView.cs</code>
+  (shared cross-platform <code>View</code> wrapper) + <code>Platforms/Android/RtspVideoViewHandler.cs</code>
+  (the actual <code>ViewHandler</code> hosting the native <code>RtspSurfaceView</code>). Only wired for
+  Android — no handler is registered on iOS/macCatalyst/Windows, so <code>DronePage</code> falls back to
+  the LibVLC path there (untested on those platforms either way). The two engines share the same
+  connect/disconnect/reconnect flow in <code>DronePage.xaml.cs</code>'s <code>PlayVideo()</code>, which
+  picks whichever engine is live.
+</p>
+<h3 id="rtsp-binding-gotchas">RtspClientBinding integration gotchas (all fixed)</h3>
+<table>
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr>
+  <td>Maven download 401 Unauthorized from JitPack</td>
+  <td>Wrong artifact coordinate guess (<code>library-client-rtsp</code>, the Gradle module name)</td>
+  <td>JitPack's own <code>build.log</code> for the repo showed the actually-published coordinate is
+  the <strong>repo name</strong>, not the module name: <code>com.github.alexeyvasilyev:rtsp-client-android:5.6.5</code></td>
+</tr>
+<tr>
+  <td><code>XA4241</code>/<code>XA4242</code>: unsatisfied transitive Java deps (kotlin-stdlib,
+  androidx.annotation, androidx.camera.core, media3-exoplayer, jcodec)</td>
+  <td>.NET-for-Android's Maven binding support doesn't auto-bind transitive deps - each one needs
+  either a matching NuGet or its own <code>AndroidMavenLibrary</code> entry</td>
+  <td>Matched exact versions to existing Microsoft NuGets (<code>Xamarin.Kotlin.StdLib</code>,
+  <code>Xamarin.AndroidX.Annotation</code>, <code>Xamarin.AndroidX.Camera.Core</code>,
+  <code>Xamarin.AndroidX.Media3.ExoPlayer</code>) for everything except jcodec (next row)</td>
+</tr>
+<tr>
+  <td>Hundreds of C# compile errors in generated jcodec bindings (duplicate member/type names,
+  missing abstract overrides from generic erasure)</td>
+  <td>jcodec's Java API is a well-known binding-codegen minefield; not our library's fault, and
+  jcodec is only used by <code>RtspImageView</code>'s bitmap-frame path, which we never call
+  (our path is <code>RtspSurfaceView</code>/<code>MediaCodec</code>)</td>
+  <td><code>&lt;AndroidMavenLibrary Include="org.jcodec:jcodec" Version="0.2.5" Bind="false" /&gt;</code>
+  - packages the raw jar for the Java classpath without generating any C# bindings for it</td>
+</tr>
+<tr>
+  <td>1600+ compile errors when building the Windows target, all in generated jcodec/RTSP source</td>
+  <td><code>RtspClientBinding/</code> was originally nested inside <code>HS175D_MAUI/</code>'s own
+  directory tree - the app project's default <code>**/*.cs</code> compile glob only excludes
+  <em>its own</em> <code>bin</code>/<code>obj</code>, not a nested project's, so it silently vacuumed
+  up the binding project's generated Android-only sources into every TFM</td>
+  <td>Moved <code>RtspClientBinding/</code> to the repo root, a sibling of <code>HS175D_MAUI/</code>
+  rather than nested inside it</td>
+</tr>
+<tr>
+  <td><code>NETSDK1134</code>: "Building a solution with a specific RuntimeIdentifier is not
+  supported"</td>
+  <td>Adding a <code>ProjectReference</code> made the .NET SDK auto-generate an implicit
+  <code>HS175D_MAUI.slnx</code>, and <code>dotnet build</code> run without an explicit project file
+  now prefers that solution over the single <code>.csproj</code> - solution-level builds reject the
+  single-RID <code>-p:RuntimeIdentifier=android-arm</code> flag this project's fast per-device deploy
+  workflow depends on</td>
+  <td>Always pass <code>HS175D_MAUI.csproj</code> explicitly on the command line now
+  (<code>dotnet build HS175D_MAUI.csproj -f net10.0-android -p:RuntimeIdentifier=android-arm ...</code>),
+  not just the bare directory</td>
+</tr>
+<tr>
+  <td><code>CS0104</code>: <code>Uri</code> ambiguous between <code>Android.Net.Uri</code> and
+  <code>System.Uri</code></td>
+  <td><code>RtspVideoViewHandler.cs</code> has both in scope (one explicit, one via global usings)</td>
+  <td>Fully-qualified as <code>Android.Net.Uri.Parse(url)</code></td>
+</tr>
+<tr>
+  <td><code>AMM0000</code>: manifest merge failure, <code>minSdkVersion 21</code> vs a library
+  requiring 23+</td>
+  <td>rtsp-client-android requires API 24; the app's <code>SupportedOSPlatformVersion</code> was
+  still 21</td>
+  <td>Raised to 24.0 (test phone is API 27, well above)</td>
+</tr>
+<tr>
+  <td>D8/R8 dex error: <code>androidx/core/animation/AnimatorKt$addListener$1</code> "defined
+  multiple times" across <code>androidx.core.core.aar</code> and <code>androidx.core.core-ktx.aar</code></td>
+  <td>Classic AndroidX split-artifact version drift: newer <code>androidx.core:core</code> versions
+  merged the old separate <code>core-ktx</code> Kotlin-extension classes back in, so an old
+  <code>core-ktx</code> pulled transitively + a newer <code>core</code> pulled by another dependency
+  both ship the same generated class</td>
+  <td>Pinned both explicitly to the same version in <code>HS175D_MAUI.csproj</code>:
+  <code>Xamarin.AndroidX.Core</code> + <code>Xamarin.AndroidX.Core.Core.Ktx</code> (note the doubled
+  "Core" in the NuGet package id) at <code>1.19.0.1</code></td>
+</tr>
+</tbody>
+</table>
+<p>
+  <strong>LibVLCSharp fallback:</strong> <code>LibVLCSharp.MAUI</code> (NuGet <code>LibVLCSharp.MAUI</code> +
+  <code>VideoLAN.LibVLC.Android</code>), pointed at the same RTSP URL/credentials the WinForms app
+  uses: <code>rtsp://hy_syma:ls155633@&lt;ip&gt;:19200/HYSymaH264VideoSMS</code>, with
+  <code>--rtsp-tcp</code> forced. Still the only engine on iOS/macCatalyst/Windows (untested there),
+  and low-latency-tuned (<code>--network-caching=100</code>, <code>--clock-jitter=0</code>,
+  <code>--clock-synchro=0</code>, <code>--no-audio</code>) to mirror <code>MpvClient.cs</code>'s
+  recipe as closely as LibVLC's knobs allow — got it to ~1s end-to-end, still well behind the new
+  primary engine's MediaCodec-direct path. <span class="badge conf-good">✅ still works, now the fallback</span>
+</p>
+<p>
+  <strong>Auto-reconnect:</strong> the RTSP video session reliably times out after ~30s-60s even
+  though the UDP control link (gimbal etc.) stays healthy throughout - the classic signature of an
+  embedded RTSP server's session timeout not being kept alive by the client for this particular
+  non-standard server. A fresh SETUP/PLAY always recovers instantly, so both engines automatically
+  re-run just the video half (<code>PlayVideo</code>/<code>TriggerVideoReconnect</code> in
+  <code>DronePage.xaml.cs</code>) rather than requiring the operator to notice and manually hit
+  Disconnect/Connect. <span class="badge conf-good">✅ confirmed root cause</span>
+  <span class="badge act-yellow">🟡 fix deployed, not yet soak-tested on the new engine</span>
+</p>
+
+<h3 id="surfaceview-gotchas">Four SurfaceView gotchas (all fixed, all worth knowing if this breaks again)</h3>
+<table>
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr>
+  <td>App crashes opening the video page</td>
+  <td><code>VideoLAN.LibVLC.Android</code>'s own <code>.targets</code> only adds its native libs
+  (<code>libvlc.so</code>/<code>libc++_shared.so</code>) when the (now-deprecated)
+  <code>AndroidSupportedAbis</code> or plural <code>RuntimeIdentifiers</code> MSBuild property is
+  set — neither is used here (single-RID <code>-p:RuntimeIdentifier=android-arm</code> builds for
+  fast per-device deploys)</td>
+  <td>Added explicit <code>&lt;AndroidNativeLibrary&gt;</code> items in the <code>.csproj</code>
+  pointing straight at the NuGet cache paths, bypassing the vendor's broken condition</td>
+</tr>
+<tr>
+  <td>Video decodes fine (confirmed via logcat: buffers to 100%, "Received first picture",
+  continuous frames) but nothing visible on screen</td>
+  <td><code>BackgroundColor="Black"</code> set directly on the <code>VideoView</code> — a
+  <code>SurfaceView</code> is a hole punched through the window for hardware compositing, not a
+  normally-drawn view, and an opaque background painted on it hides the video underneath</td>
+  <td>Removed the <code>VideoView</code>'s own background entirely; moved the black backdrop to the
+  parent <code>Grid</code> instead (a normal view, safe to paint)</td>
+</tr>
+<tr>
+  <td>Video renders in the wrong screen position — visible only mid-rotation as it "smears" past,
+  settling off-screen</td>
+  <td><code>SurfaceView</code> doesn't participate in view animations/transforms. Shell's tab-switch
+  transition animates everything else correctly but leaves the hardware-composited video hole
+  wherever the animation last left it</td>
+  <td>Moved Drone Control out of the <code>TabBar</code> entirely, into a plain
+  <code>PushModalAsync(..., animated: false)</code> page — no Shell transition, no transform ever
+  applied to it</td>
+</tr>
+<tr>
+  <td>Whole screen goes solid black (camera feed invisible) whenever the ☰ More or ⚙ Settings
+  popup panel is open, even though the panel itself renders fine</td>
+  <td>The full-screen invisible tap-to-dismiss scrim behind those panels (see
+  <a href="#ui">UI notes</a>) was a <code>BoxView</code> — same class of bug as the joystick
+  rendering gotcha below: a <code>BoxView</code> with <code>Color="Transparent"</code> still
+  rasterizes as an opaque fill next to the <code>SurfaceView</code> instead of blending</td>
+  <td>Swapped the scrim from <code>BoxView</code> to a plain <code>Grid</code> with
+  <code>BackgroundColor="Transparent"</code> — Grids/Layouts composite correctly here (proven by
+  <code>TopBar</code>/<code>BottomBar</code>, which already used semi-transparent Grid/StackLayout
+  backgrounds successfully). Rule of thumb: never use <code>BoxView</code> for an overlay on this
+  page, use a Layout instead</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="control">Control: UDP 19798 stick frames</h2>
+<p>
+  <code>DroneControl.cs</code> reimplements the WinForms app's <code>MakeStickBuf</code>/
+  <code>Session23333Loop</code>/<code>ControlLoopThread</code> wire format exactly — same 21-byte
+  frame, same checksum, same axis order. <span class="badge conf-good">✅ confirmed</span> See
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control
+  Protocol</a> for the byte-level layout.
+</p>
+<table>
+<thead><tr><th>Feature</th><th>Mechanism</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Session keepalive</td><td>Replays the captured 23333 token, byte[23] incrementing per packet at ~10Hz — gates WiFi control entirely</td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+<tr><td>Arm safety gate</td><td>Mirrors <code>_flightArmed</code> exactly: while disarmed, axes are forced to neutral (128) every tick regardless of stored slider/joystick position; re-arming doesn't lose position</td><td><span class="badge conf-good">✅ confirmed</span> (arm/throttle/all axes bench-verified by the operator)</td></tr>
+<tr><td>Throttle behaviour</td><td>Self-centres to 128=HOLD (climb-rate request), not a raw power stick — matches this airframe's documented behaviour</td><td><span class="badge conf-good">✅ confirmed</span></td></tr>
+<tr><td>Gimbal tilt</td><td><code>payload[7]</code> = <code>0x40</code>/<code>0x80</code> while held, <code>0x00</code> released — independent of the arm gate, works with or without it</td><td><span class="badge conf-good">✅ confirmed working</span>; which byte value is physically "up" vs "down" was determined by bench test (Up=<code>0x80</code>, Down=<code>0x40</code>)</td></tr>
+<tr><td>Photo trigger</td><td><code>payload[8]=0x01</code> pulsed ~1.2s, mirroring <code>BtnPhoto_Click</code> exactly</td><td><span class="badge conf-warn">🔶 unconfirmed</span> — labeled <code>"Photo?"</code> in both apps; no JSON-based alternative was ever wired up in the working app either</td></tr>
+<tr><td>Telemetry receive</td><td><code>58 8a/8b/8c</code> frames parsed off the same connected UDP socket telemetry rides back on — model, sats/fix, battery, yaw/pitch/roll (int16 LE /100 = degrees), GPS lat/lon</td><td><span class="badge conf-good">✅ confirmed</span> — byte offsets bench-verified earlier this project; this was <strong>new</strong> work, the app previously only sent, never received</td></tr>
+</tbody>
+</table>
+<p><strong>Not implemented:</strong> the discrete flight-maneuver commands (Takeoff/Land/RTH/Stop/
+Flip/Headless/AltHold, <code>payload[6]</code> flags) — all but Takeoff are explicitly UNCONFIRMED
+guesses in the WinForms source itself, and were deliberately left out of the phone app pending a
+real bench attribution pass. <span class="badge act-yellow">🟡 open</span></p>
+
+<h2 id="commands">Commands: TCP 4646 JSON channel</h2>
+<p>
+  <code>DroneJsonClient.cs</code> — same <code>{"CMD":n,"PARAM":…}\n</code> wire format as
+  <code>Form1.cs</code>'s <code>SendJson</code>, including the exact init handshake order observed
+  in capture (CMD 0 → 138 → 126 → time sync). <span class="badge conf-good">✅ confirmed</span>
+</p>
+<table>
+<thead><tr><th>Command</th><th>CMD</th><th>PARAM</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Record on/off</td><td>100</td><td><code>"1"</code> / <code>"0"</code></td><td>Matches the WinForms buttons exactly. <strong>Not</strong> CMD 98/99 (<code>CMD_VID_RC_START/STOP</code>) — those are documented in COMMANDS.md but were never actually wired to a tested button anywhere</td></tr>
+<tr><td>Resolution/FPS toggle</td><td>127</td><td><code>{"camera":0,"reso":"2K_L","fps":50}</code> ⇄ <code>{"camera":0,"reso":"2.7K","fps":25}</code></td><td><span class="badge conf-good">✅ confirmed working on-device</span> — toggled back and forth repeatedly with no wedge/reboot needed. Sending it with no live stream still wedges the drone's video until reboot, so <code>BtnLowLat</code> is now <code>IsEnabled="False"</code> until <code>MediaPlayer.Playing</code> fires (and disabled again on error/end/disconnect) — physically untappable beforehand, rather than tappable-but-rejected</td></tr>
+<tr><td>Camera source switch</td><td>75</td><td><code>{"csi_num":n}</code>, cycling 0→1→2</td><td>Same Playing-gated <code>IsEnabled</code> as above. Front/bottom mapping for this unit is undocumented — cycle and observe</td></tr>
+</tbody>
+</table>
+<p>A deliberate scope decision: <strong>no generic "send any CMD" box</strong> was added (the
+WinForms app has one, <code>BtnSendCustom_Click</code>) — per the operator's direction, the phone
+app only exposes commands that are individually wired to a real, mirrored behaviour.</p>
+
+<h2 id="ui">UI notes</h2>
+<ul>
+<li><strong>Virtual joysticks</strong> — custom <code>GraphicsView</code>-drawn (not
+<code>BoxView</code>+<code>CornerRadius</code>, which rendered as solid opaque boxes instead of
+alpha-blending correctly when sitting near the video's <code>SurfaceView</code>). Self-centering,
+Mode 2 convention (left = throttle+yaw, right = pitch+roll) — a default guess, swap in
+<code>DronePage.xaml.cs</code>'s constructor if it's backwards for how you fly.
+<span class="badge conf-warn">🔶 Mode 2 assumed, not confirmed against the reference apps</span></li>
+<li><strong>Telemetry HUD</strong> — small shadowed text floating directly on the video (battery,
+sats/fix, yaw/pitch/roll), no boxed panel, FPV-OSD style.</li>
+<li><strong>Electronic horizon</strong> — optional overlay (toggle in the bottom bar), classic
+attitude-indicator: a horizon line that banks with roll and shifts with pitch around a fixed centre
+reticle. Cosmetic only, doesn't feed back into control.</li>
+<li><strong>Collapsible menu panel</strong> — secondary camera actions (photo/record/resolution/
+camera-switch) tucked behind a <code>☰ More</code> toggle instead of being permanently on screen.</li>
+<li><strong>Settings panel (⚙)</strong> — per-element transparency sliders (bars, joystick ring/knob,
+horizon backing/lines, menu panel) plus two stick-layout sliders: edge gap (how close together/apart
+the two joysticks sit) and height (how far up/down the screen they sit). Wrapped in a
+<code>ScrollView</code> clamped between the HUD and bottom bar, since the panel's content can run
+longer than the visible area on some screens/orientations. Every slider value is persisted via
+<code>Preferences</code> and reloaded on next launch, so the layout/transparency you leave it in is
+where it comes back. <span class="badge conf-good">✅ confirmed on-device</span></li>
+<li><strong>Popup layering + dismiss</strong> — both popup panels (☰ More, ⚙ Settings) are declared
+<em>after</em> the joysticks in the page's <code>Grid</code>, so they sit above them in
+z-order/hit-testing; previously the joysticks were declared last and silently ate taps meant for
+whatever popup control overlapped their (large) touch area. A full-screen invisible scrim (see the
+BoxView gotcha above) appears behind whichever panel is open and closes it on an outside tap — lets
+you get back to flying quickly without hunting for a close button.
+<span class="badge conf-good">✅ confirmed on-device</span></li>
+<li><strong>Immersive fullscreen</strong> — <code>MainActivity</code> hides the Android status/nav
+bars via <code>WindowInsetsController</code> (API 30+) or the legacy <code>SystemUiFlags</code>
+path (older). Re-asserted from <code>DronePage.OnAppearing</code> too, since pushing the modal page
+resets the system bars in a way the Activity's own <code>OnWindowFocusChanged</code> doesn't
+reliably catch.</li>
+</ul>
+
+<div class="linkout">
+  Full detail: <a href="../../Form1.cs" target="_blank">Form1.cs</a> (the WinForms reference
+  implementation every mirrored command/frame is checked against) &nbsp;·&nbsp;
+  <a href="../../VideoPanel.cs" target="_blank">VideoPanel.cs</a> (source of the resolution/camera-switch
+  live-stream guards) &nbsp;·&nbsp;
+  <a href="../../docs/PROTOCOL.md" target="_blank">docs/PROTOCOL.md</a> (byte-level wire format) &nbsp;·&nbsp;
+  <a href="../../docs/COMMANDS.md" target="_blank">docs/COMMANDS.md</a> (full CMD table)
+</div>
+
+</body>
+</html>

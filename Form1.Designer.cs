@@ -289,6 +289,7 @@ namespace HS175D
             grpConn.SuspendLayout();
             grpTel.SuspendLayout();
             grpCam.SuspendLayout();
+            pnlVideo.SuspendLayout();
             grpGim.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)_tbGimbal).BeginInit();
             grpFly.SuspendLayout();
@@ -452,67 +453,67 @@ namespace HS175D
             _lblSats.Size = new Size(87, 15);
             _lblSats.TabIndex = 3;
             _lblSats.Text = "Sats: —   Fix: —";
-            //
+            // 
             // _lblBattery
-            //
+            // 
             _lblBattery.AutoSize = true;
             _lblBattery.Location = new Point(220, 96);
             _lblBattery.Name = "_lblBattery";
-            _lblBattery.Size = new Size(59, 15);
+            _lblBattery.Size = new Size(46, 15);
             _lblBattery.TabIndex = 6;
             _lblBattery.Text = "Batt: —";
-            //
+            // 
             // _lblYaw
-            //
+            // 
             _lblYaw.AutoSize = true;
             _lblYaw.Location = new Point(220, 72);
             _lblYaw.Name = "_lblYaw";
-            _lblYaw.Size = new Size(52, 15);
+            _lblYaw.Size = new Size(46, 15);
             _lblYaw.TabIndex = 7;
             _lblYaw.Text = "Yaw: —";
-            //
+            // 
             // _lblRoll
-            //
+            // 
             _lblRoll.AutoSize = true;
             _lblRoll.Location = new Point(220, 24);
             _lblRoll.Name = "_lblRoll";
-            _lblRoll.Size = new Size(52, 15);
+            _lblRoll.Size = new Size(45, 15);
             _lblRoll.TabIndex = 8;
             _lblRoll.Text = "Roll: —";
-            //
+            // 
             // _lblPitch
-            //
+            // 
             _lblPitch.AutoSize = true;
             _lblPitch.Location = new Point(220, 48);
             _lblPitch.Name = "_lblPitch";
-            _lblPitch.Size = new Size(56, 15);
+            _lblPitch.Size = new Size(52, 15);
             _lblPitch.TabIndex = 9;
             _lblPitch.Text = "Pitch: —";
-            //
-            // _dialRoll
-            //
-            _dialRoll.Location = new Point(290, 22);
-            _dialRoll.Name = "_dialRoll";
-            _dialRoll.Size = new Size(20, 20);
-            _dialRoll.TabIndex = 10;
-            _dialRoll.Paint += DialRoll_Paint;
-            //
-            // _dialPitch
-            //
-            _dialPitch.Location = new Point(290, 46);
-            _dialPitch.Name = "_dialPitch";
-            _dialPitch.Size = new Size(20, 20);
-            _dialPitch.TabIndex = 11;
-            _dialPitch.Paint += DialPitch_Paint;
-            //
+            // 
             // _dialYaw
-            //
+            // 
             _dialYaw.Location = new Point(290, 70);
             _dialYaw.Name = "_dialYaw";
             _dialYaw.Size = new Size(20, 20);
             _dialYaw.TabIndex = 12;
             _dialYaw.Paint += DialYaw_Paint;
-            //
+            // 
+            // _dialRoll
+            // 
+            _dialRoll.Location = new Point(290, 22);
+            _dialRoll.Name = "_dialRoll";
+            _dialRoll.Size = new Size(20, 20);
+            _dialRoll.TabIndex = 10;
+            _dialRoll.Paint += DialRoll_Paint;
+            // 
+            // _dialPitch
+            // 
+            _dialPitch.Location = new Point(290, 46);
+            _dialPitch.Name = "_dialPitch";
+            _dialPitch.Size = new Size(20, 20);
+            _dialPitch.TabIndex = 11;
+            _dialPitch.Paint += DialPitch_Paint;
+            // 
             // _lblMode
             // 
             _lblMode.AutoSize = true;
@@ -531,28 +532,28 @@ namespace HS175D
             _lblRaw.Size = new Size(43, 15);
             _lblRaw.TabIndex = 5;
             _lblRaw.Text = "last: —";
-            //
+            // 
             // lblTelRate
-            //
+            // 
             lblTelRate.AutoSize = true;
             lblTelRate.Location = new Point(250, 24);
             lblTelRate.Name = "lblTelRate";
-            lblTelRate.Size = new Size(48, 15);
+            lblTelRate.Size = new Size(44, 15);
+            lblTelRate.TabIndex = 13;
             lblTelRate.Text = "UI rate:";
-            //
+            // 
             // cboTelRate
-            //
+            // 
             cboTelRate.DropDownStyle = ComboBoxStyle.DropDownList;
             cboTelRate.Items.AddRange(new object[] { "10 Hz", "5 Hz", "2 Hz", "1 Hz" });
             cboTelRate.Location = new Point(304, 20);
             cboTelRate.Name = "cboTelRate";
             cboTelRate.Size = new Size(90, 23);
             cboTelRate.TabIndex = 7;
-            cboTelRate.SelectedIndex = 0;
             cboTelRate.SelectedIndexChanged += cboTelRate_Changed;
-            //
+            // 
             // grpCam
-            //
+            // 
             grpCam.Controls.Add(_btnTime);
             grpCam.Controls.Add(_btnRecOn);
             grpCam.Controls.Add(_btnRecOff);
@@ -705,9 +706,9 @@ namespace HS175D
             _btnInfo.TabIndex = 14;
             _btnInfo.Text = "Drone Info";
             _btnInfo.Click += BtnInfo_Click;
-            //
+            // 
             // pnlVideo
-            //
+            // 
             pnlVideo.Controls.Add(_videoPanel);
             pnlVideo.Location = new Point(460, 70);
             pnlVideo.Name = "pnlVideo";
@@ -715,12 +716,15 @@ namespace HS175D
             pnlVideo.Size = new Size(448, 240);
             pnlVideo.TabIndex = 5;
             pnlVideo.Text = "Live video";
-            //
+            // 
             // _videoPanel
-            //
+            // 
             _videoPanel.Dock = DockStyle.Fill;
+            _videoPanel.Location = new Point(1, 23);
             _videoPanel.Name = "_videoPanel";
-            //
+            _videoPanel.Size = new Size(446, 208);
+            _videoPanel.TabIndex = 0;
+            // 
             // grpGim
             // 
             grpGim.Controls.Add(lblTilt);
@@ -1057,10 +1061,11 @@ namespace HS175D
             // 
             // _tbThrottle
             // 
+            _tbThrottle.AutoSize = false;
             _tbThrottle.Location = new Point(80, 52);
             _tbThrottle.Maximum = 255;
             _tbThrottle.Name = "_tbThrottle";
-            _tbThrottle.Size = new Size(300, 45);
+            _tbThrottle.Size = new Size(300, 25);
             _tbThrottle.TabIndex = 2;
             _tbThrottle.TickFrequency = 32;
             _tbThrottle.Value = 128;
@@ -1612,6 +1617,7 @@ namespace HS175D
             grpTel.PerformLayout();
             grpCam.ResumeLayout(false);
             grpCam.PerformLayout();
+            pnlVideo.ResumeLayout(false);
             grpGim.ResumeLayout(false);
             grpGim.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)_tbGimbal).EndInit();

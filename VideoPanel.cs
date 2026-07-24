@@ -30,6 +30,16 @@ namespace HS175D
         bool _lowLat;                      // camera mode toggle: false = 2.7K@25 (default), true = 2K_L@50
         int _csi;                          // current CMD 75 csi_num (0/1/2) — camera source
         System.Windows.Forms.Timer? _flushTimer;   // latency watchdog (drop-to-live)
+        double _lastTimePos = double.NaN;          // stall watchdog: last seen playback position
+        long _lastTimePosChangeMs;                 // Environment.TickCount64 when it last moved
+        long _lastReconnectMs;                     // Environment.TickCount64 of the last (re)connect
+        bool _reconnecting;
+        long _proactiveReconnectMs = 60_000;       // configurable via _reconnectInterval; 60s confirmed the sweet spot in flight testing
+        const long StallToleranceMs = 4_000;       // backup: reconnect immediately if it stalls sooner
+
+        NpuDetector? _npu;
+        DetectionOverlay? _overlay;
+        System.Windows.Forms.Timer? _aiTimer;      // drives periodic NPU detection, independent of video framerate
 
         // The ONLY thing the ctor does is build the Designer controls, so this drops cleanly onto
         // Form1's surface and shows its buttons AT DESIGN TIME with zero side effects — no theming,
@@ -66,6 +76,13 @@ namespace HS175D
             _flushTimer = new System.Windows.Forms.Timer { Interval = 500 };
             _flushTimer.Tick += FlushWatchdog_Tick;
             _flushTimer.Start();
+
+            // NPU bounding-box detection — separate timer so its cadence never touches video playback.
+            _npu = new NpuDetector();
+            _overlay = new DetectionOverlay();
+            _aiTimer = new System.Windows.Forms.Timer { Interval = (int)(_aiInterval.Value * 1000) };
+            _aiTimer.Tick += AiTimer_Tick;
+            _videoHost.Resize += (s, e) => { if (_overlay != null && _overlay.Visible) _overlay.ShowOver(_videoHost); };
         }
 
         // Called once at RUNTIME by the host to supply the TCP-4646 JSON command sender (Form1.SendJson),
@@ -74,10 +91,69 @@ namespace HS175D
 
         // ── event handlers (wired in VideoPanel.Designer.cs) ─────────────────────────────
         void btnPlay_Click(object? sender, EventArgs e) => Play();
-        void btnStop_Click(object? sender, EventArgs e) { try { _mpv?.Stop(); SetStatus("stopped", Theme.Muted); } catch { } }
+        void btnStop_Click(object? sender, EventArgs e)
+        {
+            try { _mpv?.Stop(); SetStatus("stopped", Theme.Muted); } catch { }
+            _aiTimer?.Stop();
+            _overlay?.Hide();
+        }
         void btnSnap_Click(object? sender, EventArgs e) => Snapshot();
         void btnProbe_Click(object? sender, EventArgs e) => ProbeUdp1563();
         void scaleMode_Changed(object? sender, EventArgs e) => ApplyScaleMode();
+
+        // Toggle periodic NPU bounding-box detection on the live feed. Needs a live stream to make
+        // sense (there's nothing to overlay boxes on otherwise), so it hard-guards on _mpv being up,
+        // same pattern as btnLowLat_Click/btnCam_Click.
+        void chkAiDetect_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (_chkAiDetect.Checked)
+            {
+                if (_mpv == null) { _chkAiDetect.Checked = false; SetStatus("hit ▶ Play first — AI Detect needs a live stream", Theme.Warn); return; }
+                _overlay?.ShowOver(_videoHost);
+                _aiTimer?.Start();
+            }
+            else
+            {
+                _aiTimer?.Stop();
+                _overlay?.Hide();
+            }
+        }
+
+        void aiInterval_ValueChanged(object? sender, EventArgs e)
+        {
+            if (_aiTimer != null) _aiTimer.Interval = Math.Max(500, (int)(_aiInterval.Value * 1000));
+        }
+
+        void reconnectInterval_ValueChanged(object? sender, EventArgs e)
+        {
+            _proactiveReconnectMs = (long)_reconnectInterval.Value * 1000;
+        }
+
+        // Re-push and start the on-device NPU stack. Needed once after every drone reboot/power
+        // cycle since it all lives in tmpfs — see NpuBringup for the full sequence. Safe to click
+        // any time; it no-ops if the detector's already running.
+        async void btnStartNpu_Click(object? sender, EventArgs e)
+        {
+            btnStartNpu.Enabled = false;
+            try
+            {
+                // onStatus already reports the specific stage/failure reason as it goes — don't
+                // stomp that with a generic message; only add one on success.
+                bool ok = await NpuBringup.BringUpAsync(Ip(), msg => SetStatus(msg, Theme.Accent));
+                if (ok) SetStatus("NPU stack ready — check AI Detect to start", Theme.Good);
+            }
+            finally { btnStartNpu.Enabled = true; }
+        }
+
+        // One detect cycle per tick — never overlaps (NpuDetector.Busy guards that), and never
+        // blocks the UI thread or the video: it's a fire-and-forget async cycle that only ever
+        // updates the overlay's box list when it finishes.
+        async void AiTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_mpv == null || _npu == null || _overlay == null || _npu.Busy) return;
+            var detections = await _npu.CaptureAndDetectAsync(_mpv, Ip());
+            _overlay.SetDetections(detections, _scaleMode.SelectedIndex == 1);
+        }
 
         // Toggle the camera between 2.7K@25 (default) and 2K_L@50 (low-latency) via CMD 127.
         // CMD 127 is ONLY safe while a stream is already live: the running session re-keyframes into the new
@@ -112,7 +188,48 @@ namespace HS175D
         // feed near real-time after a network/decode hiccup. Toggled by the _chkFlush checkbox.
         void FlushWatchdog_Tick(object? sender, EventArgs e)
         {
-            if (_mpv == null || !_chkFlush.Checked) return;
+            if (_mpv == null) return;
+
+            // This drone's RTSP server (OnDemandRTSPServer) hard-caps sessions at ~60-70s
+            // regardless of activity — confirmed separately via a plain ffmpeg capture hitting
+            // the identical ~60-75s pattern. adb/AI-detect traffic keeps working fine through it,
+            // so it's just the RTSP session dying server-side, not the drone itself.
+            //
+            // For flying, a reactive "notice the freeze, then reconnect" isn't good enough — any
+            // visible stall at all is a real problem mid-flight. So reconnect PROACTIVELY on a
+            // timer comfortably under the observed cap, before the server ever tears the session
+            // down. The stall check below stays only as a backup in case something drops sooner
+            // than that for an unrelated reason (WiFi hiccup, etc.).
+            if (!_reconnecting)
+            {
+                long now = Environment.TickCount64;
+                bool dueForProactiveRefresh = now - _lastReconnectMs > _proactiveReconnectMs;
+                bool stalled = false;
+
+                double pos = _mpv.GetDouble("time-pos");
+                if (!double.IsNaN(pos))
+                {
+                    if (double.IsNaN(_lastTimePos) || Math.Abs(pos - _lastTimePos) > 0.01)
+                    {
+                        _lastTimePos = pos;
+                        _lastTimePosChangeMs = now;
+                    }
+                    else if (now - _lastTimePosChangeMs > StallToleranceMs)
+                    {
+                        stalled = true;
+                    }
+                }
+
+                if (dueForProactiveRefresh || stalled)
+                {
+                    _reconnecting = true;
+                    SetStatus(stalled ? "stream stalled — reconnecting..." : "refreshing RTSP session before it can time out...", Theme.Accent);
+                    Play();
+                    _reconnecting = false;
+                }
+            }
+
+            if (!_chkFlush.Checked) return;
             double buffered = _mpv.GetDouble("demuxer-cache-duration");   // seconds queued ahead of playback
             if (!double.IsNaN(buffered) && buffered > 0.5)
             {
@@ -144,6 +261,9 @@ namespace HS175D
                 _mpv.Load(Url());
                 ApplyScaleMode();
                 SetStatus("playing " + Url(), Theme.Good);
+                if (_chkAiDetect.Checked) { _overlay?.ShowOver(_videoHost); _aiTimer?.Start(); }
+                _lastReconnectMs = Environment.TickCount64;
+                _lastTimePos = double.NaN;
             }
             catch (Exception ex)
             {
@@ -246,6 +366,11 @@ namespace HS175D
         {
             try { _flushTimer?.Stop(); _flushTimer?.Dispose(); } catch { }
             _flushTimer = null;
+            try { _aiTimer?.Stop(); _aiTimer?.Dispose(); } catch { }
+            _aiTimer = null;
+            try { _overlay?.Close(); _overlay?.Dispose(); } catch { }
+            _overlay = null;
+            _npu = null;
             try { _mpv?.Dispose(); } catch { }
             _mpv = null;
         }
