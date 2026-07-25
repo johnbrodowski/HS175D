@@ -80,11 +80,15 @@ namespace HS175D
             _dragAnchorKnobY = _knobY;
         }
 
-        public void MouseMove(Point p)
+        /// <summary>sensitivity scales how far the knob moves per pixel of cursor movement - 1.0 is
+        /// the normal 1:1 drag, a smaller value (AirSimPanel's right-mouse-button drag) gives finer
+        /// control for precise aiming (e.g. lining up a survey Mark Point) at the cost of needing a
+        /// bigger physical drag to reach full deflection.</summary>
+        public void MouseMove(Point p, float sensitivity = 1f)
         {
             if (!Dragging) return;
-            int dx = _dragAnchorKnobX + (p.X - _dragAnchorCursor.X);
-            int dy = _dragAnchorKnobY + (p.Y - _dragAnchorCursor.Y);
+            int dx = _dragAnchorKnobX + (int)((p.X - _dragAnchorCursor.X) * sensitivity);
+            int dy = _dragAnchorKnobY + (int)((p.Y - _dragAnchorCursor.Y) * sensitivity);
             double dist = Math.Sqrt((double)dx * dx + (double)dy * dy);
             if (dist > MaxTravel)
             {

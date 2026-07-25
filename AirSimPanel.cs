@@ -410,6 +410,28 @@ namespace HS175D
         volatile float _windWanderDeg;
         volatile bool _windGusting;
         volatile float _yawDeg;   // latest heading from TelemetryLoop, for the world->body wind rotation
+        // Cached the same way _yawDeg is - TelemetryLoop writes, other loops/threads read without an
+        // RPC round-trip. X/Y feed the triangulation map's bearing-line origins; roll/pitch feed the
+        // crosshair's level-lock HUD.
+        volatile float _droneX, _droneY, _droneAltM, _rollDeg, _pitchDeg;
+        // Object/survey-point bearing triangulation (ObjectTriangulation.cs) - fed by DetectionLoop
+        // (YOLO) and the Mark Point button, read live by TriangulationMapForm.
+        readonly TriangulationStore _triangulation = new();
+        TriangulationMapForm? _mapForm;
+        Survey3DForm? _survey3DForm;
+        const float LevelLockDeg = 2f;   // roll/pitch tolerance for the crosshair's "locked" ring
+
+        // Bottom-camera ring-align autopilot + waypoint list (Waypoint.cs) - right-click a ground
+        // point in bottom-cam mode, the drone creeps to sit directly above it. All primitive fields
+        // (not a nullable tuple) so they stay `volatile`-legal for the AlignLoop/UI-thread handoff.
+        readonly WaypointList _waypoints = new();
+        WaypointListForm? _waypointForm;
+        volatile bool _aligning;
+        volatile float _alignTargetX, _alignTargetY;
+        volatile int _alignWaypointNumber;
+        const float AlignArriveRadiusM = 0.3f;   // "close enough" - stop and hold
+        const float AlignRampRadiusM = 2.5f;     // full creep speed reached beyond this; inside, ramps down smoothly
+        const float AlignCreepSpeedFrac = 0.15f; // fraction of _maxHorizSpeed - "slowly", per spec
 
         // Direction veers on a much longer cycle than gusts - wind shifts over minutes, not seconds, and
         // tying it to the gust period would make the two pump together in an obviously artificial way.
@@ -553,6 +575,8 @@ namespace HS175D
         Bitmap? _baseFrame;
         readonly JoystickState _stickLeft = new();    // yaw (x) + throttle (y)
         readonly JoystickState _stickRight = new();   // roll (x) + pitch (y)
+        const float FineDragSensitivity = 0.25f;   // right-mouse-button drag speed, vs left's normal 1:1
+        float _leftDragSens = 1f, _rightDragSens = 1f;   // set per-drag in MouseDown from which button started it
         readonly Dictionary<int, JoystickState> _activeTouches = new();   // live touch pointer ID -> the stick that finger grabbed
 
         // Local YOLOv5s detection (YoloOnnxDetector.cs), same model family the real drone runs on
@@ -562,6 +586,12 @@ namespace HS175D
         // own cadence (inference takes real time) rather than every VideoLoop tick.
         readonly Button _btnDetect = Theme.Btn("🎯 Detect: OFF", 0, 0, 130);
         bool _detectEnabled;
+        // Triangulation map + manual survey trigger (ObjectTriangulation.cs / TriangulationMapForm.cs).
+        readonly Button _btnMap = Theme.Btn("🗺 Map", 0, 0, 90);
+        readonly Button _btn3D = Theme.Btn("🧊 3D View", 0, 0, 100);
+        readonly Button _btnWaypoints = Theme.Btn("📌 Waypoints", 0, 0, 120);
+        readonly Button _btnMarkPoint = Theme.Btn("📍 Mark Point", 0, 0, 130);
+        readonly Label _lblSurvey = Theme.Lbl("", 0, 0, Theme.Muted);
         YoloOnnxDetector? _yolo;
         readonly object _fullFrameLock = new();
         Bitmap? _latestFullFrame;
@@ -670,8 +700,12 @@ namespace HS175D
         // behind a toggle button the way the tuning panels do - these are in-flight controls, the same
         // as the gimbal buttons on the real app's bar, so hiding them behind a click is wrong.
         readonly Panel _cameraHud = new() { BackColor = Theme.Bg1, Size = new Size(176, 172) };
-        // -90 = straight down (the "bottom camera"), 0 = straight ahead. Sign is inverted when converted
-        // to radians, since AirSim's camera pitch takes POSITIVE as looking down.
+        // -90 = straight down (the "bottom camera"), 0 = straight ahead. No sign flip converting to
+        // radians - confirmed empirically (2026-07-24) that THIS AirSim build's camera pitch is
+        // POSITIVE = look UP, negative = look down, i.e. the slider's own sign already matches
+        // radians directly. (An earlier version of this comment claimed the opposite and negated the
+        // conversion - that was backwards and made the tilt slider/bottom-cam button pitch the
+        // camera up instead of down.)
         readonly TrackBar _sldCameraTilt = new() { Minimum = -90, Maximum = 0, Value = 0, TickFrequency = 15, AutoSize = false };
         readonly TrackBar _sldCameraZoom = new() { Minimum = 20, Maximum = 120, Value = 120, TickFrequency = 20, AutoSize = false };
         // Stands in for the real drone's camera switch: there's only one camera, so "bottom" just pins
@@ -754,13 +788,22 @@ namespace HS175D
             _btnHover.Location = new Point(478, 6);
             _btnSticksLive.Location = new Point(590, 6);
             _btnDetect.Location = new Point(726, 6);
+            _btnMap.Location = new Point(866, 6);
+            _btn3D.Location = new Point(964, 6);
+            _btnMarkPoint.Location = new Point(1072, 6);
+            _btnWaypoints.Location = new Point(1210, 6);
+            _lblSurvey.Location = new Point(1340, 12);
             _tip.SetToolTip(_btnApiControl, "enableApiControl(true) - required before armDisarm/MoveByStick will do anything.");
             _tip.SetToolTip(_btnArm, "armDisarm - AirSim has no stick arm-gesture like the real drone, this is the only arm lever.");
             _tip.SetToolTip(_btnTakeoff, "takeoff RPC - climbs to a default hover altitude and waits for it to finish.");
             _tip.SetToolTip(_btnHover, "hover RPC - cancels whatever's in progress and holds position.");
             _tip.SetToolTip(_btnSticksLive, "Gates the ~33Hz moveByRollPitchYawrateThrottle loop, same safety-gate idea as Form1's \"Enable flight commands\".");
             _tip.SetToolTip(_btnDetect, "Runs YOLOv5s locally (models/yolov5s.onnx) against each captured frame and draws bounding boxes - same model family the real drone runs on its NPU, run directly here instead. First click loads the model (a moment's pause).");
-            toolbar.Controls.AddRange(new Control[] { _btnApiControl, _btnArm, _btnTakeoff, _btnLand, _btnHover, _btnSticksLive, _btnDetect });
+            _tip.SetToolTip(_btnMap, "Opens the top-down triangulation map: YOLO detection bearing lines plus manual survey points, both fused from multiple viewing angles.");
+            _tip.SetToolTip(_btn3D, "Opens a rotatable 3D view of the manual survey points (drag to orbit, scroll to zoom) - good for checking the actual shape of a curve you walked (e.g. a rounded corner) rather than just its averaged fix.");
+            _tip.SetToolTip(_btnMarkPoint, "Records a survey point. Forward camera: records a bearing line - mark the same name from 2+ angles to fix a point you can't fly to (e.g. a roof corner). Bottom camera (the Cam: Forward/Bottom button on the video's camera HUD): one shot already fixes the exact ground point below the drone. Either way, wait for the video crosshair's ring to go green (drone level, camera at the right reference tilt) before triggering.");
+            _tip.SetToolTip(_btnWaypoints, "Opens the waypoint list - reorder or remove points you've marked, or re-fly to one. Add a point by right-clicking outside the sticks while the bottom camera is selected; the drone creeps toward it until the magenta ring settles inside the crosshair.");
+            toolbar.Controls.AddRange(new Control[] { _btnApiControl, _btnArm, _btnTakeoff, _btnLand, _btnHover, _btnSticksLive, _btnDetect, _btnMap, _btn3D, _btnMarkPoint, _btnWaypoints, _lblSurvey });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
@@ -768,6 +811,38 @@ namespace HS175D
                 SetActive(_btnDetect, _detectEnabled);
                 _detectLog.Text = _detectEnabled ? "YOLO: starting..." : "YOLO: off";
                 if (!_detectEnabled) { _detections = new(); RecomposeVideo(); }
+            };
+            _btnMap.Click += (s, e) =>
+            {
+                if (_mapForm == null || _mapForm.IsDisposed) { _mapForm = new TriangulationMapForm(_triangulation); _mapForm.Show(); }
+                else { _mapForm.Focus(); }
+            };
+            _btn3D.Click += (s, e) =>
+            {
+                if (_survey3DForm == null || _survey3DForm.IsDisposed) { _survey3DForm = new Survey3DForm(_triangulation); _survey3DForm.Show(); }
+                else { _survey3DForm.Focus(); }
+            };
+            _btnMarkPoint.Click += (s, e) =>
+            {
+                if (!_client.Connected) { _lblSurvey.Text = "Mark Point: no telemetry yet"; return; }
+                using var dlg = new NamePromptForm(_triangulation.GroupNames());
+                if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.EnteredName)) return;
+                // Bottom camera pointed straight down means the crosshair (frame centre) is by
+                // definition directly below the drone - that single shot already IS the ground X/Y,
+                // no second angle needed. Forward camera only gives a bearing, same as before.
+                var grp = _bottomCam
+                    ? _triangulation.AddSurveyDirectPoint(dlg.EnteredName, _droneX, _droneY, _droneAltM)
+                    : _triangulation.AddSurveyCapture(dlg.EnteredName, _droneX, _droneY, _yawDeg, _droneAltM);
+                _lblSurvey.Text = $"Marked '{grp.Name}' - group {grp.Number} ({grp.Captures.Count} pts)";
+            };
+            _btnWaypoints.Click += (s, e) =>
+            {
+                if (_waypointForm == null || _waypointForm.IsDisposed)
+                {
+                    _waypointForm = new WaypointListForm(_waypoints, w => StartAlign(w.X, w.Y, w.Number));
+                    _waypointForm.Show();
+                }
+                else { _waypointForm.Focus(); }
             };
 
             // Video fills the whole remaining area; joysticks/HUD float on top of it at fixed
@@ -784,7 +859,7 @@ namespace HS175D
 
             // Per-stick tooltips aren't possible any more (they're not Controls - see JoystickState's
             // doc comment) - one combined tooltip on _video itself covers both.
-            _tip.SetToolTip(_video, "Left stick (Mode 2): yaw rate / climb rate. Right stick: lateral / forward-back speed. Their full-deflection limits are set in the Flight panel. Centre on either = stop and hold - SimpleFlight's own velocity controller actively brakes, same as the real drone (in wind, it holds against the wind rather than stopping dead).");
+            _tip.SetToolTip(_video, "Left stick (Mode 2): yaw rate / climb rate. Right stick: lateral / forward-back speed. Their full-deflection limits are set in the Flight panel. Centre on either = stop and hold - SimpleFlight's own velocity controller actively brakes, same as the real drone (in wind, it holds against the wind rather than stopping dead). Drag with the RIGHT mouse button for fine control (25% speed) - useful for lining up a survey Mark Point shot. In bottom-cam mode, right-click OUTSIDE the sticks to mark a ground point and creep toward it (magenta ring slides into the crosshair); left-click outside the sticks to cancel.");
             _stickLeft.ValueChanged += (x, y) => { _yaw = (x - 128) / 127f; _throttle = (y - 128) / 127f; };
             _stickRight.ValueChanged += (x, y) => { _roll = (x - 128) / 127f; _pitch = (y - 128) / 127f; };
 
@@ -797,15 +872,24 @@ namespace HS175D
             _video.MouseDown += (s, e) =>
             {
                 if (TouchPictureBox.IsSyntheticTouchMessage()) return;
-                if (_stickLeft.HitTest(e.Location)) { _video.Capture = true; _stickLeft.MouseDown(e.Location); RecomposeVideo(); }
-                else if (_stickRight.HitTest(e.Location)) { _video.Capture = true; _stickRight.MouseDown(e.Location); RecomposeVideo(); }
+                // Right mouse button = fine-control drag (e.g. lining up a survey Mark Point shot):
+                // same relative-drag behaviour, just scaled down so a full mouse-length drag only
+                // covers FineDragSensitivity of the stick's travel. Left button stays 1:1 as before.
+                float sens = e.Button == MouseButtons.Right ? FineDragSensitivity : 1f;
+                if (_stickLeft.HitTest(e.Location)) { _video.Capture = true; _leftDragSens = sens; _stickLeft.MouseDown(e.Location); RecomposeVideo(); }
+                else if (_stickRight.HitTest(e.Location)) { _video.Capture = true; _rightDragSens = sens; _stickRight.MouseDown(e.Location); RecomposeVideo(); }
+                // Outside both sticks: right-click in bottom-cam mode marks/retargets a ground point
+                // (waypoint) for the align autopilot; left-click cancels an align already in progress
+                // (a quick "abort" gesture alongside grabbing a stick, which also cancels it).
+                else if (e.Button == MouseButtons.Right) HandleAlignClick(e.Location);
+                else if (e.Button == MouseButtons.Left && _aligning) CancelAlign("Align cancelled");
             };
             _video.MouseMove += (s, e) =>
             {
                 if (TouchPictureBox.IsSyntheticTouchMessage()) return;
                 if (!_stickLeft.Dragging && !_stickRight.Dragging) return;
-                if (_stickLeft.Dragging) _stickLeft.MouseMove(e.Location);
-                if (_stickRight.Dragging) _stickRight.MouseMove(e.Location);
+                if (_stickLeft.Dragging) _stickLeft.MouseMove(e.Location, _leftDragSens);
+                if (_stickRight.Dragging) _stickRight.MouseMove(e.Location, _rightDragSens);
                 RecomposeVideo();
             };
             _video.MouseUp += (s, e) =>
@@ -971,7 +1055,7 @@ namespace HS175D
                     _sldCameraTilt.Enabled = true;
                     _sldCameraTilt.Value = _tiltBeforeBottomCam;
                 }
-                _cameraTiltRad = -_sldCameraTilt.Value * MathF.PI / 180f;
+                _cameraTiltRad = _sldCameraTilt.Value * MathF.PI / 180f;
                 if (_videoClient.Connected)
                 {
                     float tilt = _cameraTiltRad;
@@ -980,9 +1064,10 @@ namespace HS175D
             };
             _sldCameraTilt.ValueChanged += (s, e) =>
             {
-                // Negated: the slider reads -90 for "looking down" (matching how the real aircraft's
-                // gimbal angle is described), while AirSim's camera pitch takes positive as down.
-                _cameraTiltRad = -_sldCameraTilt.Value * MathF.PI / 180f;
+                // No sign flip - the slider reads -90 for "looking down" (matching how the real
+                // aircraft's gimbal angle is described), and that's directly usable as radians: this
+                // AirSim build's camera pitch is negative = down, same sign as the slider itself.
+                _cameraTiltRad = _sldCameraTilt.Value * MathF.PI / 180f;
                 // Always external=false - see the _cameraPosed block's comment for why external=true
                 // is off the table entirely (crashes this AirSimNH build).
                 if (_videoClient.Connected)
@@ -1370,6 +1455,7 @@ namespace HS175D
             _ = Task.Run(() => GamepadLoop(_lifetimeCts.Token));
             _ = Task.Run(() => DetectionLoop(_lifetimeCts.Token));
             _ = Task.Run(() => WindLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => AlignLoop(_lifetimeCts.Token));
             Disposed += (s, e) =>
             {
                 _settingsFlush.Stop(); _settingsFlush.Dispose();
@@ -1427,6 +1513,24 @@ namespace HS175D
                         // that same (x,y).
                         if (_detections.Count > 0 && _detectionSourceSize.Width > 0)
                             DrawDetections(g, x, y);
+
+                        // Manual-survey aiming reference (underwater-drone-laser idea, adapted to a
+                        // camera): always-on crosshair at frame centre; the inner ring only lights up
+                        // when the drone's body is level AND the camera is at the exact reference tilt
+                        // for whichever mode is active - 0deg (forward) for a horizontal bearing, or
+                        // -90deg (bottom cam, locked there while _bottomCam is on) for a true nadir
+                        // shot. Either way "locked" means Mark Point right now gives Cross geometry the
+                        // math actually assumes, not an off-angle guess.
+                        int tiltTarget = _bottomCam ? _sldCameraTilt.Minimum : 0;
+                        bool locked = MathF.Abs(_rollDeg) < LevelLockDeg && MathF.Abs(_pitchDeg) < LevelLockDeg && _sldCameraTilt.Value == tiltTarget;
+                        DrawCrosshair(g, x + _baseFrame.Width / 2f, y + _baseFrame.Height / 2f, locked);
+
+                        // Align target ring - reprojected from live telemetry every frame (not frozen
+                        // at the click position), so it visibly slides toward the crosshair as the
+                        // drone actually gets there. Only meaningful in bottom-cam mode, where the
+                        // reprojection math applies.
+                        if (_aligning && _bottomCam && WorldToBottomCamPixel(_alignTargetX, _alignTargetY) is { } ringPx)
+                            DrawAlignRing(g, x + ringPx.X, y + ringPx.Y, _alignWaypointNumber);
                     }
 
                     _stickLeft.Draw(g);
@@ -1467,6 +1571,121 @@ namespace HS175D
                 g.DrawString(text, font, shadowBrush, rect.X + 1, rect.Y - 17);
                 g.DrawString(text, font, textBrush, rect.X, rect.Y - 18);
             }
+        }
+
+        // Static cross + outer ring always visible; a bright inner ring only appears when "locked"
+        // (see the call site) - the closest a plain 2D camera gets to the underwater-ROV twin-laser
+        // trick of visually confirming exactly what you're lined up on before you commit a reading.
+        static void DrawCrosshair(Graphics g, float cx, float cy, bool locked)
+        {
+            using var armPen = new Pen(Color.FromArgb(200, Color.White), 1.5f);
+            const float armLen = 12f, gap = 5f, outerR = 20f;
+            g.DrawLine(armPen, cx - armLen - gap, cy, cx - gap, cy);
+            g.DrawLine(armPen, cx + gap, cy, cx + armLen + gap, cy);
+            g.DrawLine(armPen, cx, cy - armLen - gap, cx, cy - gap);
+            g.DrawLine(armPen, cx, cy + gap, cx, cy + armLen + gap);
+            using var outerPen = new Pen(Color.FromArgb(160, Color.White), 1.2f);
+            g.DrawEllipse(outerPen, cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+            if (locked)
+            {
+                const float innerR = 13f;
+                using var lockPen = new Pen(Color.Lime, 2.5f);
+                g.DrawEllipse(lockPen, cx - innerR, cy - innerR, innerR * 2, innerR * 2);
+            }
+        }
+
+        // Slightly smaller than the crosshair's outer ring (20px) so it visually nests inside it as
+        // it converges, rather than the two rings ever being the same size.
+        static void DrawAlignRing(Graphics g, float cx, float cy, int number)
+        {
+            const float r = 15f;
+            using var pen = new Pen(Color.Magenta, 2.5f);
+            g.DrawEllipse(pen, cx - r, cy - r, r * 2, r * 2);
+            using var font = new Font("Consolas", 9f, FontStyle.Bold);
+            using var brush = new SolidBrush(Color.Magenta);
+            g.DrawString($"#{number}", font, brush, cx + r + 3, cy - r);
+        }
+
+        // Bottom-camera pixel <-> world-ground-offset math (nadir shot). Empirically-derived like the
+        // tilt sign was (see _sldCameraTilt's comment) - physical reasoning is that pitching a
+        // FORWARD camera down to straight-down, without any roll, leaves its "image right" axis
+        // unchanged (= vehicle right) throughout, while its "image down" axis sweeps from "below the
+        // horizon" at level all the way to "vehicle forward" at straight-down. If a click sends the
+        // drone the WRONG way (e.g. backward instead of toward the clicked spot), these two methods -
+        // and only these two - are where to flip a sign; they're intentionally exact inverses of each
+        // other so a fix to one should mirror in the other.
+        (double X, double Y) BottomCamPixelToWorld(float px, float py)
+        {
+            float halfW = _baseFrame!.Width / 2f, halfH = _baseFrame.Height / 2f;
+            float offsetFracX = (px - halfW) / halfW, offsetFracY = (py - halfH) / halfH;
+            float hFov = _cameraFovDeg;
+            float vFov = 2f * MathF.Atan(MathF.Tan(hFov * MathF.PI / 360f) * (_baseFrame.Height / (float)_baseFrame.Width)) * 180f / MathF.PI;
+            float dRight = _droneAltM * MathF.Tan(offsetFracX * (hFov / 2f) * MathF.PI / 180f);
+            float dForward = _droneAltM * MathF.Tan(offsetFracY * (vFov / 2f) * MathF.PI / 180f);
+            float yawRad = _yawDeg * MathF.PI / 180f;
+            double dX = dForward * MathF.Cos(yawRad) - dRight * MathF.Sin(yawRad);
+            double dY = dForward * MathF.Sin(yawRad) + dRight * MathF.Cos(yawRad);
+            return (_droneX + dX, _droneY + dY);
+        }
+
+        /// <summary>Inverse of BottomCamPixelToWorld - where a world point currently projects in the
+        /// frame, so the align ring can be redrawn each tick from live telemetry (not a frozen click
+        /// position) and visibly slide toward the crosshair as the drone actually gets there.</summary>
+        PointF? WorldToBottomCamPixel(double worldX, double worldY)
+        {
+            if (_baseFrame == null || _droneAltM <= 0.1f) return null;
+            double dX = worldX - _droneX, dY = worldY - _droneY;
+            float yawRad = _yawDeg * MathF.PI / 180f;
+            double dForward = dX * Math.Cos(yawRad) + dY * Math.Sin(yawRad);
+            double dRight = -dX * Math.Sin(yawRad) + dY * Math.Cos(yawRad);
+            double angleXRad = Math.Atan(dRight / _droneAltM), angleYRad = Math.Atan(dForward / _droneAltM);
+            float hFov = _cameraFovDeg;
+            float vFov = 2f * MathF.Atan(MathF.Tan(hFov * MathF.PI / 360f) * (_baseFrame.Height / (float)_baseFrame.Width)) * 180f / MathF.PI;
+            double offsetFracX = angleXRad / (hFov / 2f * MathF.PI / 180f);
+            double offsetFracY = angleYRad / (vFov / 2f * MathF.PI / 180f);
+            return new PointF((float)(_baseFrame.Width / 2.0 + offsetFracX * _baseFrame.Width / 2.0),
+                               (float)(_baseFrame.Height / 2.0 + offsetFracY * _baseFrame.Height / 2.0));
+        }
+
+        /// <summary>Sets the active align target and kicks AlignLoop off toward it. Shared by the
+        /// video right-click handler (new point) and WaypointListForm's "Fly to" (re-visit a saved
+        /// one) - both just need a world X/Y and a number to show.</summary>
+        void StartAlign(double x, double y, int number)
+        {
+            _alignTargetX = (float)x; _alignTargetY = (float)y; _alignWaypointNumber = number;
+            _aligning = true;
+            _lblSurvey.Text = $"Aligning to waypoint #{number}...";
+        }
+
+        // UiInvoke rather than a direct Label set - AlignLoop calls this from a background thread
+        // (the mouse-click cancel path is already on the UI thread, but BeginInvoke is harmless there too).
+        void CancelAlign(string reason)
+        {
+            if (!_aligning) return;
+            _aligning = false;
+            UiInvoke(() => _lblSurvey.Text = reason);
+        }
+
+        /// <summary>Video right-click outside the sticks, in bottom-cam mode: converts the clicked
+        /// pixel to a ground point (BottomCamPixelToWorld), records it as a new waypoint, and starts
+        /// the align autopilot toward it.</summary>
+        void HandleAlignClick(Point videoCoords)
+        {
+            if (!_bottomCam) { _lblSurvey.Text = "Align: switch to the bottom camera first"; return; }
+            if (!_client.Connected) { _lblSurvey.Text = "Align: no telemetry yet"; return; }
+            if (_baseFrame == null) { _lblSurvey.Text = "Align: no video frame yet"; return; }
+            if (_droneAltM <= 0.5f) { _lblSurvey.Text = "Align: need some altitude to target a ground point"; return; }
+
+            // Map from _video's client coords to _baseFrame-local pixel coords - same letterbox
+            // offset RecomposeVideo uses to place _baseFrame and the crosshair.
+            var clientSize = _video.ClientSize;
+            int bx = (clientSize.Width - _baseFrame.Width) / 2, by = (clientSize.Height - _baseFrame.Height) / 2;
+            float px = videoCoords.X - bx, py = videoCoords.Y - by;
+            if (px < 0 || py < 0 || px > _baseFrame.Width || py > _baseFrame.Height) return;   // clicked the letterbox margin, not the frame
+
+            var (wx, wy) = BottomCamPixelToWorld(px, py);
+            var wp = _waypoints.Add(wx, wy);
+            StartAlign(wx, wy, wp.Number);
         }
 
         // PictureBox's own Zoom-mode stretch is low quality - a 854x480 capture blown up to fill a
@@ -1792,6 +2011,52 @@ namespace HS175D
             catch (OperationCanceledException) { }
         }
 
+        // Drives the align-to-waypoint autopilot by writing _pitch/_roll - the SAME fields the on-
+        // screen sticks write, so it rides ControlLoop's existing expo/smoothing/wind-compensation
+        // pipeline for free instead of duplicating a second RPC path. That also makes cancellation
+        // trivial: the instant a stick is actually grabbed, its own ValueChanged handler overwrites
+        // whatever this loop just set, and this loop notices the drag and gives up the target
+        // outright rather than silently resuming once the stick is released.
+        async Task AlignLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (_aligning && _client.Connected && _armed && _sticksLive)
+                    {
+                        if (_stickLeft.Dragging || _stickRight.Dragging)
+                        {
+                            CancelAlign("Align cancelled (manual stick input)");
+                        }
+                        else
+                        {
+                            double dX = _alignTargetX - _droneX, dY = _alignTargetY - _droneY;
+                            float yawRad = _yawDeg * MathF.PI / 180f;
+                            double dForward = dX * Math.Cos(yawRad) + dY * Math.Sin(yawRad);
+                            double dRight = -dX * Math.Sin(yawRad) + dY * Math.Cos(yawRad);
+                            double dist = Math.Sqrt(dForward * dForward + dRight * dRight);
+                            if (dist < AlignArriveRadiusM)
+                            {
+                                int wp = _alignWaypointNumber;
+                                _aligning = false;
+                                _pitch = 0f; _roll = 0f;
+                                UiInvoke(() => _lblSurvey.Text = $"Arrived at waypoint #{wp}");
+                            }
+                            else
+                            {
+                                float speedFrac = (float)Math.Clamp(dist / AlignRampRadiusM, 0.0, 1.0) * AlignCreepSpeedFrac;
+                                _pitch = (float)(dForward / dist) * speedFrac;
+                                _roll = (float)(dRight / dist) * speedFrac;
+                            }
+                        }
+                    }
+                    await Task.Delay(50, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
         async Task TelemetryLoop(CancellationToken ct)
         {
             try
@@ -1804,6 +2069,9 @@ namespace HS175D
                         {
                             var t = _client.GetMultirotorState();
                             _yawDeg = (float)t.YawDeg;   // ControlLoop needs it to rotate world-frame wind into body frame
+                            _droneX = (float)t.X; _droneY = (float)t.Y; _droneAltM = (float)-t.Z;
+                            _rollDeg = (float)t.RollDeg; _pitchDeg = (float)t.PitchDeg;
+                            _triangulation.UpdateDronePosition(t.X, t.Y, t.Lat, t.Lon);
                             string landed = t.LandedState == 0 ? "Landed" : "Flying";
                             // NED: +z is down, so altitude/climb-rate are the negation of Z/VzMps.
                             double heading = t.YawDeg < 0 ? t.YawDeg + 360 : t.YawDeg;
@@ -2035,6 +2303,23 @@ namespace HS175D
                                 var size = snapshot.Size;
                                 var dets = _yolo.Detect(snapshot);
                                 snapshot.Dispose();
+
+                                // Feed the triangulation map: each box's horizontal position within the
+                                // frame becomes an angle off the camera boresight (half-FOV at the edges),
+                                // added to the drone's current heading to get a world-frame bearing line.
+                                // Flattened to 2D on purpose (no camera-tilt/elevation term) - the map is a
+                                // top-down plan, not a 3D scene.
+                                if (dets.Count > 0)
+                                {
+                                    float ox = _droneX, oy = _droneY, yaw = _yawDeg, hFov = _cameraFovDeg;
+                                    foreach (var (label, box, _) in dets)
+                                    {
+                                        float cx = box.Left + box.Width / 2f;
+                                        float offsetFrac = size.Width > 0 ? (cx - size.Width / 2f) / (size.Width / 2f) : 0f;
+                                        float bearingDeg = yaw + offsetFrac * (hFov / 2f);
+                                        _triangulation.AddAutoDetection(label, ox, oy, bearingDeg);
+                                    }
+                                }
                                 // Reported regardless of whether anything is actually drawn, so a
                                 // model that's running but seeing nothing (or erroring, or never
                                 // getting a frame) is visible instead of indistinguishable from
