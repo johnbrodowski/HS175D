@@ -86,7 +86,7 @@ namespace HS175D
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(386, 375);
+            this.Size = new System.Drawing.Size(386, 375);
             this.Controls.Add(this.lst);
             this.Controls.Add(this.btnUp);
             this.Controls.Add(this.btnDown);
@@ -95,8 +95,6 @@ namespace HS175D
             this.Controls.Add(this.lblHint);
             this.MinimumSize = new System.Drawing.Size(402, 414);
             this.Name = "WaypointListForm";
-            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
-            this.Text = "Waypoints";
             this.ResumeLayout(false);
             this.PerformLayout();
         }

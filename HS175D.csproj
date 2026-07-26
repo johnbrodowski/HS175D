@@ -47,8 +47,10 @@
     <None Update="webroot\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- optional: drop mediamtx.exe in the project root to bundle the WebRTC video bridge -->
     <None Update="mediamtx.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('mediamtx.exe')" />
-    <!-- yolov5s.onnx (see YoloOnnxDetector.cs) - same export used to build the drone's own .rknn model -->
-    <None Update="models\yolov5s.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <!-- yolov5s.onnx (YoloOnnxDetector.cs, box detector) plus any *-seg.onnx the user drops in for the
+         vision point cloud (YoloSegDetector.cs auto-detects v5/v8/v11/v12 layouts). Wildcard so new seg
+         models are packaged without editing this file. -->
+    <None Update="models\*.onnx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

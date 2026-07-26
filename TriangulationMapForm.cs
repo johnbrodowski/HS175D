@@ -10,7 +10,7 @@ namespace HS175D
     ///
     /// Non-modal - stays open and redraws on a timer while AirSimPanel keeps flying/feeding it.
     /// </summary>
-    public partial class TriangulationMapForm : Form
+    public partial class TriangulationMapForm : UserControl
     {
         readonly TriangulationStore _store;
         bool _connectMode;

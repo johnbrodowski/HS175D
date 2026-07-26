@@ -71,13 +71,11 @@ namespace HS175D
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(760, 500);
+            this.Size = new System.Drawing.Size(760, 500);
             this.Controls.Add(this.canvas);
             this.Controls.Add(this.toolbar);
             this.MinimumSize = new System.Drawing.Size(400, 320);
             this.Name = "Survey3DForm";
-            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
-            this.Text = "Survey Points - 3D View";
             this.ResumeLayout(false);
             this.PerformLayout();
         }

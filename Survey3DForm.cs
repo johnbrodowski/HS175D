@@ -14,7 +14,7 @@ namespace HS175D
     /// orthographic projection doesn't scale with distance; zoom is instead a direct pixels-per-metre
     /// factor (Scale), same mental model as the 2D map's wheel-zoom.
     /// </summary>
-    public partial class Survey3DForm : Form
+    public partial class Survey3DForm : UserControl
     {
         readonly TriangulationStore _store;
 
@@ -155,20 +155,28 @@ namespace HS175D
             using var font = new Font("Segoe UI", 8f);
             using var textBrush = new SolidBrush(Color.Black);
 
-            // Ground reference: ring under the target (radius = current view span) plus a small
-            // axis gizmo, so rotating doesn't disorient - without SOME floor/axis cue an orbiting
-            // point cloud is very hard to read.
-            double gridR = Math.Max(canvas.Width, canvas.Height) / (2.0 * _scale) * 0.6;
-            using (var gridPen = new Pen(Color.LightGray, 1f))
+            // Ground grid at z=0 plus an axis gizmo, so rotating doesn't disorient - without SOME floor
+            // cue an orbiting point cloud is very hard to read. Spacing snaps to a 1-2-5 sequence so cells
+            // stay ~55 px at any zoom; the centre lines through the target are brighter.
             {
-                var ring = new PointF[37];
-                for (int i = 0; i <= 36; i++)
+                double gridTarget = 55.0 / Math.Max(_scale, 0.01);
+                double spacing = 2000;
+                foreach (var s in new[] { 0.5, 1.0, 2, 5, 10, 20, 50, 100, 200, 500, 1000 }) if (s >= gridTarget) { spacing = s; break; }
+                const int half = 8; double ext = half * spacing;
+                double gx0 = Math.Round(_target.X / spacing) * spacing, gy0 = Math.Round(_target.Y / spacing) * spacing;
+                using var gridPen = new Pen(Color.FromArgb(50, 200, 200, 200), 1f);
+                using var midPen = new Pen(Color.FromArgb(110, 200, 200, 200), 1.3f);
+                for (int i = -half; i <= half; i++)
                 {
-                    double a = i * 10 * Math.PI / 180;
-                    var (scr, _) = Project(cam, (_target.X + Math.Cos(a) * gridR, _target.Y + Math.Sin(a) * gridR, _target.Z - gridR * 0.15));
-                    ring[i] = scr;
+                    var pen = i == 0 ? midPen : gridPen;
+                    double gx = gx0 + i * spacing, gy = gy0 + i * spacing;
+                    var (a1, _) = Project(cam, (gx, gy0 - ext, 0));
+                    var (a2, _) = Project(cam, (gx, gy0 + ext, 0));
+                    g.DrawLine(pen, a1, a2);
+                    var (b1, _) = Project(cam, (gx0 - ext, gy, 0));
+                    var (b2, _) = Project(cam, (gx0 + ext, gy, 0));
+                    g.DrawLine(pen, b1, b2);
                 }
-                g.DrawLines(gridPen, ring);
             }
             DrawAxis(g, cam, _target, (1, 0, 0), Color.Firebrick, "N");
             DrawAxis(g, cam, _target, (0, 1, 0), Color.ForestGreen, "E");

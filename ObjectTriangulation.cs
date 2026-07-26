@@ -127,8 +127,11 @@ namespace HS175D
     {
         // How close a new ray's crossing must land to an existing track's fix to count as the same
         // object, and how far a first two-ray fix is allowed to land from either ray's origin before
-        // it's dismissed as two near-parallel lines crossing somewhere meaningless.
-        public double MatchThresholdM = 4.0;
+        // it's dismissed as two near-parallel lines crossing somewhere meaningless. Widened from the
+        // original 4.0 - a wide orbit around one object was fragmenting into several separate tracks
+        // more than it should (each capturing only part of the sightings), tightening the eventual fit
+        // less than expected. 6.0 still keeps genuinely distinct nearby objects apart in practice.
+        public double MatchThresholdM = 6.0;
         public double MaxRangeM = 120.0;
 
         readonly object _gate = new();
@@ -172,17 +175,18 @@ namespace HS175D
 
         /// <summary>Feeds one YOLO detection in. Near-duplicate rays (drone barely moved since the
         /// last one for this label) are dropped so a static object being detected every ~30ms doesn't
-        /// flood a track with thousands of near-identical lines.</summary>
-        public void AddAutoDetection(string label, double originX, double originY, double bearingDeg)
+        /// flood a track with thousands of near-identical lines. Returns the matched track's current
+        /// best fix (null if still unconfirmed, i.e. fewer than 2 rays) - the vision point-cloud feed
+        /// (AirSimPanel.ProjectDetectionToCloud) uses this as a depth anchor far more stable than a
+        /// single-frame ground-cast, since it's a multi-viewpoint bearing intersection.</summary>
+        public (double X, double Y)? AddAutoDetection(string label, double originX, double originY, double bearingDeg)
         {
             var ray = new Ray2D(originX, originY, bearingDeg);
             lock (_gate)
             {
-                if (_lastAutoRay.TryGetValue(label, out var last) &&
+                bool throttled = _lastAutoRay.TryGetValue(label, out var last) &&
                     RayGeometry.Distance(last.OriginX, last.OriginY, originX, originY) < 1.0 &&
-                    Math.Abs(NormalizeDeg(bearingDeg - last.BearingDeg)) < 2.0)
-                    return;
-                _lastAutoRay[label] = ray;
+                    Math.Abs(NormalizeDeg(bearingDeg - last.BearingDeg)) < 2.0;
 
                 DetectionTrack? best = null; double bestScore = double.MaxValue;
                 foreach (var t in _tracks)
@@ -195,11 +199,19 @@ namespace HS175D
                         double perp = Math.Abs(vx * dy - vy * dx);
                         if (perp < MatchThresholdM && perp < bestScore) { best = t; bestScore = perp; }
                     }
-                    else if (t.Rays.Count == 1)
+                    else
                     {
-                        var cross = RayGeometry.Intersect(t.Rays[0], ray);
+                        // No fix yet - either exactly 1 ray, OR >=2 rays that were too near-parallel to
+                        // fuse (Refit() left Estimate null). That second case used to be a dead end: a
+                        // track stuck there could never be matched again (this branch used to require
+                        // Rays.Count==1), so every later sighting of the SAME real object spawned a
+                        // brand-new track instead of reviving it - fragmenting one object circled from
+                        // many angles into several small, weakly-supported pieces. Matching against the
+                        // MOST RECENT ray (not just a lone first ray) lets a wider-angle sighting rescue
+                        // a stuck track the moment one arrives.
+                        var cross = RayGeometry.Intersect(t.Rays[^1], ray);
                         if (cross is { } c &&
-                            RayGeometry.Distance(c.X, c.Y, t.Rays[0].OriginX, t.Rays[0].OriginY) < MaxRangeM &&
+                            RayGeometry.Distance(c.X, c.Y, t.Rays[^1].OriginX, t.Rays[^1].OriginY) < MaxRangeM &&
                             RayGeometry.Distance(c.X, c.Y, originX, originY) < MaxRangeM)
                         {
                             double d = RayGeometry.Distance(c.X, c.Y, originX, originY);
@@ -207,9 +219,16 @@ namespace HS175D
                         }
                     }
                 }
+
+                // Throttled: the sighting itself is dropped (nothing new to add), but a caller wanting
+                // the current best fix (rather than a fresh ray) still gets one.
+                if (throttled) return best?.Estimate;
+
+                _lastAutoRay[label] = ray;
                 if (best == null) { best = new DetectionTrack { Label = label }; _tracks.Add(best); }
                 best.Rays.Add(ray);
                 if (best.Rays.Count >= 2) best.Refit();
+                return best.Estimate;
             }
         }
 

@@ -140,14 +140,12 @@ namespace HS175D
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(900, 600);
+            this.Size = new System.Drawing.Size(900, 600);
             this.Controls.Add(this.canvas);
             this.Controls.Add(this.filterPanel);
             this.Controls.Add(this.toolbar);
             this.MinimumSize = new System.Drawing.Size(500, 400);
             this.Name = "TriangulationMapForm";
-            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
-            this.Text = "Triangulation Map";
             this.filterPanel.ResumeLayout(false);
             this.filterPanel.PerformLayout();
             this.ResumeLayout(false);

@@ -2,7 +2,7 @@ namespace HS175D
 {
     /// <summary>Non-modal reorderable list for WaypointList (Waypoint.cs) - view/reorder/remove the
     /// points marked via the bottom-camera ring-alignment trigger, and re-fly to any of them.</summary>
-    public partial class WaypointListForm : Form
+    public partial class WaypointListForm : UserControl
     {
         readonly WaypointList _list;
         readonly Action<Waypoint> _onFlyTo;

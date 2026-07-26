@@ -280,6 +280,97 @@ namespace HS175D.AirSim
             return result is bool b && b;
         }
 
+        /// <summary>Names of every actor in the level whose name matches <paramref name="nameRegex"/>
+        /// (server-side std::regex, so ".*" lists all, "[Dd]eer.*" just the deer). AirSim's
+        /// simListSceneObjects - the discovery step for destroy/spawn: you can't cull what you can't
+        /// name. Empty on any failure (AirSim not running, method unsupported).</summary>
+        public string[] SimListSceneObjects(string nameRegex = ".*")
+        {
+            var result = _rpc.Call("simListSceneObjects", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(1);
+                w.Write(nameRegex);
+            }, timeoutMs: 5000);
+            return result is object[] arr ? Array.ConvertAll(arr, o => o?.ToString() ?? "") : Array.Empty<string>();
+        }
+
+        /// <summary>Names of the mesh/blueprint assets cooked into the running build that
+        /// simSpawnObject can instantiate. Colosseum/newer-AirSim only; older servers don't implement
+        /// it and this returns empty - in which case spawning is limited to asset names you already
+        /// know exist in the environment.</summary>
+        public string[] SimListAssets()
+        {
+            var result = _rpc.Call("simListAssets", (ref MessagePackWriter w) => w.WriteArrayHeader(0), timeoutMs: 5000);
+            return result is object[] arr ? Array.ConvertAll(arr, o => o?.ToString() ?? "") : Array.Empty<string>();
+        }
+
+        /// <summary>Removes a level actor by exact name (from SimListSceneObjects). Returns true if the
+        /// server found and destroyed it. Note some environment actors are engine-managed and may
+        /// respawn or refuse destruction - the return value and a follow-up list are the ground truth.</summary>
+        public bool SimDestroyObject(string objectName)
+        {
+            var result = _rpc.Call("simDestroyObject", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(1);
+                w.Write(objectName);
+            });
+            return result is bool b && b;
+        }
+
+        /// <summary>Spawns <paramref name="assetName"/> as a new actor named <paramref name="objectName"/>
+        /// at NED position (x,y,z), uniform <paramref name="scale"/>. Returns the actual name the server
+        /// assigned (it may append a suffix to keep names unique), or "" on failure. Only assets present
+        /// in the build spawn (see SimListAssets); physics off by default so it sits where placed.</summary>
+        public string SimSpawnObject(string objectName, string assetName, float x, float y, float z,
+            float scale = 1f, bool physicsEnabled = false, bool isBlueprint = false)
+        {
+            var result = _rpc.Call("simSpawnObject", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(6);
+                w.Write(objectName);
+                w.Write(assetName);
+                WritePose(ref w, x, y, z, 0f, 0f, 0f);
+                w.WriteMapHeader(3);                       // Vector3r scale
+                w.Write("x_val"); w.Write(scale);
+                w.Write("y_val"); w.Write(scale);
+                w.Write("z_val"); w.Write(scale);
+                w.Write(physicsEnabled);
+                w.Write(isBlueprint);
+            }, timeoutMs: 5000);
+            return result?.ToString() ?? "";
+        }
+
+        /// <summary>Teleports the vehicle to an NED position + yaw (simSetVehiclePose). Instant, not a
+        /// flight - used to jump to a saved spot. ignoreCollision keeps it from being rejected if the
+        /// destination overlaps geometry. Angles in radians; z is NED (negative = above ground).</summary>
+        public void SimSetVehiclePose(float x, float y, float z, float yawRad, bool ignoreCollision = true) =>
+            _rpc.Call("simSetVehiclePose", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(3);
+                WritePose(ref w, x, y, z, 0f, 0f, yawRad);
+                w.Write(ignoreCollision);
+                w.Write(VehicleName);
+            });
+
+        /// <summary>Ground-truth NED position of a named level actor (simGetObjectPose). AirSim returns a
+        /// pose full of NaNs when the object doesn't exist, so a NaN position -> null. Used to score the
+        /// vision cloud against reality: where did we THINK the object was vs where it actually is.</summary>
+        public (double X, double Y, double Z)? SimGetObjectPose(string objectName)
+        {
+            var result = _rpc.Call("simGetObjectPose", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(1);
+                w.Write(objectName);
+            });
+            if (result is not IDictionary<object, object> pose ||
+                !pose.TryGetValue("position", out var pv) || pv is not IDictionary<object, object> pos)
+                return null;
+            double gx = pos.TryGetValue("x_val", out var xv) ? Convert.ToDouble(xv) : double.NaN;
+            double gy = pos.TryGetValue("y_val", out var yv) ? Convert.ToDouble(yv) : double.NaN;
+            double gz = pos.TryGetValue("z_val", out var zv) ? Convert.ToDouble(zv) : double.NaN;
+            return double.IsNaN(gx) || double.IsNaN(gy) ? null : (gx, gy, gz);
+        }
+
         /// <summary>Raw (uncompressed) BGR24 pixels via simGetImages (plural) with compress=false -
         /// skips PNG encode server-side and decode client-side entirely, unlike SimGetImage above,
         /// at the cost of a bigger transfer (irrelevant on localhost). ImageRequest/ImageResponse

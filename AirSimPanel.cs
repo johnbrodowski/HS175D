@@ -417,21 +417,45 @@ namespace HS175D
         // Object/survey-point bearing triangulation (ObjectTriangulation.cs) - fed by DetectionLoop
         // (YOLO) and the Mark Point button, read live by TriangulationMapForm.
         readonly TriangulationStore _triangulation = new();
-        TriangulationMapForm? _mapForm;
-        Survey3DForm? _survey3DForm;
+        // Map/3D Survey/Point Cloud/Waypoints used to be four separate floating Forms; they now share
+        // one AnalysisWorkspaceForm (tiled 2x2, any pane maximizable) - ShowWorkspace opens/focuses it
+        // and jumps straight to the pane the user clicked, so each toolbar button still feels like
+        // "open that view" even though it's the same shared window underneath.
+        AnalysisWorkspaceForm? _workspace;
         const float LevelLockDeg = 2f;   // roll/pitch tolerance for the crosshair's "locked" ring
 
         // Bottom-camera ring-align autopilot + waypoint list (Waypoint.cs) - right-click a ground
         // point in bottom-cam mode, the drone creeps to sit directly above it. All primitive fields
         // (not a nullable tuple) so they stay `volatile`-legal for the AlignLoop/UI-thread handoff.
         readonly WaypointList _waypoints = new();
-        WaypointListForm? _waypointForm;
         volatile bool _aligning;
         volatile float _alignTargetX, _alignTargetY;
         volatile int _alignWaypointNumber;
         const float AlignArriveRadiusM = 0.3f;   // "close enough" - stop and hold
         const float AlignRampRadiusM = 2.5f;     // full creep speed reached beyond this; inside, ramps down smoothly
         const float AlignCreepSpeedFrac = 0.15f; // fraction of _maxHorizSpeed - "slowly", per spec
+
+        // Orbit scan: fly a constant-velocity circle around a locked target, nose (and a downward-tilted
+        // forward camera) always pointed at it, so RunSegFrame's scan-target lock captures it from every
+        // angle. Constant velocity + an eased-in speed = almost no accel/decel rocking. Like AlignLoop it
+        // writes _pitch/_roll/_yaw/_throttle and rides ControlLoop's smoothing; grabbing a stick aborts.
+        volatile bool _orbiting;
+        volatile float _orbitCenterX, _orbitCenterY;
+        volatile float _orbitRadiusM = 8f;       // distance from the object (live-tunable)
+        volatile float _orbitAltM = 6f;          // altitude to hold, metres AGL
+        volatile float _orbitSpeedMps = 2.5f;    // tangential speed (m/s), live from the Orbit speed slider
+        volatile int _orbitDir = 1;              // +1 = CCW, -1 = CW
+        // While an autopilot loop (orbit) owns the sticks, ControlLoop skips the expo curve so the small
+        // velocity fractions it commands aren't crushed to a crawl - expo is for human fingers, not a
+        // velocity setpoint. This is why the orbit "hardly moved" before.
+        volatile bool _autopilotDirect;
+        bool _orbitReachedRadius;                // false until the drone first reaches the ring - see DriveOrbit
+        double _orbitSwept, _orbitLastAngle = double.NaN, _orbitStartSec;
+        const float OrbitRadialGain = 0.4f;      // how hard it pulls back onto the radius
+        const float OrbitYawKp = 2.5f;           // heading-error(deg) -> yaw rate(deg/s); big enough to actually track
+        const float OrbitAltGain = 0.5f;         // altitude-error -> climb fraction
+        const float OrbitRampSec = 2.5f;         // ease speed in over this long (no startup lurch)
+        const float OrbitTurns = 1.0f;           // full revolutions before it stops
 
         // Direction veers on a much longer cycle than gusts - wind shifts over minutes, not seconds, and
         // tying it to the gust period would make the two pump together in an obviously artificial way.
@@ -592,11 +616,99 @@ namespace HS175D
         readonly Button _btnWaypoints = Theme.Btn("📌 Waypoints", 0, 0, 120);
         readonly Button _btnMarkPoint = Theme.Btn("📍 Mark Point", 0, 0, 130);
         readonly Label _lblSurvey = Theme.Lbl("", 0, 0, Theme.Muted);
+        // Vision point cloud (PointCloudModel.cs / PointCloudForm.cs): _btnCloud toggles generation,
+        // _btnCloudView opens the orbit viewer. Fed by DetectionLoop below.
+        readonly Button _btnCloud = Theme.Btn("☁ Cloud: OFF", 0, 0, 120);
+        readonly Button _btnCloudView = Theme.Btn("🌐 Cloud View", 0, 0, 120);
+        readonly Button _btnScene = Theme.Btn("🌲 Scene", 0, 0, 100);
+        readonly Button _btnScan = Theme.Btn("🛰 Orbit Scan", 0, 0, 120);
+        readonly Button _btnSaveLoc = Theme.Btn("📌 Save Loc", 0, 0, 100);
+        readonly Button _btnGoLoc = Theme.Btn("🚀 Go Loc", 0, 0, 96);
+        SceneManagerForm? _sceneManager;   // modeless singleton - reused across opens
+        readonly ComboBox _cboSegModel = new()
+        {
+            Width = 160, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.Bg2, ForeColor = Theme.Text, Font = new Font("Segoe UI", 9F)
+        };
+        bool _cloudEnabled;
+        readonly PointCloudModel _pointCloud = new();
+        // Segmentation detector for the cloud (version-agnostic). Loaded lazily from the model the
+        // _cboSegModel picker selects among models/*seg*.onnx; _segTriedLoad stops a missing/failed
+        // model from being retried every frame. _segBoundaryPts = latest mask outline for the overlay.
+        YoloSegDetector? _seg;
+        bool _segTriedLoad;
+        string? _selectedSegModelPath;
+        readonly List<string> _segModelPaths = new();
+        List<PointF> _segBoundaryPts = new();
+        // Interior stride was 6 - only every 6th mask row/column got a point, so a segmented object
+        // came through as a sparse scatter instead of a filled silhouette. 2 gives a genuinely solid-
+        // looking fill (a car's mask now contributes on the order of its full cell count / 4, not /36)
+        // while still being cheap - these are single-object-mask grids (<=96 cells/side), not full frames.
+        const int CloudBoundaryStride = 1, CloudInteriorStride = 2;
         YoloOnnxDetector? _yolo;
         readonly object _fullFrameLock = new();
         Bitmap? _latestFullFrame;
+        // Drone pose captured at the instant _latestFullFrame was cloned - see the frame-clone site in
+        // VideoLoop. Read together with the frame so the cloud's ray projection is time-consistent.
+        FramePose _latestFramePose;
+        readonly record struct FramePose(float X, float Y, float AltM, float YawDeg, float PitchDeg,
+            float RollDeg, float TiltRad, float FovDeg, DateTime When);
         List<(string Label, Rectangle Box, float Confidence)> _detections = new();
         Size _detectionSourceSize;   // pixel size _detections was computed against - for mapping onto _baseFrame's (possibly smaller) size
+
+        // Focused capture (Space hotkey): the latest detection set + frame geometry, stashed by
+        // whichever detection path just ran, so a keypress can fold ONLY the object under the crosshair
+        // into the cloud - a deliberate single-object capture instead of the passive every-frame
+        // firehose that scattered one object across frames. Written on the detection thread, read on
+        // the UI thread in ProcessCmdKey, so it carries its own lock.
+        readonly object _captureStashLock = new();
+        (List<(string Label, Rectangle Box, int ClassId, float Conf)> Dets, Size FrameSize, FramePose Pose)? _captureStash;
+
+        // Scan-target lock (Space sets it on the crosshair object, Esc clears). When set, RunSegFrame
+        // folds ONLY the centred target into the cloud, force-labelled with this class, and ignores every
+        // other object - the fix for one label-flickering object splitting into co-located per-class
+        // ghosts (the statue's "two groups"), and the capture gate the orbit scan drives.
+        (double X, double Y, int ClassId, string Label)? _scanTarget;
+
+        volatile bool _shuttingDown;            // set first in Disposed so late redraws bail before touching disposed frames
+        volatile bool _showLookOverlays;        // L toggles the red-ahead reticle + green boresight laser
+        const float GroundReticleDistM = 10f;   // how far ahead of the nose the red ground reticle sits
+        // Distance-readout units, cycled by U. All resolve to ~1 cm, finer than the old 0.1 m.
+        enum DistUnit { MetersCm, Centimetres, Inches, FeetInches }
+        volatile DistUnit _distUnit = DistUnit.MetersCm;
+
+        static string DistUnitName(DistUnit u) => u switch
+        {
+            DistUnit.Centimetres => "centimetres",
+            DistUnit.Inches => "inches",
+            DistUnit.FeetInches => "feet + inches",
+            _ => "metres + cm",
+        };
+
+        // Formats a metre distance for the on-screen readouts in the unit the U key last selected.
+        string FmtDist(double meters)
+        {
+            switch (_distUnit)
+            {
+                case DistUnit.Centimetres:
+                    return $"{meters * 100:F0} cm";
+                case DistUnit.Inches:
+                    return $"{meters * 39.3701:F0} in";
+                case DistUnit.FeetInches:
+                {
+                    double inch = meters * 39.3701;
+                    int ft = (int)(inch / 12);
+                    return $"{ft} ft {inch - ft * 12:F0} in";
+                }
+                default:   // MetersCm - e.g. "3 m 5 cm"
+                {
+                    int m = (int)meters;
+                    int cm = (int)Math.Round((meters - m) * 100);
+                    if (cm == 100) { m++; cm = 0; }
+                    return $"{m} m {cm} cm";
+                }
+            }
+        }
         // Plain-text status line so "no boxes visible" is distinguishable from "model isn't
         // running/loading/erroring" vs "running but seeing nothing above threshold" - all four look
         // identical on screen otherwise.
@@ -694,6 +806,9 @@ namespace HS175D
         // Flight-model limits + stick feel, all live-adjustable now.
         readonly TrackBar _sldMaxSpeed = new() { Minimum = 1, Maximum = 300, Value = 75, TickFrequency = 25, AutoSize = false };
         readonly TrackBar _sldMaxClimb = new() { Minimum = 1, Maximum = 150, Value = 50, TickFrequency = 25, AutoSize = false };
+        readonly TrackBar _sldOrbitRadius = new() { Minimum = 3, Maximum = 40, Value = 8, TickFrequency = 5, AutoSize = false };   // metres
+        readonly TrackBar _sldOrbitHeight = new() { Minimum = 2, Maximum = 50, Value = 6, TickFrequency = 5, AutoSize = false };   // metres
+        readonly TrackBar _sldOrbitSpeed = new() { Minimum = 5, Maximum = 80, Value = 25, TickFrequency = 5, AutoSize = false };   // tenths of m/s
         readonly TrackBar _sldMaxYawRate = new() { Minimum = 10, Maximum = 500, Value = 225, TickFrequency = 50, AutoSize = false };
         readonly TrackBar _sldStickExpo = new() { Minimum = 0, Maximum = 100, Value = 60, TickFrequency = 25, AutoSize = false };
         // Camera controls live on the HUD itself (always visible, pinned to the right edge) rather than
@@ -804,6 +919,43 @@ namespace HS175D
             _tip.SetToolTip(_btnMarkPoint, "Records a survey point. Forward camera: records a bearing line - mark the same name from 2+ angles to fix a point you can't fly to (e.g. a roof corner). Bottom camera (the Cam: Forward/Bottom button on the video's camera HUD): one shot already fixes the exact ground point below the drone. Either way, wait for the video crosshair's ring to go green (drone level, camera at the right reference tilt) before triggering.");
             _tip.SetToolTip(_btnWaypoints, "Opens the waypoint list - reorder or remove points you've marked, or re-fly to one. Add a point by right-clicking outside the sticks while the bottom camera is selected; the drone creeps toward it until the magenta ring settles inside the crosshair.");
             toolbar.Controls.AddRange(new Control[] { _btnApiControl, _btnArm, _btnTakeoff, _btnLand, _btnHover, _btnSticksLive, _btnDetect, _btnMap, _btn3D, _btnMarkPoint, _btnWaypoints, _lblSurvey });
+
+            // Second toolbar row - the first one was already full-width; the point-cloud controls get
+            // their own row rather than running off the right edge past _lblSurvey.
+            var toolbar2 = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg1 };
+            _btnCloud.Location = new Point(8, 6);
+            _btnCloudView.Location = new Point(136, 6);
+            var lblSegModel = Theme.Lbl("Seg model", 272, 12);
+            _cboSegModel.Location = new Point(340, 8);
+            _tip.SetToolTip(_btnCloud, "Toggles vision point-cloud generation. Segments each frame (a *-seg.onnx model from models/), projects the mask outlines through the camera onto the ground, and accumulates a growing semantic 3D cloud. Falls back to box-edge sampling if no seg model is present.");
+            _tip.SetToolTip(_btnCloudView, "Opens the orbitable point-cloud viewer (drag=rotate, right-drag=pan, wheel=zoom). Colour by class or confidence, filter by class, prune weak points, export PLY/KML.");
+            _tip.SetToolTip(_cboSegModel, "Which YOLO-segmentation model feeds the cloud. Any *-seg.onnx in the models/ folder is listed here - drop in v5/v8/v11/v12 exports and switch between them live to compare.");
+            DiscoverSegModels();
+            _cboSegModel.SelectedIndexChanged += (s, e) =>
+            {
+                int i = _cboSegModel.SelectedIndex;
+                _selectedSegModelPath = i >= 0 && i < _segModelPaths.Count ? _segModelPaths[i] : null;
+                _seg?.Dispose(); _seg = null; _segTriedLoad = false;   // reload the newly-picked model on next frame
+            };
+            _btnScene.Location = new Point(520, 6);
+            _tip.SetToolTip(_btnScene, "Opens the AirSim Scene Manager: list the running level's actors, destroy the deer/cars/people that wander into your captures, or spawn a controlled set. Needs AirSim running.");
+            _btnScene.Click += (s, e) =>
+            {
+                if (_sceneManager == null || _sceneManager.IsDisposed)
+                    _sceneManager = new SceneManagerForm(_client, () => (_droneX, _droneY, -_droneAltM));
+                _sceneManager.Show();
+                _sceneManager.BringToFront();
+            };
+            _btnScan.Location = new Point(624, 6);
+            _tip.SetToolTip(_btnScan, "Automated single-object scan. Lock a target first (aim + Space, or fly over it with the bottom camera), then this ascends, backs off to a set radius, and flies one slow circle facing the object while the cloud captures ONLY it from every angle. Needs Armed + Sticks: ON + some altitude. Grab a stick to abort. Click again to stop.");
+            _btnScan.Click += (s, e) => StartOrbitScan();
+            _btnSaveLoc.Location = new Point(752, 6);
+            _tip.SetToolTip(_btnSaveLoc, "Saves the drone's current position + heading to disk, so you can jump back to this exact spot now or in a future session (Go Loc).");
+            _btnSaveLoc.Click += (s, e) => SaveCurrentLocation();
+            _btnGoLoc.Location = new Point(856, 6);
+            _tip.SetToolTip(_btnGoLoc, "Teleports the drone to the saved location (position + heading). Instant jump, not a flight. Persists across sessions.");
+            _btnGoLoc.Click += (s, e) => GoToSavedLocation();
+            toolbar2.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, lblSegModel, _cboSegModel });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
@@ -812,16 +964,25 @@ namespace HS175D
                 _detectLog.Text = _detectEnabled ? "YOLO: starting..." : "YOLO: off";
                 if (!_detectEnabled) { _detections = new(); RecomposeVideo(); }
             };
-            _btnMap.Click += (s, e) =>
+            _btnMap.Click += (s, e) => ShowWorkspace(0);
+            _btn3D.Click += (s, e) => ShowWorkspace(1);
+            _btnCloud.Click += (s, e) =>
             {
-                if (_mapForm == null || _mapForm.IsDisposed) { _mapForm = new TriangulationMapForm(_triangulation); _mapForm.Show(); }
-                else { _mapForm.Focus(); }
+                _cloudEnabled = !_cloudEnabled;
+                _btnCloud.Text = _cloudEnabled ? "☁ Cloud: ON" : "☁ Cloud: OFF";
+                SetActive(_btnCloud, _cloudEnabled);
+                if (_cloudEnabled)
+                    _detectLog.Text = _selectedSegModelPath != null
+                        ? $"Cloud: on - segmenting with {Path.GetFileName(_selectedSegModelPath)}"
+                        : "Cloud: no *-seg.onnx in models/ - falling back to box edges (turn Detect ON too).";
+                else
+                {
+                    _segBoundaryPts = new();
+                    if (!_detectEnabled) _detections = new();
+                    RecomposeVideo();
+                }
             };
-            _btn3D.Click += (s, e) =>
-            {
-                if (_survey3DForm == null || _survey3DForm.IsDisposed) { _survey3DForm = new Survey3DForm(_triangulation); _survey3DForm.Show(); }
-                else { _survey3DForm.Focus(); }
-            };
+            _btnCloudView.Click += (s, e) => ShowWorkspace(2);
             _btnMarkPoint.Click += (s, e) =>
             {
                 if (!_client.Connected) { _lblSurvey.Text = "Mark Point: no telemetry yet"; return; }
@@ -835,15 +996,7 @@ namespace HS175D
                     : _triangulation.AddSurveyCapture(dlg.EnteredName, _droneX, _droneY, _yawDeg, _droneAltM);
                 _lblSurvey.Text = $"Marked '{grp.Name}' - group {grp.Number} ({grp.Captures.Count} pts)";
             };
-            _btnWaypoints.Click += (s, e) =>
-            {
-                if (_waypointForm == null || _waypointForm.IsDisposed)
-                {
-                    _waypointForm = new WaypointListForm(_waypoints, w => StartAlign(w.X, w.Y, w.Number));
-                    _waypointForm.Show();
-                }
-                else { _waypointForm.Focus(); }
-            };
+            _btnWaypoints.Click += (s, e) => ShowWorkspace(3);
 
             // Video fills the whole remaining area; joysticks/HUD float on top of it at fixed
             // margins from the corners, repositioned on every resize rather than relying on Anchor
@@ -857,9 +1010,6 @@ namespace HS175D
             _detectLog.BackColor = Theme.Bg1;
             _detectLog.Padding = new Padding(6, 3, 6, 3);
 
-            // Per-stick tooltips aren't possible any more (they're not Controls - see JoystickState's
-            // doc comment) - one combined tooltip on _video itself covers both.
-            _tip.SetToolTip(_video, "Left stick (Mode 2): yaw rate / climb rate. Right stick: lateral / forward-back speed. Their full-deflection limits are set in the Flight panel. Centre on either = stop and hold - SimpleFlight's own velocity controller actively brakes, same as the real drone (in wind, it holds against the wind rather than stopping dead). Drag with the RIGHT mouse button for fine control (25% speed) - useful for lining up a survey Mark Point shot. In bottom-cam mode, right-click OUTSIDE the sticks to mark a ground point and creep toward it (magenta ring slides into the crosshair); left-click outside the sticks to cancel.");
             _stickLeft.ValueChanged += (x, y) => { _yaw = (x - 128) / 127f; _throttle = (y - 128) / 127f; };
             _stickRight.ValueChanged += (x, y) => { _roll = (x - 128) / 127f; _pitch = (y - 128) / 127f; };
 
@@ -1097,6 +1247,9 @@ namespace HS175D
             var lblMaxSpeed = SecRow("Max speed", _sldMaxSpeed);
             var lblMaxClimb = SecRow("Max climb rate", _sldMaxClimb);
             var lblMaxYawRate = SecRow("Max yaw rate", _sldMaxYawRate);
+            var lblOrbitRadius = SecRow("Orbit radius", _sldOrbitRadius);
+            var lblOrbitHeight = SecRow("Orbit height", _sldOrbitHeight);
+            var lblOrbitSpeed = SecRow("Orbit speed", _sldOrbitSpeed);
             var lblWindSpeed = SecRow("Wind speed", _sldWindSpeed);
             var lblWindDir = SecRow("Wind from", _sldWindDir);
             var lblGustTo = SecRow("Gust to", _sldGustTo);
@@ -1110,6 +1263,8 @@ namespace HS175D
             BindValueLabel(lblYawAggression, _sldYawAggression, "Rotation stop", "%");
             BindValueLabel(lblStickExpo, _sldStickExpo, "Stick expo", "%");
             BindValueLabel(lblMaxYawRate, _sldMaxYawRate, "Max yaw rate", " deg/s");
+            BindValueLabel(lblOrbitRadius, _sldOrbitRadius, "Orbit radius", " m");
+            BindValueLabel(lblOrbitHeight, _sldOrbitHeight, "Orbit height", " m");
             BindValueLabel(lblWindDir, _sldWindDir, "Wind from", "°");
             BindValueLabel(lblGustPeriod, _sldGustPeriod, "Gust period", " s");
             BindValueLabel(lblWindWander, _sldWindWander, "Direction wander", "°");
@@ -1119,6 +1274,7 @@ namespace HS175D
             {
                 lblMaxSpeed.Text = $"Max speed   {_sldMaxSpeed.Value / 10f:F1} m/s";
                 lblMaxClimb.Text = $"Max climb rate   {_sldMaxClimb.Value / 10f:F1} m/s";
+                lblOrbitSpeed.Text = $"Orbit speed   {_sldOrbitSpeed.Value / 10f:F1} m/s";
                 lblWindSpeed.Text = $"Wind speed   {_sldWindSpeed.Value / 10f:F1} m/s";
                 lblGustTo.Text = $"Gust to   {_sldGustTo.Value / 10f:F1} m/s";
             }
@@ -1130,6 +1286,9 @@ namespace HS175D
             _tip.SetToolTip(_sldMaxSpeed, "Horizontal speed at full pitch/roll deflection - the equivalent of the real aircraft's beginner/normal/sport speed modes. Applies to forward/back and left/right alike.");
             _tip.SetToolTip(_sldMaxClimb, "Climb and descent rate at full throttle deflection.");
             _tip.SetToolTip(_sldMaxYawRate, "Rotation rate at full yaw deflection.");
+            _tip.SetToolTip(_sldOrbitRadius, "Orbit Scan: how far from the object the drone circles, in metres.");
+            _tip.SetToolTip(_sldOrbitHeight, "Orbit Scan: altitude the drone holds while circling, in metres.");
+            _tip.SetToolTip(_sldOrbitSpeed, "Orbit Scan: how fast it flies around the circle. Higher = a faster lap, more angles per second.");
             _tip.SetToolTip(_sldWindSpeed, "Steady wind speed in m/s, up to 50 - and the CALM end of the cycle when gusting is on. A light breeze is roughly 1.6-3.3 m/s; a stiff wind you'd struggle to fly a small quad in is around 10-15.");
             _tip.SetToolTip(_sldWindDir, "Compass bearing the wind blows FROM, the way wind is normally quoted - 270 means a westerly, pushing the drone east. With wander on, this is the bearing it veers either side of.");
             _tip.SetToolTip(_chkWindGusts, "Cycles the wind between 'Wind speed' and 'Gust to' instead of holding it steady, easing up and back down rather than switching.");
@@ -1141,7 +1300,9 @@ namespace HS175D
             _flightSettingsPanel.Controls.AddRange(new Control[]
             {
                 lblTiltAggression, _sldTiltAggression, lblYawAggression, _sldYawAggression, lblStickExpo, _sldStickExpo,
-                lblMaxSpeed, _sldMaxSpeed, lblMaxClimb, _sldMaxClimb, lblMaxYawRate, _sldMaxYawRate, lblWindWander, _sldWindWander,
+                lblMaxSpeed, _sldMaxSpeed, lblMaxClimb, _sldMaxClimb, lblMaxYawRate, _sldMaxYawRate,
+                lblOrbitRadius, _sldOrbitRadius, lblOrbitHeight, _sldOrbitHeight, lblOrbitSpeed, _sldOrbitSpeed,
+                lblWindWander, _sldWindWander,
                 lblWindSpeed, _sldWindSpeed, lblWindDir, _sldWindDir, lblGustTo, _sldGustTo, lblGustPeriod, _sldGustPeriod,
                 _chkWindGusts, _btnResetFlight
             });
@@ -1151,6 +1312,9 @@ namespace HS175D
             _sldMaxSpeed.ValueChanged += (s, e) => { _maxHorizSpeed = _sldMaxSpeed.Value / 10f; UpdateTenthsLabels(); };
             _sldMaxClimb.ValueChanged += (s, e) => { _maxVerticalSpeed = _sldMaxClimb.Value / 10f; UpdateTenthsLabels(); };
             _sldMaxYawRate.ValueChanged += (s, e) => _maxYawRateDeg = _sldMaxYawRate.Value;
+            _sldOrbitRadius.ValueChanged += (s, e) => _orbitRadiusM = _sldOrbitRadius.Value;
+            _sldOrbitHeight.ValueChanged += (s, e) => _orbitAltM = _sldOrbitHeight.Value;
+            _sldOrbitSpeed.ValueChanged += (s, e) => { _orbitSpeedMps = _sldOrbitSpeed.Value / 10f; UpdateTenthsLabels(); };
             // Wind sliders feed the BASE values only - WindLoop turns those into the effective wind and
             // owns the RPC push, so nothing here calls ApplyWind directly any more.
             _sldWindSpeed.ValueChanged += (s, e) => { _windBaseMps = _sldWindSpeed.Value / 10f; UpdateTenthsLabels(); };
@@ -1397,11 +1561,13 @@ namespace HS175D
             _btnResetAirSim.Click += (s, e) => _settings.ResetGroup("airsim");
 
             // Dock order is resolved from the LAST child backwards, so the Fill goes in first and the
-            // bars added after it claim their edges before it gets the remainder: the three top bars
+            // bars added after it claim their edges before it gets the remainder: the four top bars
             // span the full width, then the sidebar takes the right of what's left, then videoArea
-            // fills the rest.
+            // fills the rest. toolbar2 is added before toolbar so it lands BELOW it (closer to the
+            // video), matching the airSimBar/top/toolbar stacking already established here.
             Controls.Add(videoArea);
             Controls.Add(_sideBar);
+            Controls.Add(toolbar2);
             Controls.Add(toolbar);
             Controls.Add(top);
             Controls.Add(airSimBar);   // added last -> frontmost in z-order -> docks above "top"
@@ -1456,8 +1622,10 @@ namespace HS175D
             _ = Task.Run(() => DetectionLoop(_lifetimeCts.Token));
             _ = Task.Run(() => WindLoop(_lifetimeCts.Token));
             _ = Task.Run(() => AlignLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => OrbitLoop(_lifetimeCts.Token));
             Disposed += (s, e) =>
             {
+                _shuttingDown = true;   // stop any queued RecomposeVideo from touching frames we're about to dispose
                 _settingsFlush.Stop(); _settingsFlush.Dispose();
                 _settings.Save();
                 lock (_recordGate) { _recorder?.Dispose(); _recorder = null; }
@@ -1477,7 +1645,7 @@ namespace HS175D
         // Must run on the UI thread - callers from background threads (VideoLoop) go through UiInvoke.
         void RecomposeVideo()
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (_shuttingDown || !IsHandleCreated || IsDisposed) return;
             var target = _video.ClientSize;
             if (target.Width <= 0 || target.Height <= 0) return;
 
@@ -1496,15 +1664,16 @@ namespace HS175D
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.Clear(Color.Black);
-                    if (_baseFrame != null)
+                    var frame = _baseFrame;   // snapshot: don't re-read the field mid-method (it can be swapped/disposed on teardown)
+                    if (frame != null)
                     {
-                        // Drawn at its own size, centred - not stretched to fill target. _baseFrame
+                        // Drawn at its own size, centred - not stretched to fill target. frame
                         // is only as big as _videoSizePercent of _video's area (see VideoLoop), so a
                         // size below 100% must show as a smaller image with black margin around it,
                         // not get blown back up to full size here.
-                        int x = (target.Width - _baseFrame.Width) / 2;
-                        int y = (target.Height - _baseFrame.Height) / 2;
-                        g.DrawImage(_baseFrame, x, y, _baseFrame.Width, _baseFrame.Height);
+                        int x = (target.Width - frame.Width) / 2;
+                        int y = (target.Height - frame.Height) / 2;
+                        g.DrawImage(frame, x, y, frame.Width, frame.Height);
 
                         // Detections were computed against the FULL-resolution capture (see
                         // VideoLoop's _latestFullFrame), which may be a different size than the
@@ -1523,7 +1692,17 @@ namespace HS175D
                         // math actually assumes, not an off-angle guess.
                         int tiltTarget = _bottomCam ? _sldCameraTilt.Minimum : 0;
                         bool locked = MathF.Abs(_rollDeg) < LevelLockDeg && MathF.Abs(_pitchDeg) < LevelLockDeg && _sldCameraTilt.Value == tiltTarget;
-                        DrawCrosshair(g, x + _baseFrame.Width / 2f, y + _baseFrame.Height / 2f, locked);
+                        // Always-on laser-rangefinder readout: how far the centre boresight is from where it
+                        // meets the ground, at ANY downward tilt (null when pointed at/above the horizon).
+                        var crossCam = CameraModel.Build(_droneX, _droneY, _droneAltM, _yawDeg, _pitchDeg, _rollDeg,
+                            _cameraTiltRad, CameraOffsetX, CameraOffsetZ, _cameraFovDeg, frame.Width, frame.Height);
+                        var aimHit = RayGeometry3D.IntersectGround(new Ray3D(crossCam.Origin, crossCam.Forward), _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM);
+                        double? aimRange = aimHit is { } ah ? (ah - crossCam.Origin).Length : null;
+                        DrawCrosshair(g, x + frame.Width / 2f, y + frame.Height / 2f, locked,
+                            aimRange is { } ar ? FmtDist(ar) : null);
+                        // Vertical stake rising from the ground at the boresight's ground point, so you can
+                        // see WHERE on the ground the crosshair lands even when it's sitting on an object.
+                        if (aimHit is { } gpt) DrawGroundStake(g, crossCam, gpt, x, y);
 
                         // Align target ring - reprojected from live telemetry every frame (not frozen
                         // at the click position), so it visibly slides toward the crosshair as the
@@ -1531,6 +1710,10 @@ namespace HS175D
                         // reprojection math applies.
                         if (_aligning && _bottomCam && WorldToBottomCamPixel(_alignTargetX, _alignTargetY) is { } ringPx)
                             DrawAlignRing(g, x + ringPx.X, y + ringPx.Y, _alignWaypointNumber);
+
+                        // Look-vector overlays: red ground reticle a fixed distance ahead + the boresight
+                        // "laser" line to where the camera meets the ground. Toggle with the L key.
+                        if (_showLookOverlays) DrawLookOverlays(g, x, y);
                     }
 
                     _stickLeft.Draw(g);
@@ -1571,12 +1754,24 @@ namespace HS175D
                 g.DrawString(text, font, shadowBrush, rect.X + 1, rect.Y - 17);
                 g.DrawString(text, font, textBrush, rect.X, rect.Y - 18);
             }
+
+            // Segmentation mask outline (when the cloud's seg feed is active) - the boundary pixels the
+            // cloud actually projects, so what you see burned on the video is exactly what's being cast.
+            if (_segBoundaryPts.Count > 0)
+            {
+                using var mb = new SolidBrush(Color.FromArgb(190, 255, 70, 200));
+                foreach (var p in _segBoundaryPts)
+                {
+                    float sx = baseFrameOffsetX + padX + p.X * scale, sy = baseFrameOffsetY + padY + p.Y * scale;
+                    g.FillEllipse(mb, sx - 1.2f, sy - 1.2f, 2.4f, 2.4f);
+                }
+            }
         }
 
         // Static cross + outer ring always visible; a bright inner ring only appears when "locked"
         // (see the call site) - the closest a plain 2D camera gets to the underwater-ROV twin-laser
         // trick of visually confirming exactly what you're lined up on before you commit a reading.
-        static void DrawCrosshair(Graphics g, float cx, float cy, bool locked)
+        static void DrawCrosshair(Graphics g, float cx, float cy, bool locked, string? rangeLabel = null)
         {
             using var armPen = new Pen(Color.FromArgb(200, Color.White), 1.5f);
             const float armLen = 12f, gap = 5f, outerR = 20f;
@@ -1592,6 +1787,17 @@ namespace HS175D
                 using var lockPen = new Pen(Color.Lime, 2.5f);
                 g.DrawEllipse(lockPen, cx - innerR, cy - innerR, innerR * 2, innerR * 2);
             }
+            // Laser-rangefinder distance to the ground hit, just below the reticle. Only present when the
+            // boresight actually reaches the ground (angled down) - at/above the horizon there's no hit.
+            if (rangeLabel is { } s)
+            {
+                using var f = new Font("Consolas", 9f, FontStyle.Bold);
+                var sz = g.MeasureString(s, f);
+                using var bg = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
+                g.FillRectangle(bg, cx - sz.Width / 2f - 3, cy + outerR + 4, sz.Width + 6, sz.Height + 2);
+                using var fb = new SolidBrush(Color.FromArgb(255, 210, 70));
+                g.DrawString(s, f, fb, cx - sz.Width / 2f, cy + outerR + 5);
+            }
         }
 
         // Slightly smaller than the crosshair's outer ring (20px) so it visually nests inside it as
@@ -1604,6 +1810,97 @@ namespace HS175D
             using var font = new Font("Consolas", 9f, FontStyle.Bold);
             using var brush = new SolidBrush(Color.Magenta);
             g.DrawString($"#{number}", font, brush, cx + r + 3, cy - r);
+        }
+
+        // Draws two world-anchored references onto the live frame (offset (ox,oy) = where _baseFrame sits):
+        //   * a RED ground crosshair a fixed distance straight ahead of the nose - a rangefinder mark that
+        //     slides with the drone and shows how far "GroundReticleDistM metres ahead" actually is;
+        //   * a GREEN "laser" line from the drone's nadir to where the camera boresight meets the ground,
+        //     with the aim point dotted and its slant range labelled - literally where the camera is looking.
+        // Both are projected through a CameraModel built from the current pose at _baseFrame's resolution.
+        // A short vertical "stake" standing on the ground at groundPt (NED, z=0), projected through cam.
+        // Up is -Z in NED. Makes the crosshair's ground position readable even when it sits behind/on an
+        // object (the boresight is flat-ground-projected, so with an elevated object the stake stands
+        // where the beam WOULD reach the ground).
+        void DrawGroundStake(Graphics g, CameraModel cam, Vec3 groundPt, int ox, int oy)
+        {
+            const double stakeH = 2.0;   // metres tall
+            if (cam.Project(groundPt) is not { } b || cam.Project(new Vec3(groundPt.X, groundPt.Y, groundPt.Z - stakeH)) is not { } t) return;
+            using var pen = new Pen(Color.FromArgb(235, 255, 210, 40), 2f);
+            g.DrawLine(pen, ox + b.X, oy + b.Y, ox + t.X, oy + t.Y);
+            using var cap = new SolidBrush(Color.FromArgb(235, 255, 210, 40));
+            g.FillEllipse(cap, ox + b.X - 3, oy + b.Y - 3, 6, 6);   // base dot = the actual ground point
+        }
+
+        void DrawLookOverlays(Graphics g, int ox, int oy)
+        {
+            if (_baseFrame == null) return;
+            var cam = CameraModel.Build(_droneX, _droneY, _droneAltM, _yawDeg, _pitchDeg, _rollDeg,
+                _cameraTiltRad, CameraOffsetX, CameraOffsetZ, _cameraFovDeg, _baseFrame.Width, _baseFrame.Height);
+            bool InFrame(PointF p) => p.X >= 0 && p.Y >= 0 && p.X <= _baseFrame.Width && p.Y <= _baseFrame.Height;
+
+            // Boresight "laser": nadir -> ground aim point.
+            if (RayGeometry3D.IntersectGround(new Ray3D(cam.Origin, cam.Forward), _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM) is { } aim
+                && cam.Project(aim) is { } tp)
+            {
+                if (cam.Project(new Vec3(_droneX, _droneY, 0)) is { } np)
+                {
+                    using var laser = new Pen(Color.FromArgb(190, 0, 255, 90), 2f);
+                    g.DrawLine(laser, ox + np.X, oy + np.Y, ox + tp.X, oy + tp.Y);
+                }
+                double range = (aim - cam.Origin).Length;
+                using var dot = new SolidBrush(Color.FromArgb(230, 0, 255, 90));
+                g.FillEllipse(dot, ox + tp.X - 4, oy + tp.Y - 4, 8, 8);
+                using var f = new Font("Consolas", 8.5f, FontStyle.Bold);
+                using var fb = new SolidBrush(Color.FromArgb(0, 255, 90));
+                g.DrawString(FmtDist(range), f, fb, ox + tp.X + 7, oy + tp.Y - 6);
+            }
+
+            // Red reticle a set distance dead ahead on the ground.
+            double yawRad = _yawDeg * Math.PI / 180.0;
+            var ahead = new Vec3(_droneX + GroundReticleDistM * Math.Cos(yawRad), _droneY + GroundReticleDistM * Math.Sin(yawRad), 0);
+            if (cam.Project(ahead) is { } ap && InFrame(ap))
+            {
+                using var pen = new Pen(Color.FromArgb(230, 255, 40, 40), 2f);
+                const float a = 9f, gap = 4f;
+                g.DrawLine(pen, ox + ap.X - a - gap, oy + ap.Y, ox + ap.X - gap, oy + ap.Y);
+                g.DrawLine(pen, ox + ap.X + gap, oy + ap.Y, ox + ap.X + a + gap, oy + ap.Y);
+                g.DrawLine(pen, ox + ap.X, oy + ap.Y - a - gap, ox + ap.X, oy + ap.Y - gap);
+                g.DrawLine(pen, ox + ap.X, oy + ap.Y + gap, ox + ap.X, oy + ap.Y + a + gap);
+                using var f = new Font("Consolas", 8.5f, FontStyle.Bold);
+                using var fb = new SolidBrush(Color.FromArgb(255, 70, 70));
+                g.DrawString(FmtDist(GroundReticleDistM), f, fb, ox + ap.X + a + 6, oy + ap.Y - 6);
+            }
+        }
+
+        // Scores the vision cloud against reality: finds the level actor nearest the locked target's
+        // vision estimate (bounded getpose sweep, backgrounded so it never stalls the UI) and reports how
+        // far off we were. Needs a locked target (Space) and AirSim running.
+        void QueryGroundTruth()
+        {
+            if (_scanTarget is not { } tgt) { _lblSurvey.Text = "Ground truth: lock a target first (aim + Space)."; return; }
+            _lblSurvey.Text = "Ground truth: scanning actors...";
+            Task.Run(() =>
+            {
+                try
+                {
+                    var names = _client.SimListSceneObjects(".*");
+                    string bestName = ""; double bestD = double.MaxValue; (double X, double Y, double Z) best = default;
+                    int probed = 0;
+                    foreach (var n in names)
+                    {
+                        if (probed++ > 1200) break;                 // bound the per-actor getpose sweep
+                        if (_client.SimGetObjectPose(n) is not { } gp) continue;
+                        double d = Math.Sqrt((gp.X - tgt.X) * (gp.X - tgt.X) + (gp.Y - tgt.Y) * (gp.Y - tgt.Y));
+                        if (d < bestD) { bestD = d; bestName = n; best = gp; }
+                    }
+                    string msg = bestName.Length == 0
+                        ? "Ground truth: no actor poses returned."
+                        : $"Truth '{bestName}' ({best.X:F1},{best.Y:F1}) vs vision ({tgt.X:F1},{tgt.Y:F1}) = off by {FmtDist(bestD)}";
+                    UiInvoke(() => _lblSurvey.Text = msg);
+                }
+                catch (Exception ex) { UiInvoke(() => _lblSurvey.Text = "Ground truth failed: " + ex.Message); }
+            });
         }
 
         // Bottom-camera pixel <-> world-ground-offset math (nadir shot). Empirically-derived like the
@@ -1860,6 +2157,66 @@ namespace HS175D
             b.FlatAppearance.BorderColor = active ? Theme.Accent : Theme.Border;
         }
 
+        // Opens (or focuses) the single shared AnalysisWorkspaceForm and jumps to one pane maximized -
+        // Map/3D View/Cloud View/Waypoints all route here now instead of each popping its own window.
+        void ShowWorkspace(int paneIndex)
+        {
+            if (_workspace == null || _workspace.IsDisposed)
+                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _waypoints, w => StartAlign(w.X, w.Y, w.Number));
+            _workspace.Show();
+            _workspace.SetMaximized(paneIndex);
+            _workspace.Focus();
+        }
+
+        // Deterministic class id from a label so the point cloud can key voxels per-class. Stable within
+        // a session and independent of .NET's randomized string hashing. (The seg detector supplies a
+        // real COCO class id later; the box feed only has the label string.)
+        static int StableClassId(string label)
+        {
+            int h = 17;
+            foreach (char c in label) h = h * 31 + c;
+            return h;
+        }
+
+        // Populate the seg-model picker from any *.onnx in models/ whose name contains "seg". Lets the
+        // user drop in v5/v8/v11/v12 seg exports and switch between them live.
+        void DiscoverSegModels()
+        {
+            _segModelPaths.Clear();
+            _cboSegModel.Items.Clear();
+            try
+            {
+                var dir = Path.Combine(AppContext.BaseDirectory, "models");
+                if (Directory.Exists(dir))
+                    foreach (var f in Directory.EnumerateFiles(dir, "*.onnx")
+                                 .Where(f => Path.GetFileName(f).Contains("seg", StringComparison.OrdinalIgnoreCase))
+                                 .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    {
+                        _segModelPaths.Add(f);
+                        _cboSegModel.Items.Add(Path.GetFileNameWithoutExtension(f));
+                    }
+            }
+            catch { /* discovery is best-effort */ }
+            if (_cboSegModel.Items.Count > 0) { _cboSegModel.SelectedIndex = 0; _selectedSegModelPath = _segModelPaths[0]; }
+            else _cboSegModel.Items.Add("(no seg model)");
+        }
+
+        // Lazily load the picked seg model. Returns whether a usable detector is ready. A missing/failed
+        // model is remembered (_segTriedLoad) so it isn't retried every 30 ms until the picker changes.
+        bool EnsureSeg()
+        {
+            if (_seg != null) return true;
+            if (_segTriedLoad) return false;
+            _segTriedLoad = true;
+            if (_selectedSegModelPath == null || !File.Exists(_selectedSegModelPath))
+            {
+                UiInvoke(() => _detectLog.Text = "Cloud: no *-seg.onnx model in models/ - drop one in, then reopen the tab.");
+                return false;
+            }
+            try { _seg = new YoloSegDetector(_selectedSegModelPath); return true; }
+            catch (Exception ex) { UiInvoke(() => _detectLog.Text = $"Seg model load failed - {ex.Message}"); return false; }
+        }
+
         // All of Connect/Ping/EnableApiControl/ArmDisarm/etc. are blocking socket calls
         // (MsgpackRpcClient.Call does a synchronous Read()) - they must never run directly on a
         // button-click handler, or a delayed/missing response freezes the whole window until
@@ -1969,10 +2326,17 @@ namespace HS175D
                         // NED: climbing is negative vz, hence the negation on throttle (positive = stick pushed up = climb).
                         // Trim is added AFTER the expo curve on purpose - see _sldPitchTrim. Clamped so
                         // trim can't push the commanded speed past full deflection.
-                        float targetVx = Math.Clamp(Expo(_pitch) + _pitchTrim, -1f, 1f) * _maxHorizSpeed;
-                        float targetVy = Math.Clamp(Expo(_roll) + _rollTrim, -1f, 1f) * _maxHorizSpeed;
-                        float targetVz = -Expo(_throttle) * _maxVerticalSpeed;
-                        float targetYawRate = Expo(_yaw) * _maxYawRateDeg;
+                        // Autopilot loops set velocity fractions directly; only human stick input gets the
+                        // expo softening (see _autopilotDirect).
+                        bool direct = _autopilotDirect;
+                        float pIn = direct ? _pitch : Expo(_pitch);
+                        float rIn = direct ? _roll : Expo(_roll);
+                        float tIn = direct ? _throttle : Expo(_throttle);
+                        float yIn = direct ? _yaw : Expo(_yaw);
+                        float targetVx = Math.Clamp(pIn + _pitchTrim, -1f, 1f) * _maxHorizSpeed;
+                        float targetVy = Math.Clamp(rIn + _rollTrim, -1f, 1f) * _maxHorizSpeed;
+                        float targetVz = -tIn * _maxVerticalSpeed;
+                        float targetYawRate = yIn * _maxYawRateDeg;
 
                         // Added to the setpoint, deliberately OUTSIDE the stick clamp above - wind can
                         // legitimately carry the aircraft faster than its own commanded top speed, and
@@ -2057,6 +2421,142 @@ namespace HS175D
             catch (OperationCanceledException) { }
         }
 
+        // Automated orbit scan. Sets up the target lock + camera framing, then flies a circle around the
+        // object while RunSegFrame captures it. Same cancellation contract as AlignLoop: touch a stick and
+        // it aborts. Runs on the UI thread (button click) so the PerformClick/slider calls are safe.
+        void StartOrbitScan()
+        {
+            if (!_client.Connected) { _lblSurvey.Text = "Orbit: no telemetry yet"; return; }
+            if (!_armed || !_sticksLive) { _lblSurvey.Text = "Orbit: Arm + turn Sticks: ON first"; return; }
+            if (_droneAltM < 0.5f) { _lblSurvey.Text = "Orbit: take off first (need some altitude)"; return; }
+            if (_orbiting) { StopOrbit("Orbit scan aborted"); return; }
+
+            // Centre = the locked target if we have one, else the point directly below the drone now
+            // (fly over the object with the bottom camera, then hit Scan - that nadir IS the object).
+            (double X, double Y) centre = _scanTarget is { } t ? (t.X, t.Y) : (_droneX, _droneY);
+            if (_scanTarget is null) _scanTarget = (centre.X, centre.Y, 900, "target");
+            _orbitCenterX = (float)centre.X; _orbitCenterY = (float)centre.Y;
+            _orbitSwept = 0; _orbitLastAngle = double.NaN; _orbitReachedRadius = false;
+            _orbitStartSec = _controlSw.Elapsed.TotalSeconds;
+
+            if (_bottomCam) _btnBottomCam.PerformClick();                 // side-on view, not nadir
+            int tiltDeg = -(int)Math.Round(Math.Atan2(_orbitAltM, _orbitRadiusM) * 180.0 / Math.PI);
+            _sldCameraTilt.Value = Math.Clamp(tiltDeg, _sldCameraTilt.Minimum, _sldCameraTilt.Maximum);
+            if (!_cloudEnabled) _btnCloud.PerformClick();                 // ensure RunSegFrame is capturing
+            _aligning = false;                                           // don't let align fight the orbit
+            _autopilotDirect = true;                                     // command velocity straight, no expo
+            _orbiting = true;
+            _lblSurvey.Text = $"Orbit scan: R={_orbitRadiusM:F0}m H={_orbitAltM:F0}m, locked '{_scanTarget?.Label}'. Grab a stick to abort.";
+        }
+
+        // Persist the drone's current spot (NED + heading) so it survives restarts, and jump back to it.
+        void SaveCurrentLocation()
+        {
+            if (!_client.Connected) { _lblSurvey.Text = "Save Loc: no telemetry yet."; return; }
+            AppSettings.SavedX = _droneX; AppSettings.SavedY = _droneY;
+            AppSettings.SavedZ = -_droneAltM; AppSettings.SavedYawDeg = _yawDeg;
+            AppSettings.Save();
+            _lblSurvey.Text = $"Saved location ({_droneX:F1}, {_droneY:F1}) alt {_droneAltM:F1} m, hdg {_yawDeg:F0}°.";
+        }
+
+        void GoToSavedLocation()
+        {
+            if (!_client.Connected) { _lblSurvey.Text = "Go Loc: no telemetry yet."; return; }
+            if (!AppSettings.HasSavedLocation) { _lblSurvey.Text = "Go Loc: nothing saved yet - use Save Loc first."; return; }
+            float sx = (float)AppSettings.SavedX!.Value, sy = (float)AppSettings.SavedY!.Value, sz = (float)AppSettings.SavedZ!.Value;
+            float yaw = (float)((AppSettings.SavedYawDeg ?? 0) * Math.PI / 180.0);
+            try
+            {
+                _client.SimSetVehiclePose(sx, sy, sz, yaw);
+                _lblSurvey.Text = $"Jumped to saved location ({sx:F1}, {sy:F1}) alt {-sz:F1} m.";
+            }
+            catch (Exception ex) { _lblSurvey.Text = "Go Loc failed: " + ex.Message; }
+        }
+
+        void StopOrbit(string why)
+        {
+            _orbiting = false;
+            _autopilotDirect = false;                                    // restore expo for the human sticks
+            _pitch = 0f; _roll = 0f; _yaw = 0f; _throttle = 0f;          // hand back to position hold
+            UiInvoke(() => _lblSurvey.Text = why);
+        }
+
+        async Task OrbitLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (_orbiting && _client.Connected && _armed && _sticksLive)
+                    {
+                        if (_stickLeft.Dragging || _stickRight.Dragging) StopOrbit("Orbit aborted (manual stick input)");
+                        else DriveOrbit();
+                    }
+                    await Task.Delay(50, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        // One orbit control tick: constant tangential velocity + a gentle radial pull onto the set radius,
+        // yaw slaved to face the centre, altitude held - all expressed as the same -1..1 stick fractions
+        // AlignLoop uses, so ControlLoop's velocity smoothing carries it. Speed eases in over OrbitRampSec
+        // so there's no lurch when it starts. Completes after OrbitTurns full revolutions.
+        void DriveOrbit()
+        {
+            double cx = _orbitCenterX, cy = _orbitCenterY;
+            double rx = _droneX - cx, ry = _droneY - cy;
+            double r = Math.Sqrt(rx * rx + ry * ry);
+            if (r < 0.5) { rx = 1; ry = 0; r = 1; }                       // avoid the singularity at the centre
+            double radx = rx / r, rady = ry / r;                          // outward radial unit
+            double tanx = -rady * _orbitDir, tany = radx * _orbitDir;     // tangential unit (travel direction)
+
+            double err = r - _orbitRadiusM;                              // + = too far out
+            // Phase 1 (fly to the ring): until the drone first reaches the target radius it moves purely
+            // radially - no tangential - so it doesn't whip round the centre spiralling out (which read as
+            // "multiple orbits"). Only once it's on the ring do we start circling AND counting the lap.
+            if (!_orbitReachedRadius && Math.Abs(err) < 1.0) _orbitReachedRadius = true;
+
+            double now = _controlSw.Elapsed.TotalSeconds;
+            float ramp = (float)Math.Clamp((now - _orbitStartSec) / OrbitRampSec, 0.0, 1.0);
+            double speed = _orbitReachedRadius ? _orbitSpeedMps * ramp : 0.0;
+            double vRad = Math.Clamp(-OrbitRadialGain * err, -_orbitSpeedMps, _orbitSpeedMps);
+
+            double vWorldX = tanx * speed + radx * vRad;
+            double vWorldY = tany * speed + rady * vRad;
+
+            double yawRad = _yawDeg * Math.PI / 180.0;
+            double fwd = vWorldX * Math.Cos(yawRad) + vWorldY * Math.Sin(yawRad);
+            double right = -vWorldX * Math.Sin(yawRad) + vWorldY * Math.Cos(yawRad);
+            _pitch = (float)Math.Clamp(fwd / _maxHorizSpeed, -1.0, 1.0);
+            _roll = (float)Math.Clamp(right / _maxHorizSpeed, -1.0, 1.0);
+
+            // Yaw slaved to face the centre so the camera keeps the object framed. Feedforward the orbit's
+            // own angular rate (the bearing to the centre sweeps at speed/radius) PLUS a strong
+            // proportional term on the heading error - the old tiny gain produced ~4 deg/s when it needed
+            // ~9 just to keep up, so the nose never turned. hErr is wrapped to +/-180.
+            double desHeading = Math.Atan2(cy - _droneY, cx - _droneX) * 180.0 / Math.PI;
+            double hErr = NormalizeDeg(desHeading - _yawDeg);
+            double ffDeg = _orbitReachedRadius ? _orbitDir * (_orbitSpeedMps / Math.Max(_orbitRadiusM, 0.5)) * 180.0 / Math.PI : 0.0;
+            double desiredYawRate = ffDeg + OrbitYawKp * hErr;
+            _yaw = (float)Math.Clamp(desiredYawRate / Math.Max(1f, _maxYawRateDeg), -1.0, 1.0);
+
+            // Hold altitude (positive throttle = climb, per ControlLoop's -Expo(_throttle) convention).
+            double altErr = _orbitAltM - _droneAltM;
+            _throttle = (float)Math.Clamp(OrbitAltGain * altErr / Math.Max(0.5f, _maxVerticalSpeed), -1.0, 1.0);
+
+            // Count swept angle only while on the ring, then stop after a full loop. Resetting last-angle
+            // to NaN off-ring means the first on-ring tick seeds cleanly with no bogus jump.
+            double ang = Math.Atan2(ry, rx);
+            if (_orbitReachedRadius && !double.IsNaN(_orbitLastAngle))
+                _orbitSwept += NormalizeRad(ang - _orbitLastAngle) * _orbitDir;
+            _orbitLastAngle = _orbitReachedRadius ? ang : double.NaN;
+            if (_orbitSwept >= 2 * Math.PI * OrbitTurns) StopOrbit("Orbit scan complete - full loop captured.");
+        }
+
+        static double NormalizeDeg(double d) { while (d > 180) d -= 360; while (d < -180) d += 360; return d; }
+        static double NormalizeRad(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+
         async Task TelemetryLoop(CancellationToken ct)
         {
             try
@@ -2072,6 +2572,7 @@ namespace HS175D
                             _droneX = (float)t.X; _droneY = (float)t.Y; _droneAltM = (float)-t.Z;
                             _rollDeg = (float)t.RollDeg; _pitchDeg = (float)t.PitchDeg;
                             _triangulation.UpdateDronePosition(t.X, t.Y, t.Lat, t.Lon);
+                            _pointCloud.UpdateDronePosition(t.X, t.Y, -t.Z, t.Lat, t.Lon);
                             string landed = t.LandedState == 0 ? "Landed" : "Flying";
                             // NED: +z is down, so altitude/climb-rate are the negation of Z/VzMps.
                             double heading = t.YawDeg < 0 ? t.YawDeg + 360 : t.YawDeg;
@@ -2157,12 +2658,17 @@ namespace HS175D
                                 // scaling below - so turning the "Video display size" slider down
                                 // doesn't also degrade what YOLO sees. Only bother cloning when
                                 // detection is actually on (skips a copy every tick otherwise).
-                                if (_detectEnabled)
+                                if (_detectEnabled || _cloudEnabled)
                                 {
                                     lock (_fullFrameLock)
                                     {
                                         _latestFullFrame?.Dispose();
                                         _latestFullFrame = (Bitmap)frame.Clone();
+                                        // Pin the pose to the frame it was captured with, so the point
+                                        // cloud projects rays from where the drone actually was, not
+                                        // wherever telemetry has drifted to by the time inference lands.
+                                        _latestFramePose = new FramePose(_droneX, _droneY, _droneAltM,
+                                            _yawDeg, _pitchDeg, _rollDeg, _cameraTiltRad, _cameraFovDeg, DateTime.UtcNow);
                                     }
                                 }
                                 // Read once per tick (not inside the UI-thread lambda) since these
@@ -2278,7 +2784,14 @@ namespace HS175D
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    if (_detectEnabled)
+                    // Cloud with a segmentation model takes over the frame (real mask outlines feed the
+                    // cloud AND the box overlay/2D map). Otherwise the plain box detector runs - which
+                    // still feeds the cloud from box edges when Cloud is on but no seg model is present.
+                    if (_cloudEnabled && EnsureSeg())
+                    {
+                        await RunSegFrame();
+                    }
+                    else if (_detectEnabled)
                     {
                         if (_yolo == null)
                         {
@@ -2296,28 +2809,49 @@ namespace HS175D
 
                         if (_yolo != null)
                         {
-                            Bitmap? snapshot;
-                            lock (_fullFrameLock) snapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null;
+                            Bitmap? snapshot; FramePose pose;
+                            lock (_fullFrameLock) { snapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null; pose = _latestFramePose; }
                             if (snapshot != null)
                             {
                                 var size = snapshot.Size;
                                 var dets = _yolo.Detect(snapshot);
                                 snapshot.Dispose();
 
+                                // Stash for the Space hotkey (focused crosshair capture).
+                                lock (_captureStashLock)
+                                    _captureStash = (dets.Select(d => (d.Label, d.Box, StableClassId(d.Label), d.Confidence)).ToList(), size, pose);
+
                                 // Feed the triangulation map: each box's horizontal position within the
                                 // frame becomes an angle off the camera boresight (half-FOV at the edges),
                                 // added to the drone's current heading to get a world-frame bearing line.
                                 // Flattened to 2D on purpose (no camera-tilt/elevation term) - the map is a
-                                // top-down plan, not a 3D scene.
+                                // top-down plan, not a 3D scene. The RETURNED fix (once >=2 sightings have
+                                // converged) doubles as the point cloud's depth anchor below - see
+                                // ProjectDetectionToCloud for why that's needed.
+                                CameraModel? cam = _cloudEnabled && dets.Count > 0
+                                    ? CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg,
+                                        pose.RollDeg, pose.TiltRad, CameraOffsetX, CameraOffsetZ, pose.FovDeg, size.Width, size.Height)
+                                    : null;
                                 if (dets.Count > 0)
                                 {
                                     float ox = _droneX, oy = _droneY, yaw = _yawDeg, hFov = _cameraFovDeg;
-                                    foreach (var (label, box, _) in dets)
+                                    foreach (var (label, box, conf) in dets)
                                     {
                                         float cx = box.Left + box.Width / 2f;
                                         float offsetFrac = size.Width > 0 ? (cx - size.Width / 2f) / (size.Width / 2f) : 0f;
                                         float bearingDeg = yaw + offsetFrac * (hFov / 2f);
-                                        _triangulation.AddAutoDetection(label, ox, oy, bearingDeg);
+                                        var fusedXY = _triangulation.AddAutoDetection(label, ox, oy, bearingDeg);
+
+                                        if (cam is { } c)
+                                        {
+                                            float bx = box.Left + box.Width / 2f;
+                                            var samples = new (float U, float V, bool Boundary)[]
+                                            {
+                                                (box.Left, box.Bottom, true), (box.Right, box.Bottom, true),
+                                                (bx, box.Top + box.Height / 2f, true)
+                                            };
+                                            ProjectDetectionToCloud(c, box, StableClassId(label), label, conf, pose.When, samples, fusedXY);
+                                        }
                                     }
                                 }
                                 // Reported regardless of whether anything is actually drawn, so a
@@ -2335,7 +2869,7 @@ namespace HS175D
                                 UiInvoke(() =>
                                 {
                                     if (!_detectEnabled) return;
-                                    _detections = dets; _detectionSourceSize = size; _detectLog.Text = status; RecomposeVideo();
+                                    _detections = dets; _detectionSourceSize = size; _segBoundaryPts = new(); _detectLog.Text = status; RecomposeVideo();
                                 });
                             }
                             else
@@ -2348,6 +2882,261 @@ namespace HS175D
                 }
             }
             catch (OperationCanceledException) { }
+        }
+
+        // Projects one detection into the point cloud. The depth anchor is, in priority order:
+        //   1) fusedXY - the object's position from TriangulationStore's multi-viewpoint bearing
+        //      intersection (>=2 sightings from DIFFERENT drone positions already converged, via the
+        //      same math the 2D map uses). Well-conditioned when the bearings genuinely diverge (a real
+        //      orbit); BUT if they're nearly collinear (e.g. flying mostly straight at/past the object
+        //      rather than around it), that least-squares solve has no built-in distance limit and can
+        //      swing arbitrarily far along the poorly-constrained direction - confirmed from a real
+        //      export where one "car" spanned 60m in X but 374m in Y. So fusedXY is sanity-checked
+        //      against MaxGroundRangeM before being trusted; if it fails, fall through to (2) instead
+        //      of injecting a wild point.
+        //   2) a single-frame ground-cast off the box's bottom-centre pixel - a rough placeholder
+        //      (replaced by (1) once a well-conditioned multi-view fix lands), and also the bounded
+        //      fallback when (1) is rejected.
+        // Once the anchor (X,Y) is known, every OTHER sampled pixel is placed at that SAME depth along
+        // the camera boresight (CameraModel.ProjectAtDepth) instead of being ground-cast independently,
+        // which is what gives the object real vertical extent - a standing, roughly object-shaped
+        // cluster instead of a flat fan. If ContactOnly is set, only the anchor point is kept (a sparse
+        // "LiDAR return" look) and the billboard fill is skipped entirely.
+        void ProjectDetectionToCloud(CameraModel cam, Rectangle box, int classId, string label, float conf,
+            DateTime when, IReadOnlyList<(float U, float V, bool Boundary)> samples, (double X, double Y)? fusedXY)
+        {
+            float bx = box.Left + box.Width / 2f;
+            var baseRay = cam.Ray(bx, box.Bottom);
+
+            // Billboard DEPTH anchor: the ray through the box's bottom edge (the object's ground
+            // contact). For anything standing ON the ground this is the geometrically correct range;
+            // unlike the 2D bearing fix it has a built-in distance bound, so it can't swing to the
+            // range cap the way fusedXY did (which is what inflated the billboard). fusedXY is kept
+            // only as the fallback anchor for when the ray is too shallow to reach the ground at all.
+            var groundCast = RayGeometry3D.IntersectGround(baseRay, _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM);
+            (double X, double Y)? fused = fusedXY is { } f &&
+                RayGeometry.Distance(f.X, f.Y, cam.Origin.X, cam.Origin.Y) <= _pointCloud.MaxGroundRangeM
+                ? f : null;
+
+            Vec3 basePt;
+            if (groundCast is { } gc) basePt = gc;
+            else if (fused is { } fx) basePt = new Vec3(fx.X, fx.Y, -_pointCloud.GroundZ);
+            else return;
+
+            _pointCloud.AddGroundObservation(basePt, classId, label, conf, when);
+            // For multi-view fusion, bucket by the STABLE triangulated fix (fused), not the billboard
+            // depth: bucketing rays by their own single-view ground-cast would be circular (see
+            // AddRayObservation's comment). Null falls back to the ray's own cast there.
+            _pointCloud.AddRayObservation(baseRay, classId, label, conf, when, fused);
+            if (_pointCloud.ContactOnly) return;
+
+            double depth = (basePt - cam.Origin).Dot(cam.Forward);
+            if (depth <= 0) return;
+
+            // Depth-inflation guard: measure how wide the object's mask actually projects at this depth
+            // (its bottom edge, left vs right corner). If that exceeds a plausible object size the depth
+            // anchor is wrong for this frame - keep only the bounded contact point instead of splatting
+            // a giant flat sheet. This is what turned a 2 m deer into a 15 m blob.
+            var spanL = cam.ProjectAtDepth(cam.Ray(box.Left, box.Bottom), depth);
+            var spanR = cam.ProjectAtDepth(cam.Ray(box.Right, box.Bottom), depth);
+            if ((spanR - spanL).Length > _pointCloud.MaxObjectSpanM) return;
+
+            foreach (var (u, v, isBoundary) in samples)
+            {
+                var ray = cam.Ray(u, v);
+                var pt = cam.ProjectAtDepth(ray, depth);
+                _pointCloud.AddGroundObservation(pt, classId, label, conf, when);
+                if (isBoundary) _pointCloud.AddRayObservation(ray, classId, label, conf, when, fused);
+            }
+        }
+
+        // --- Focused crosshair capture (Space hotkey) ---------------------------------------------
+        // The passive loop folds every detection every frame, which is what scattered one object
+        // across three clusters. Focused capture is the deliberate alternative: the operator aims -
+        // put the object in the crosshair, wait for the level-lock ring (drone level, camera at a
+        // known reference tilt), tap Space - and ONLY the detection under the frame centre is folded
+        // in: a clean bearing (a centred object sits on the yaw axis, so heading IS the bearing) plus
+        // its ground-contact point, and the same ray goes to the multi-view fusion bucket. Capture
+        // from a few positions and those bearings cross to pin that one object. Deliberately least-
+        // invasive: no billboard fill (that stays for the passive mode and the coming space-carver).
+        // Use it with Detect ON but continuous Cloud OFF to capture without the firehose running.
+        void CaptureFocusedObject()
+        {
+            (List<(string Label, Rectangle Box, int ClassId, float Conf)> Dets, Size FrameSize, FramePose Pose)? snap;
+            lock (_captureStashLock) snap = _captureStash;
+            if (snap is not { } st || st.Dets.Count == 0)
+            {
+                UiInvoke(() => _lblSurvey.Text = "Capture: no detections yet - turn Detect or Cloud ON and aim.");
+                return;
+            }
+
+            double ccx = st.FrameSize.Width / 2.0, ccy = st.FrameSize.Height / 2.0;
+            // The object under the crosshair: prefer a box that actually contains the centre (smallest
+            // such box wins - the most specific), else the nearest box centre within a small margin so a
+            // near-miss aim still catches it.
+            (string Label, Rectangle Box, int ClassId, float Conf)? best = null;
+            double bestScore = double.MaxValue;
+            double margin = st.FrameSize.Width * 0.12;
+            foreach (var d in st.Dets)
+            {
+                bool contains = d.Box.Contains((int)ccx, (int)ccy);
+                double dcx = d.Box.Left + d.Box.Width / 2.0 - ccx;
+                double dcy = d.Box.Top + d.Box.Height / 2.0 - ccy;
+                double dist = Math.Sqrt(dcx * dcx + dcy * dcy);
+                if (!contains && dist > margin) continue;
+                // Containing boxes (score = area) all sort ahead of any non-containing one (score = 1e9+dist).
+                double score = contains ? d.Box.Width * (double)d.Box.Height : 1e9 + dist;
+                if (score < bestScore) { bestScore = score; best = d; }
+            }
+            if (best is not { } obj)
+            {
+                UiInvoke(() => _lblSurvey.Text = "Capture: nothing in the crosshair - centre the object first.");
+                return;
+            }
+
+            var pose = st.Pose;
+            var cam = CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg, pose.RollDeg,
+                pose.TiltRad, CameraOffsetX, CameraOffsetZ, pose.FovDeg, st.FrameSize.Width, st.FrameSize.Height);
+
+            float bcx = obj.Box.Left + obj.Box.Width / 2f;
+            float offsetFrac = st.FrameSize.Width > 0 ? (bcx - st.FrameSize.Width / 2f) / (st.FrameSize.Width / 2f) : 0f;
+            var fusedXY = _triangulation.AddAutoDetection(obj.Label, pose.X, pose.Y, pose.YawDeg + offsetFrac * (pose.FovDeg / 2f));
+
+            var baseRay = cam.Ray(bcx, obj.Box.Bottom);
+            (double X, double Y)? fused = fusedXY is { } f &&
+                RayGeometry.Distance(f.X, f.Y, cam.Origin.X, cam.Origin.Y) <= _pointCloud.MaxGroundRangeM ? f : null;
+            var groundCast = RayGeometry3D.IntersectGround(baseRay, _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM);
+            if (groundCast is { } gc) _pointCloud.AddGroundObservation(gc, obj.ClassId, obj.Label, obj.Conf, pose.When);
+            else if (fused is { } fx) _pointCloud.AddGroundObservation(new Vec3(fx.X, fx.Y, -_pointCloud.GroundZ), obj.ClassId, obj.Label, obj.Conf, pose.When);
+            _pointCloud.AddRayObservation(baseRay, obj.ClassId, obj.Label, obj.Conf, pose.When, fused);
+
+            // Lock onto this object so the passive cloud now folds in ONLY it, force-labelled, ignoring
+            // everything else and immune to YOLO label flicker (Esc to unlock). Prefer the triangulated
+            // fix as the lock point; fall back to the single-frame ground-cast.
+            if (fused is { } lf) _scanTarget = (lf.X, lf.Y, obj.ClassId, obj.Label);
+            else if (groundCast is { } lg) _scanTarget = (lg.X, lg.Y, obj.ClassId, obj.Label);
+
+            string fix = fused is { } ff ? $"fix ~({ff.X:F0},{ff.Y:F0})" : "bearing only - capture another angle";
+            UiInvoke(() => _lblSurvey.Text = $"Locked on '{obj.Label}' - {fix}, cloud {_pointCloud.Count} pts (Esc to unlock)");
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // Space = focused crosshair capture + lock. Skipped while a text field is focused (the name-
+            // prompt dialog is modal, so this override won't fire there anyway) to avoid eating a space.
+            if (keyData == Keys.Space && ActiveControl is not TextBoxBase)
+            {
+                CaptureFocusedObject();
+                return true;
+            }
+            // Esc clears the scan-target lock so the passive cloud captures all classes again.
+            if (keyData == Keys.Escape && _scanTarget is not null)
+            {
+                _scanTarget = null;
+                UiInvoke(() => _lblSurvey.Text = "Scan target unlocked - passive cloud captures all classes again.");
+                return true;
+            }
+            // L toggles the look-vector overlays (red ground reticle + green boresight laser line).
+            if (keyData == Keys.L && ActiveControl is not TextBoxBase)
+            {
+                _showLookOverlays = !_showLookOverlays;
+                UiInvoke(() => _lblSurvey.Text = _showLookOverlays
+                    ? "Look overlays ON - red = 10 m ahead, green = camera aim point."
+                    : "Look overlays OFF.");
+                return true;
+            }
+            // G scores the locked target against its true actor pose (ground-truth compare).
+            if (keyData == Keys.G && ActiveControl is not TextBoxBase)
+            {
+                QueryGroundTruth();
+                return true;
+            }
+            // U cycles the distance-readout units: m+cm -> cm -> in -> ft+in.
+            if (keyData == Keys.U && ActiveControl is not TextBoxBase)
+            {
+                _distUnit = (DistUnit)(((int)_distUnit + 1) % 4);
+                UiInvoke(() => _lblSurvey.Text = $"Units: {DistUnitName(_distUnit)}");
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // One segmentation frame -> point cloud. Each mask's sampled pixels are handed to
+        // ProjectDetectionToCloud, which anchors depth from the ground-contact pixel and billboards the
+        // rest at that depth (see its own comment for why). Seg boxes still drive the on-screen overlay
+        // and the 2D triangulation map so nothing is lost vs the plain box detector.
+        Task RunSegFrame()
+        {
+            Bitmap? snapshot; FramePose pose;
+            lock (_fullFrameLock) { snapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null; pose = _latestFramePose; }
+            if (snapshot == null) { UiInvoke(() => { if (_cloudEnabled) _detectLog.Text = "SEG: waiting for a video frame..."; }); return Task.CompletedTask; }
+
+            var size = snapshot.Size;
+            var segDets = _seg!.Detect(snapshot);
+            snapshot.Dispose();
+
+            var cam = CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg, pose.RollDeg,
+                pose.TiltRad, CameraOffsetX, CameraOffsetZ, pose.FovDeg, size.Width, size.Height);
+            var boxDets = new List<(string Label, Rectangle Box, float Confidence)>(segDets.Count);
+            var boundary = new List<PointF>();
+
+            // Scan-target lock: when set, ONLY the detection nearest frame centre feeds the cloud, and it
+            // is force-labelled with the locked class - so a flickering YOLO label can't fragment one
+            // object into per-class ghosts, and every other object on screen is ignored for the cloud.
+            // targetIdx stays -1 (nothing captured this frame) if the target isn't centred enough to trust.
+            int targetIdx = -1;
+            if (_scanTarget is not null && segDets.Count > 0)
+            {
+                double cx = size.Width / 2.0, cy = size.Height / 2.0;
+                double best = Math.Pow(size.Width * 0.25, 2);   // must sit within 25% of centre to count
+                for (int i = 0; i < segDets.Count; i++)
+                {
+                    var b = segDets[i].Box;
+                    double d2 = Math.Pow(b.Left + b.Width / 2.0 - cx, 2) + Math.Pow(b.Top + b.Height / 2.0 - cy, 2);
+                    if (d2 < best) { best = d2; targetIdx = i; }
+                }
+            }
+
+            for (int i = 0; i < segDets.Count; i++)
+            {
+                var d = segDets[i];
+                boxDets.Add((d.Label, d.Box, d.Confidence));   // overlay always shows every detection
+
+                var samples = YoloSegDetector.SamplePixels(d, CloudBoundaryStride, CloudInteriorStride).ToList();
+                foreach (var (u, v, isBoundary) in samples)
+                    if (isBoundary && boundary.Count < 4000) boundary.Add(new PointF(u, v));   // overlay only
+
+                float bcx = d.Box.Left + d.Box.Width / 2f;
+                float offsetFrac = size.Width > 0 ? (bcx - size.Width / 2f) / (size.Width / 2f) : 0f;
+
+                if (_scanTarget is { } tgt)
+                {
+                    if (i != targetIdx) continue;              // locked: ignore all but the centred target
+                    // Force the locked identity onto whatever the detector called it this frame.
+                    var fusedT = _triangulation.AddAutoDetection(tgt.Label, _droneX, _droneY, _yawDeg + offsetFrac * (_cameraFovDeg / 2f));
+                    ProjectDetectionToCloud(cam, d.Box, tgt.ClassId, tgt.Label, d.Confidence, pose.When, samples, fusedT);
+                    continue;
+                }
+
+                // Unlocked passive path: 2D map bearing + cloud projection with the class as detected.
+                var fusedXY = _triangulation.AddAutoDetection(d.Label, _droneX, _droneY, _yawDeg + offsetFrac * (_cameraFovDeg / 2f));
+                ProjectDetectionToCloud(cam, d.Box, d.ClassId, d.Label, d.Confidence, pose.When, samples, fusedXY);
+            }
+
+            // Stash for the Space hotkey (focused crosshair capture).
+            lock (_captureStashLock)
+                _captureStash = (segDets.Select(d => (d.Label, d.Box, d.ClassId, d.Confidence)).ToList(), size, pose);
+
+            string status = _seg.LastError != null
+                ? $"SEG {_seg.ModelName}: error - {_seg.LastError}"
+                : $"SEG {_seg.ModelName}: {_seg.LastKeptCount} mask(s) ({_seg.LastInferenceMs}ms)   cloud: {_pointCloud.Count} pts";
+            UiInvoke(() =>
+            {
+                if (!_cloudEnabled) return;
+                _detections = boxDets; _detectionSourceSize = size; _segBoundaryPts = boundary;
+                _detectLog.Text = status; RecomposeVideo();
+            });
+            return Task.CompletedTask;
         }
 
         // Keeps the Launch/Kill button and status label truthful regardless of how AirSim's process
