@@ -219,7 +219,11 @@ namespace HS175D
                     }
                     else
                     {
-                        if (mx % Math.Max(1, interiorStride) != 0 || my % Math.Max(1, interiorStride) != 0) continue;
+                        // interiorStride <= 0 disables interior sampling entirely, not "every pixel" -
+                        // 0 would otherwise divide-by-zero via Math.Max(1,0)=1 and yield every interior
+                        // cell, which is the opposite of what a caller passing 0 means.
+                        if (interiorStride <= 0) continue;
+                        if (mx % interiorStride != 0 || my % interiorStride != 0) continue;
                     }
                     float u = d.Box.Left + (mx + 0.5f) / w * d.Box.Width;
                     float v = d.Box.Top + (my + 0.5f) / h * d.Box.Height;

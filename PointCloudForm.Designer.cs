@@ -20,6 +20,11 @@ namespace HS175D
             this.lblConf = new System.Windows.Forms.Label();
             this.trkConfidence = new System.Windows.Forms.TrackBar();
             this.lblStatus = new System.Windows.Forms.Label();
+            this.lblDetail = new System.Windows.Forms.Label();
+            this.trkDetail = new System.Windows.Forms.TrackBar();
+            this.btnViewTop = new System.Windows.Forms.Button();
+            this.btnViewFront = new System.Windows.Forms.Button();
+            this.btnViewSide = new System.Windows.Forms.Button();
             this.side = new System.Windows.Forms.Panel();
             this.lblClasses = new System.Windows.Forms.Label();
             this.clbClasses = new System.Windows.Forms.CheckedListBox();
@@ -33,6 +38,7 @@ namespace HS175D
             this.toolbar.SuspendLayout();
             this.side.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.trkConfidence)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.trkDetail)).BeginInit();
             this.SuspendLayout();
             //
             // toolbar
@@ -43,10 +49,15 @@ namespace HS175D
             this.toolbar.Controls.Add(this.lblConf);
             this.toolbar.Controls.Add(this.trkConfidence);
             this.toolbar.Controls.Add(this.lblStatus);
+            this.toolbar.Controls.Add(this.lblDetail);
+            this.toolbar.Controls.Add(this.trkDetail);
+            this.toolbar.Controls.Add(this.btnViewTop);
+            this.toolbar.Controls.Add(this.btnViewFront);
+            this.toolbar.Controls.Add(this.btnViewSide);
             this.toolbar.Dock = System.Windows.Forms.DockStyle.Top;
             this.toolbar.Location = new System.Drawing.Point(0, 0);
             this.toolbar.Name = "toolbar";
-            this.toolbar.Size = new System.Drawing.Size(860, 44);
+            this.toolbar.Size = new System.Drawing.Size(860, 80);
             this.toolbar.TabIndex = 0;
             //
             // btnFit
@@ -100,6 +111,53 @@ namespace HS175D
             this.lblStatus.Size = new System.Drawing.Size(300, 15);
             this.lblStatus.Text = "Left-drag = rotate, right-drag = pan, scroll = zoom";
             //
+            // lblDetail
+            //
+            this.lblDetail.AutoSize = true;
+            this.lblDetail.Location = new System.Drawing.Point(12, 51);
+            this.lblDetail.Name = "lblDetail";
+            this.lblDetail.Size = new System.Drawing.Size(46, 15);
+            this.lblDetail.Text = "Detail:";
+            //
+            // trkDetail
+            //
+            this.trkDetail.Location = new System.Drawing.Point(70, 46);
+            this.trkDetail.Minimum = 1;
+            this.trkDetail.Maximum = 20;
+            this.trkDetail.Value = 10;
+            this.trkDetail.Name = "trkDetail";
+            this.trkDetail.Size = new System.Drawing.Size(150, 30);
+            this.trkDetail.TabIndex = 6;
+            this.trkDetail.TickFrequency = 5;
+            this.trkDetail.Scroll += new System.EventHandler(this.trkDetail_Scroll);
+            //
+            // btnViewTop
+            //
+            this.btnViewTop.Location = new System.Drawing.Point(240, 48);
+            this.btnViewTop.Name = "btnViewTop";
+            this.btnViewTop.Size = new System.Drawing.Size(60, 27);
+            this.btnViewTop.TabIndex = 7;
+            this.btnViewTop.Text = "Top";
+            this.btnViewTop.Click += new System.EventHandler(this.btnViewTop_Click);
+            //
+            // btnViewFront
+            //
+            this.btnViewFront.Location = new System.Drawing.Point(306, 48);
+            this.btnViewFront.Name = "btnViewFront";
+            this.btnViewFront.Size = new System.Drawing.Size(60, 27);
+            this.btnViewFront.TabIndex = 8;
+            this.btnViewFront.Text = "Front";
+            this.btnViewFront.Click += new System.EventHandler(this.btnViewFront_Click);
+            //
+            // btnViewSide
+            //
+            this.btnViewSide.Location = new System.Drawing.Point(372, 48);
+            this.btnViewSide.Name = "btnViewSide";
+            this.btnViewSide.Size = new System.Drawing.Size(60, 27);
+            this.btnViewSide.TabIndex = 9;
+            this.btnViewSide.Text = "Side";
+            this.btnViewSide.Click += new System.EventHandler(this.btnViewSide_Click);
+            //
             // side
             //
             this.side.Controls.Add(this.lblClasses);
@@ -110,7 +168,7 @@ namespace HS175D
             this.side.Controls.Add(this.btnExport);
             this.side.Controls.Add(this.btnClear);
             this.side.Dock = System.Windows.Forms.DockStyle.Right;
-            this.side.Location = new System.Drawing.Point(700, 44);
+            this.side.Location = new System.Drawing.Point(700, 80);
             this.side.Name = "side";
             this.side.Size = new System.Drawing.Size(160, 496);
             this.side.TabIndex = 1;
@@ -196,7 +254,7 @@ namespace HS175D
             //
             this.canvas.BackColor = System.Drawing.Color.White;
             this.canvas.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.canvas.Location = new System.Drawing.Point(0, 44);
+            this.canvas.Location = new System.Drawing.Point(0, 80);
             this.canvas.Name = "canvas";
             this.canvas.Size = new System.Drawing.Size(700, 496);
             this.canvas.TabIndex = 2;
@@ -215,7 +273,7 @@ namespace HS175D
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.Size = new System.Drawing.Size(860, 540);
+            this.Size = new System.Drawing.Size(860, 576);
             this.Controls.Add(this.canvas);
             this.Controls.Add(this.side);
             this.Controls.Add(this.toolbar);
@@ -226,6 +284,7 @@ namespace HS175D
             this.side.ResumeLayout(false);
             this.side.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.trkConfidence)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.trkDetail)).EndInit();
             this.ResumeLayout(false);
         }
 
@@ -235,6 +294,11 @@ namespace HS175D
         private System.Windows.Forms.ComboBox cmbColorMode;
         private System.Windows.Forms.Label lblConf;
         private System.Windows.Forms.TrackBar trkConfidence;
+        private System.Windows.Forms.Label lblDetail;
+        private System.Windows.Forms.TrackBar trkDetail;
+        private System.Windows.Forms.Button btnViewTop;
+        private System.Windows.Forms.Button btnViewFront;
+        private System.Windows.Forms.Button btnViewSide;
         private System.Windows.Forms.Label lblStatus;
         private System.Windows.Forms.Panel side;
         private System.Windows.Forms.Label lblClasses;

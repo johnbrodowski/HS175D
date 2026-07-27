@@ -19,6 +19,10 @@ namespace HS175D
     /// given N 2D bearing lines", so this is the one piece of math both paths share.</summary>
     public static class RayGeometry
     {
+        // Below this eigenvalue ratio, the normal-equations matrix is treated as too poorly
+        // conditioned to trust (see Fuse) even though its determinant is technically nonzero.
+        const double MinConditionRatio = 0.02;
+
         /// <summary>Pairwise intersection of two lines. Null if they're parallel (within tolerance) -
         /// that's a question with no answer, not a zero/garbage point.</summary>
         public static (double X, double Y)? Intersect(Ray2D a, Ray2D b)
@@ -49,6 +53,17 @@ namespace HS175D
             }
             double det = m00 * m11 - m01 * m01;
             if (Math.Abs(det) < 1e-6) return null;   // all rays (near-)parallel - no fix possible
+            // Reject near-degenerate bundles too: rays that are almost-but-not-quite parallel pass
+            // the determinant check above yet the solve is unstable along the poorly-constrained
+            // direction - this is what let a near-collinear flight path (flying mostly straight at
+            // an object instead of around it) produce a confidently wrong fix hundreds of metres out
+            // along that direction. The eigenvalue ratio of the symmetric matrix is the real
+            // conditioning signal: near 1 for a well-spread bundle of bearings, near 0 when one
+            // direction is barely constrained by any of the rays.
+            double tr = m00 + m11;
+            double disc = Math.Sqrt(Math.Max(0, tr * tr - 4 * det));
+            double loEig = (tr - disc) / 2, hiEig = (tr + disc) / 2;
+            if (hiEig < 1e-9 || loEig / hiEig < MinConditionRatio) return null;
             return ((b0 * m11 - b1 * m01) / det, (m00 * b1 - m01 * b0) / det);
         }
 

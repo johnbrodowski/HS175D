@@ -25,6 +25,10 @@ namespace HS175D
     /// and least-squares fusing N rays to a single 3D point (lifting elevated features off the plane).</summary>
     public static class RayGeometry3D
     {
+        // Same conditioning threshold as RayGeometry.Fuse (2D) - see FuseRays3D for why a
+        // nonzero determinant alone isn't enough to trust the solve.
+        const double MinConditionRatio = 0.02;
+
         /// <summary>Where a ray meets the horizontal plane Z = <paramref name="groundZ"/> (AirSim NED, so
         /// the takeoff ground is Z=0 and a camera above it sits at negative Z). Null if the ray is not
         /// pointing down toward the plane, if the hit is behind the origin, or if it lands further than
@@ -66,6 +70,15 @@ namespace HS175D
             double c02 = m01 * m12 - m02 * m11;
             double det = m00 * c00 + m01 * c01 + m02 * c02;
             if (Math.Abs(det) < 1e-9) return null;
+            // Reject near-degenerate bundles the same way RayGeometry.Fuse (2D) does - a nonzero
+            // determinant alone doesn't mean the solve is trustworthy along every direction. Rather
+            // than a full 3x3 eigen-decomposition, compare det against the Hadamard bound (product
+            // of the diagonal): that ratio collapses toward 0 exactly when off-diagonal correlation
+            // (rays converging from too narrow a spread of viewing angles) is eating the matrix's
+            // rank, even while det stays technically nonzero - the same failure mode that fused one
+            // real object 100+ metres off from a near-parallel ray bundle.
+            double diagProd = m00 * m11 * m22;
+            if (diagProd < 1e-9 || det / diagProd < MinConditionRatio) return null;
             double c11 = m00 * m22 - m02 * m02;
             double c12 = m02 * m01 - m00 * m12;
             double c22 = m00 * m11 - m01 * m01;

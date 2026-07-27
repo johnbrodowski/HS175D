@@ -1,0 +1,13 @@
+ply
+format ascii 1.0
+comment HS175D vision point cloud - 2026-07-27 03:58
+element vertex 2
+property float x
+property float y
+property float z
+property uchar red
+property uchar green
+property uchar blue
+end_header
+170.826 109.715 0 79 189 209
+171.161 109.506 1.396 79 189 209

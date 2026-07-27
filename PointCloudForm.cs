@@ -39,6 +39,7 @@ namespace HS175D
             cmbColorMode.SelectedIndexChanged += (s, e) => canvas.Invalidate();
             chkLift.Checked = _cloud.EnableElevatedLift;    // reflect the model's actual default, not WinForms' unchecked default
             chkContactOnly.Checked = _cloud.ContactOnly;
+            trkDetail.Value = Math.Clamp((int)Math.Round(_cloud.VoxelSizeM * 10), trkDetail.Minimum, trkDetail.Maximum);
             canvas.MouseWheel += canvas_MouseWheel;
         }
 
@@ -160,6 +161,27 @@ namespace HS175D
         }
 
         void trkConfidence_Scroll(object? sender, EventArgs e) => canvas.Invalidate();
+
+        // Voxel size IS the merge tolerance (see PointCloudModel's own doc comment) - this was already
+        // a live-adjustable field, just never wired to a control. Smaller voxels stop nearby-but-
+        // distinct mask samples from one capture (e.g. a leg vs. the body a few tens of cm away) from
+        // collapsing into the same handful of merged points, which is why a "dozens of boundary points"
+        // mask was only ever showing up as a few points per capture. MergeDistanceM tracks it at the
+        // same 1.2x ratio the previous fixed defaults (1.0m / 1.2m) used.
+        void trkDetail_Scroll(object? sender, EventArgs e)
+        {
+            double voxelM = trkDetail.Value / 10.0;
+            _cloud.VoxelSizeM = voxelM;
+            _cloud.MergeDistanceM = voxelM * 1.2;
+            canvas.Invalidate();
+        }
+
+        // Snap the existing orbit camera to a canonical orthographic angle instead of a true split
+        // multi-pane view - much smaller change, and flipping between them is enough to check that a
+        // shape lines up the same way from the front, side, and top.
+        void btnViewTop_Click(object? sender, EventArgs e) { _yawDeg = 0; _pitchDeg = 89; canvas.Invalidate(); }
+        void btnViewFront_Click(object? sender, EventArgs e) { _yawDeg = 0; _pitchDeg = 0; canvas.Invalidate(); }
+        void btnViewSide_Click(object? sender, EventArgs e) { _yawDeg = 90; _pitchDeg = 0; canvas.Invalidate(); }
         void clbClasses_ItemCheck(object? sender, ItemCheckEventArgs e) { if (!_suppressItemCheck) canvas.Invalidate(); }
         void btnClear_Click(object? sender, EventArgs e) { _cloud.Clear(); canvas.Invalidate(); }
         void chkLift_CheckedChanged(object? sender, EventArgs e) => _cloud.EnableElevatedLift = chkLift.Checked;

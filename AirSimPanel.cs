@@ -155,6 +155,18 @@ namespace HS175D
             return 1f / ((1f - agg) / GentleSmoothingTau + agg / VelocitySmoothingTau);
         }
 
+        // Deceleration's own gentle end is deliberately far short of GentleSmoothingTau's 5s (that
+        // combination was tried and rejected before, for acceleration AND deceleration together) -
+        // this is only meant to take the edge off an underdamped release, not turn a stop into a coast.
+        const float DecelGentleSmoothingTau = 2.0f;   // seconds, the 0% end
+        volatile float _decelAggressiveness = 1f;     // 100%, matching _sldDecelAggression's default
+
+        float DecelTau()
+        {
+            float agg = _decelAggressiveness;
+            return 1f / ((1f - agg) / DecelGentleSmoothingTau + agg / VelocitySmoothingTau);
+        }
+
         // Yaw gets its OWN, far faster time constant than the translation axes. The shared one above
         // exists solely to keep the airframe from pitching/rolling into speed changes - but changing
         // yaw RATE doesn't tilt the drone at all (differential prop torque, not a body angle), so on
@@ -640,11 +652,12 @@ namespace HS175D
         string? _selectedSegModelPath;
         readonly List<string> _segModelPaths = new();
         List<PointF> _segBoundaryPts = new();
-        // Interior stride was 6 - only every 6th mask row/column got a point, so a segmented object
-        // came through as a sparse scatter instead of a filled silhouette. 2 gives a genuinely solid-
-        // looking fill (a car's mask now contributes on the order of its full cell count / 4, not /36)
-        // while still being cheap - these are single-object-mask grids (<=96 cells/side), not full frames.
-        const int CloudBoundaryStride = 1, CloudInteriorStride = 2;
+        // Interior fill OFF (0 = disabled, see SamplePixels): a dense interior grid vastly outnumbers
+        // the boundary trace for any real mask, so accumulating both made every capture read as a solid
+        // blob with the actual outline shape buried underneath it - "it draws the outline... yet looks
+        // like a blob" was exactly this. Boundary-only gives a real, recognisable silhouette that builds
+        // up cleanly across multiple viewing angles instead of one indiscriminate mass.
+        const int CloudBoundaryStride = 1, CloudInteriorStride = 0;
         YoloOnnxDetector? _yolo;
         readonly object _fullFrameLock = new();
         Bitmap? _latestFullFrame;
@@ -785,6 +798,14 @@ namespace HS175D
         readonly Panel _flightSettingsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(584, 220) };
         readonly TrackBar _sldTiltAggression = new() { Minimum = 0, Maximum = 100, Value = 20, TickFrequency = 25, AutoSize = false };
         readonly TrackBar _sldYawAggression = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 25, AutoSize = false };
+        // Deliberately independent of _sldTiltAggression (acceleration-only, see its comment) and
+        // defaulted to 100% = today's exact fixed behaviour, so adding this changes nothing until it's
+        // moved. Deceleration was previously ALWAYS pinned to the responsive rate on purpose (slowing
+        // it down was tried once and rejected for turning a stick release into "a long drift"), but a
+        // multi-cycle overshoot/ringing on release (springs past level, oscillates, sometimes even
+        // pulls the heading off) is a different, more clearly broken symptom than a slow drift - this
+        // gives a live dial to find a middle ground instead of guessing a fixed constant again.
+        readonly TrackBar _sldDecelAggression = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 25, AutoSize = false };
         // Wind, in tenths of a m/s so the slider can resolve a genuinely light breeze - Beaufort 2 is
         // only 1.6-3.3 m/s, which would be three whole steps on a 0-10 integer slider. Direction is the
         // compass bearing the wind blows FROM, the way wind is normally quoted.
@@ -889,7 +910,7 @@ namespace HS175D
             _dotGamepad.Location = new Point(860, 13);
             _tip.SetToolTip(_host, "AirSim RPC host - 127.0.0.1 since AirSimNH runs on this PC.");
             _tip.SetToolTip(_port, "AirSim RPC port - 41451 is the default (settings.json didn't override it).");
-            _tip.SetToolTip(_dotGamepad, "Lights up when an XInput controller (Xbox/compatible) is detected - left stick drives yaw/climb, right stick drives roll/pitch, same mapping as the on-screen sticks. Still gated by Arm + Sticks like everything else.");
+            _tip.SetToolTip(_dotGamepad, "Lights up when an XInput controller (Xbox/compatible) is detected - left stick drives yaw/climb, right stick drives roll/pitch, same mapping as the on-screen sticks. Still gated by Arm + Sticks like everything else. Only one input source drives the sticks at a time: connecting takes over from on-screen, grabbing an on-screen stick hands it back, moving the gamepad's own sticks claims it again - whichever is inactive is hidden.");
             top.Controls.AddRange(new Control[]
             {
                 lblHost, _host, lblPort, _port, _btnConnect, _status, _dotConnected, _dotArmed, _dotSticks, _dotGamepad
@@ -1026,8 +1047,8 @@ namespace HS175D
                 // same relative-drag behaviour, just scaled down so a full mouse-length drag only
                 // covers FineDragSensitivity of the stick's travel. Left button stays 1:1 as before.
                 float sens = e.Button == MouseButtons.Right ? FineDragSensitivity : 1f;
-                if (_stickLeft.HitTest(e.Location)) { _video.Capture = true; _leftDragSens = sens; _stickLeft.MouseDown(e.Location); RecomposeVideo(); }
-                else if (_stickRight.HitTest(e.Location)) { _video.Capture = true; _rightDragSens = sens; _stickRight.MouseDown(e.Location); RecomposeVideo(); }
+                if (_stickLeft.HitTest(e.Location)) { _gamepadActive = false; _video.Capture = true; _leftDragSens = sens; _stickLeft.MouseDown(e.Location); RecomposeVideo(); }
+                else if (_stickRight.HitTest(e.Location)) { _gamepadActive = false; _video.Capture = true; _rightDragSens = sens; _stickRight.MouseDown(e.Location); RecomposeVideo(); }
                 // Outside both sticks: right-click in bottom-cam mode marks/retargets a ground point
                 // (waypoint) for the align autopilot; left-click cancels an align already in progress
                 // (a quick "abort" gesture alongside grabbing a stick, which also cancels it).
@@ -1059,6 +1080,7 @@ namespace HS175D
             {
                 var stick = _stickLeft.HitTest(p) ? _stickLeft : _stickRight.HitTest(p) ? _stickRight : null;
                 if (stick == null || _activeTouches.ContainsValue(stick)) return;
+                _gamepadActive = false;
                 _activeTouches[id] = stick;
                 stick.MouseDown(p);
                 RecomposeVideo();
@@ -1242,6 +1264,7 @@ namespace HS175D
             // pitch as everywhere else.
             SecBegin();
             var lblTiltAggression = SecRow("Tilt aggressiveness", _sldTiltAggression);
+            var lblDecelAggression = SecRow("Stop smoothness", _sldDecelAggression);
             var lblYawAggression = SecRow("Rotation stop", _sldYawAggression);
             var lblStickExpo = SecRow("Stick expo", _sldStickExpo);
             var lblMaxSpeed = SecRow("Max speed", _sldMaxSpeed);
@@ -1260,6 +1283,7 @@ namespace HS175D
             SecEnd(_flightSettingsPanel);
 
             BindValueLabel(lblTiltAggression, _sldTiltAggression, "Tilt aggressiveness", "%");
+            BindValueLabel(lblDecelAggression, _sldDecelAggression, "Stop smoothness", "%");
             BindValueLabel(lblYawAggression, _sldYawAggression, "Rotation stop", "%");
             BindValueLabel(lblStickExpo, _sldStickExpo, "Stick expo", "%");
             BindValueLabel(lblMaxYawRate, _sldMaxYawRate, "Max yaw rate", " deg/s");
@@ -1280,7 +1304,8 @@ namespace HS175D
             }
             UpdateTenthsLabels();
 
-            _tip.SetToolTip(_sldTiltAggression, "How hard the drone is allowed to tilt when SPEEDING UP. 100% = the responsive default. Lower values ease each speed increase in more gradually, so the airframe stays visually level instead of pitching into it - it still reaches the same top speed, it just takes longer to get there. Slowing down is unaffected at every setting: centring the sticks always stops the drone promptly and holds position.");
+            _tip.SetToolTip(_sldTiltAggression, "How hard the drone is allowed to tilt when SPEEDING UP. 100% = the responsive default. Lower values ease each speed increase in more gradually, so the airframe stays visually level instead of pitching into it - it still reaches the same top speed, it just takes longer to get there. See 'Stop smoothness' for slowing down.");
+            _tip.SetToolTip(_sldDecelAggression, "How sharply the drone is allowed to level out when SLOWING DOWN or centring the sticks. 100% = the responsive default (matches the real drone's prompt stop). Lower values ease the stop out more gradually, which can tame an overshoot/oscillation on release at the cost of taking a little longer to fully settle.");
             _tip.SetToolTip(_sldYawAggression, "How sharply rotation starts and stops. 100% = centring the stick stops the turn almost immediately, like the real drone. Lower values let it coast round to a stop instead. Independent of tilt - changing yaw rate doesn't tilt the airframe, so there's no reason a snappy stop should cost you anything.");
             _tip.SetToolTip(_sldStickExpo, "Stick curve. 0% = fully linear, higher = softer around centre while full deflection still reaches full speed. Raise it for finer control when filming or holding a target, lower it for direct 1:1 response.");
             _tip.SetToolTip(_sldMaxSpeed, "Horizontal speed at full pitch/roll deflection - the equivalent of the real aircraft's beginner/normal/sport speed modes. Applies to forward/back and left/right alike.");
@@ -1299,7 +1324,7 @@ namespace HS175D
 
             _flightSettingsPanel.Controls.AddRange(new Control[]
             {
-                lblTiltAggression, _sldTiltAggression, lblYawAggression, _sldYawAggression, lblStickExpo, _sldStickExpo,
+                lblTiltAggression, _sldTiltAggression, lblDecelAggression, _sldDecelAggression, lblYawAggression, _sldYawAggression, lblStickExpo, _sldStickExpo,
                 lblMaxSpeed, _sldMaxSpeed, lblMaxClimb, _sldMaxClimb, lblMaxYawRate, _sldMaxYawRate,
                 lblOrbitRadius, _sldOrbitRadius, lblOrbitHeight, _sldOrbitHeight, lblOrbitSpeed, _sldOrbitSpeed,
                 lblWindWander, _sldWindWander,
@@ -1307,6 +1332,7 @@ namespace HS175D
                 _chkWindGusts, _btnResetFlight
             });
             _sldTiltAggression.ValueChanged += (s, e) => _tiltAggressiveness = _sldTiltAggression.Value / 100f;
+            _sldDecelAggression.ValueChanged += (s, e) => _decelAggressiveness = _sldDecelAggression.Value / 100f;
             _sldYawAggression.ValueChanged += (s, e) => _yawAggressiveness = _sldYawAggression.Value / 100f;
             _sldStickExpo.ValueChanged += (s, e) => _stickExpo = _sldStickExpo.Value / 100f;
             _sldMaxSpeed.ValueChanged += (s, e) => { _maxHorizSpeed = _sldMaxSpeed.Value / 10f; UpdateTenthsLabels(); };
@@ -1508,6 +1534,7 @@ namespace HS175D
             // so propagates into the volatile mirror fields and any live RPC push - a restored setting
             // takes exactly the same path a hand-dragged one does, with no separate apply step.
             _settings.Register("flight", "tiltAggression", _sldTiltAggression);
+            _settings.Register("flight", "decelAggression", _sldDecelAggression);
             _settings.Register("flight", "yawAggression", _sldYawAggression);
             _settings.Register("flight", "stickExpo", _sldStickExpo);
             _settings.Register("flight", "maxSpeed", _sldMaxSpeed);
@@ -1716,8 +1743,12 @@ namespace HS175D
                         if (_showLookOverlays) DrawLookOverlays(g, x, y);
                     }
 
-                    _stickLeft.Draw(g);
-                    _stickRight.Draw(g);
+                    // Hidden while the gamepad is the active input source - see _gamepadActive's comment.
+                    if (!_gamepadActive)
+                    {
+                        _stickLeft.Draw(g);
+                        _stickRight.Draw(g);
+                    }
                 }
 
                 var old = _video.Image;
@@ -2178,6 +2209,27 @@ namespace HS175D
             return h;
         }
 
+        // --- TEMPORARY diagnostic aid (2026-07-26) -------------------------------------------------
+        // This sim scene's detector flickers between animal classes on what's actually a static park
+        // bench, fragmenting one physical object into separate per-class ghost points in the cloud
+        // (same root cause as the earlier "statue read as horse" ghosting). Until real class-flicker
+        // robustness lands, canonicalize this configured label group to one identity and drop every
+        // other class from cloud/triangulation ingestion, so a test run isn't polluted by unrelated
+        // detections. Remove this block (and its two call sites) once no longer needed.
+        static readonly HashSet<string> DiagAllowedLabels = new(StringComparer.OrdinalIgnoreCase) { "deer", "dog", "horse" };
+        const string DiagCanonicalLabel = "animal";
+        static bool DiagCanonicalize(string label, out string canonLabel, out int canonClassId)
+        {
+            if (DiagAllowedLabels.Contains(label))
+            {
+                canonLabel = DiagCanonicalLabel;
+                canonClassId = StableClassId(DiagCanonicalLabel);
+                return true;
+            }
+            canonLabel = label; canonClassId = 0;
+            return false;
+        }
+
         // Populate the seg-model picker from any *.onnx in models/ whose name contains "seg". Lets the
         // user drop in v5/v8/v11/v12 seg exports and switch between them live.
         void DiscoverSegModels()
@@ -2347,11 +2399,10 @@ namespace HS175D
                         targetVx += windBx;
                         targetVy += windBy;
 
-                        // alphaUp is what the Tilt slider scales; alphaDown is pinned to the measured
-                        // tuning so letting go always stops the drone promptly and hands over to
-                        // position hold, no matter how gentle the operator has made acceleration.
+                        // alphaUp is what the Tilt slider scales; alphaDown is what the Stop smoothness
+                        // slider scales (100% default = today's exact prior behaviour).
                         float alphaUp = 1f - MathF.Exp(-dt / SmoothingTau());
-                        float alphaDown = 1f - MathF.Exp(-dt / VelocitySmoothingTau);
+                        float alphaDown = 1f - MathF.Exp(-dt / DecelTau());
                         float yawAlpha = 1f - MathF.Exp(-dt / YawTau());
                         _curVx = Approach(_curVx, targetVx, alphaUp, alphaDown, VelocitySnap);
                         _curVy = Approach(_curVy, targetVy, alphaUp, alphaDown, VelocitySnap);
@@ -2821,36 +2872,32 @@ namespace HS175D
                                 lock (_captureStashLock)
                                     _captureStash = (dets.Select(d => (d.Label, d.Box, StableClassId(d.Label), d.Confidence)).ToList(), size, pose);
 
-                                // Feed the triangulation map: each box's horizontal position within the
-                                // frame becomes an angle off the camera boresight (half-FOV at the edges),
-                                // added to the drone's current heading to get a world-frame bearing line.
-                                // Flattened to 2D on purpose (no camera-tilt/elevation term) - the map is a
-                                // top-down plan, not a 3D scene. The RETURNED fix (once >=2 sightings have
+                                // Feed the triangulation map: each box's true azimuth (CameraModel.
+                                // AzimuthDeg - exact at any tilt/pitch/roll, see its own doc comment for
+                                // why this replaced the old yaw+pixel-offset approximation) becomes a
+                                // world-frame bearing line. The RETURNED fix (once >=2 sightings have
                                 // converged) doubles as the point cloud's depth anchor below - see
                                 // ProjectDetectionToCloud for why that's needed.
-                                CameraModel? cam = _cloudEnabled && dets.Count > 0
-                                    ? CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg,
-                                        pose.RollDeg, pose.TiltRad, CameraOffsetX, CameraOffsetZ, pose.FovDeg, size.Width, size.Height)
-                                    : null;
                                 if (dets.Count > 0)
                                 {
-                                    float ox = _droneX, oy = _droneY, yaw = _yawDeg, hFov = _cameraFovDeg;
+                                    var cam = CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg,
+                                        pose.RollDeg, pose.TiltRad, CameraOffsetX, CameraOffsetZ, pose.FovDeg, size.Width, size.Height);
+                                    float ox = _droneX, oy = _droneY;
                                     foreach (var (label, box, conf) in dets)
                                     {
-                                        float cx = box.Left + box.Width / 2f;
-                                        float offsetFrac = size.Width > 0 ? (cx - size.Width / 2f) / (size.Width / 2f) : 0f;
-                                        float bearingDeg = yaw + offsetFrac * (hFov / 2f);
-                                        var fusedXY = _triangulation.AddAutoDetection(label, ox, oy, bearingDeg);
+                                        if (!DiagCanonicalize(label, out var canonLabel, out var canonClassId)) continue;
+                                        float bx = box.Left + box.Width / 2f, by = box.Top + box.Height / 2f;
+                                        double bearingDeg = cam.AzimuthDeg(bx, by);
+                                        var fusedXY = _triangulation.AddAutoDetection(canonLabel, ox, oy, bearingDeg);
 
-                                        if (cam is { } c)
+                                        if (_cloudEnabled)
                                         {
-                                            float bx = box.Left + box.Width / 2f;
                                             var samples = new (float U, float V, bool Boundary)[]
                                             {
                                                 (box.Left, box.Bottom, true), (box.Right, box.Bottom, true),
-                                                (bx, box.Top + box.Height / 2f, true)
+                                                (bx, by, true)
                                             };
-                                            ProjectDetectionToCloud(c, box, StableClassId(label), label, conf, pose.When, samples, fusedXY);
+                                            ProjectDetectionToCloud(cam, box, canonClassId, canonLabel, conf, pose.When, samples, fusedXY);
                                         }
                                     }
                                 }
@@ -2902,26 +2949,53 @@ namespace HS175D
         // which is what gives the object real vertical extent - a standing, roughly object-shaped
         // cluster instead of a flat fan. If ContactOnly is set, only the anchor point is kept (a sparse
         // "LiDAR return" look) and the billboard fill is skipped entirely.
+        // --- TEMPORARY diagnostic aid (2026-07-26): logging the primary ground-cast anchor's inputs
+        // so a reported "the new point sits exactly as far away as I traveled" symptom can be traced
+        // to its actual cause (box-bottom pixel not shifting down-frame as range closes vs altitude/
+        // attitude drifting too) instead of guessed at blind. Remove this field/call once understood.
+        static readonly string DiagGroundCastLogPath = Path.Combine(AppContext.BaseDirectory, "diag_groundcast.csv");
+
         void ProjectDetectionToCloud(CameraModel cam, Rectangle box, int classId, string label, float conf,
             DateTime when, IReadOnlyList<(float U, float V, bool Boundary)> samples, (double X, double Y)? fusedXY)
         {
             float bx = box.Left + box.Width / 2f;
             var baseRay = cam.Ray(bx, box.Bottom);
 
-            // Billboard DEPTH anchor: the ray through the box's bottom edge (the object's ground
-            // contact). For anything standing ON the ground this is the geometrically correct range;
-            // unlike the 2D bearing fix it has a built-in distance bound, so it can't swing to the
-            // range cap the way fusedXY did (which is what inflated the billboard). fusedXY is kept
-            // only as the fallback anchor for when the ray is too shallow to reach the ground at all.
+            // Billboard DEPTH anchor. fusedXY (multi-view bearing triangulation) is preferred when it's
+            // converged - this was the ORIGINAL documented intent above, but the code here had it
+            // backwards (ground-cast checked first, fused only as fallback), which meant fused almost
+            // never actually got used: a downward ray hits the ground plane in nearly every real
+            // detection, so the ground-cast branch nearly always won first regardless of how good the
+            // triangulated fix was. Confirmed from a real diag log (2026-07-27) why that mattered: the
+            // single-frame ground-cast depends on the box-bottom pixel's elevation angle, which a
+            // level/lightly-tilted camera barely moves during active forward flight (pitch is busy
+            // doing locomotion, not tracking the target) - so the "ground point" ends up riding along
+            // with the drone's own translation instead of converging (one export showed the drone
+            // travel ~17.6m and the supposedly-fixed point move ~21m in lockstep). Azimuth-based
+            // triangulation doesn't share that weakness - it's well-conditioned from any lateral motion
+            // - and Stage 1's condition-number guard on RayGeometry.Fuse now rejects exactly the
+            // collinear-flight case that originally motivated demoting it to a fallback. Ground-cast
+            // remains the fallback for an unconverged first sighting, or when fused fails its own
+            // MaxGroundRangeM sanity check below.
             var groundCast = RayGeometry3D.IntersectGround(baseRay, _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM);
             (double X, double Y)? fused = fusedXY is { } f &&
                 RayGeometry.Distance(f.X, f.Y, cam.Origin.X, cam.Origin.Y) <= _pointCloud.MaxGroundRangeM
                 ? f : null;
 
-            Vec3 basePt;
-            if (groundCast is { } gc) basePt = gc;
-            else if (fused is { } fx) basePt = new Vec3(fx.X, fx.Y, -_pointCloud.GroundZ);
+            Vec3 basePt; bool usedFused;
+            if (fused is { } fx) { basePt = new Vec3(fx.X, fx.Y, -_pointCloud.GroundZ); usedFused = true; }
+            else if (groundCast is { } gc) { basePt = gc; usedFused = false; }
             else return;
+
+            try
+            {
+                File.AppendAllText(DiagGroundCastLogPath, string.Join(",",
+                    when.ToString("O"), cam.Origin.X.ToString("F2"), cam.Origin.Y.ToString("F2"),
+                    (-cam.Origin.Z).ToString("F2"), box.Bottom, baseRay.Dir.Z.ToString("F4"),
+                    basePt.X.ToString("F2"), basePt.Y.ToString("F2"),
+                    usedFused ? "fused" : "gc", label) + "\n");
+            }
+            catch { }
 
             _pointCloud.AddGroundObservation(basePt, classId, label, conf, when);
             // For multi-view fusion, bucket by the STABLE triangulated fix (fused), not the billboard
@@ -2933,13 +3007,20 @@ namespace HS175D
             double depth = (basePt - cam.Origin).Dot(cam.Forward);
             if (depth <= 0) return;
 
-            // Depth-inflation guard: measure how wide the object's mask actually projects at this depth
-            // (its bottom edge, left vs right corner). If that exceeds a plausible object size the depth
-            // anchor is wrong for this frame - keep only the bounded contact point instead of splatting
-            // a giant flat sheet. This is what turned a 2 m deer into a 15 m blob.
-            var spanL = cam.ProjectAtDepth(cam.Ray(box.Left, box.Bottom), depth);
-            var spanR = cam.ProjectAtDepth(cam.Ray(box.Right, box.Bottom), depth);
-            if ((spanR - spanL).Length > _pointCloud.MaxObjectSpanM) return;
+            // Depth-inflation guard: only needed when the depth anchor is the single-frame ground-cast
+            // fallback (!usedFused) - that's the noisy case where a bad depth reading can splat a small
+            // object into a giant flat sheet (this is what turned a 2 m deer into a 15 m blob). Once
+            // fusedXY has actually converged, the depth comes from a well-conditioned multi-view fix
+            // (Stage 1 guards its own conditioning) rather than one noisy ray, so it's trustworthy
+            // regardless of the object's apparent size - skip the guard and always do the full
+            // mask-outline fill, instead of collapsing a confidently-triangulated deer/car down to a
+            // single point the way an untriangulated one still should be.
+            if (!usedFused)
+            {
+                var spanL = cam.ProjectAtDepth(cam.Ray(box.Left, box.Bottom), depth);
+                var spanR = cam.ProjectAtDepth(cam.Ray(box.Right, box.Bottom), depth);
+                if ((spanR - spanL).Length > _pointCloud.MaxObjectSpanM) return;
+            }
 
             foreach (var (u, v, isBoundary) in samples)
             {
@@ -2998,16 +3079,16 @@ namespace HS175D
             var cam = CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg, pose.RollDeg,
                 pose.TiltRad, CameraOffsetX, CameraOffsetZ, pose.FovDeg, st.FrameSize.Width, st.FrameSize.Height);
 
-            float bcx = obj.Box.Left + obj.Box.Width / 2f;
-            float offsetFrac = st.FrameSize.Width > 0 ? (bcx - st.FrameSize.Width / 2f) / (st.FrameSize.Width / 2f) : 0f;
-            var fusedXY = _triangulation.AddAutoDetection(obj.Label, pose.X, pose.Y, pose.YawDeg + offsetFrac * (pose.FovDeg / 2f));
+            float bcx = obj.Box.Left + obj.Box.Width / 2f, bcy = obj.Box.Top + obj.Box.Height / 2f;
+            var fusedXY = _triangulation.AddAutoDetection(obj.Label, pose.X, pose.Y, cam.AzimuthDeg(bcx, bcy));
 
             var baseRay = cam.Ray(bcx, obj.Box.Bottom);
             (double X, double Y)? fused = fusedXY is { } f &&
                 RayGeometry.Distance(f.X, f.Y, cam.Origin.X, cam.Origin.Y) <= _pointCloud.MaxGroundRangeM ? f : null;
             var groundCast = RayGeometry3D.IntersectGround(baseRay, _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM);
-            if (groundCast is { } gc) _pointCloud.AddGroundObservation(gc, obj.ClassId, obj.Label, obj.Conf, pose.When);
-            else if (fused is { } fx) _pointCloud.AddGroundObservation(new Vec3(fx.X, fx.Y, -_pointCloud.GroundZ), obj.ClassId, obj.Label, obj.Conf, pose.When);
+            // fusedXY preferred first - same reasoning as ProjectDetectionToCloud's anchor priority.
+            if (fused is { } fx) _pointCloud.AddGroundObservation(new Vec3(fx.X, fx.Y, -_pointCloud.GroundZ), obj.ClassId, obj.Label, obj.Conf, pose.When);
+            else if (groundCast is { } gc) _pointCloud.AddGroundObservation(gc, obj.ClassId, obj.Label, obj.Conf, pose.When);
             _pointCloud.AddRayObservation(baseRay, obj.ClassId, obj.Label, obj.Conf, pose.When, fused);
 
             // Lock onto this object so the passive cloud now folds in ONLY it, force-labelled, ignoring
@@ -3106,21 +3187,22 @@ namespace HS175D
                 foreach (var (u, v, isBoundary) in samples)
                     if (isBoundary && boundary.Count < 4000) boundary.Add(new PointF(u, v));   // overlay only
 
-                float bcx = d.Box.Left + d.Box.Width / 2f;
-                float offsetFrac = size.Width > 0 ? (bcx - size.Width / 2f) / (size.Width / 2f) : 0f;
+                float bcx = d.Box.Left + d.Box.Width / 2f, bcy = d.Box.Top + d.Box.Height / 2f;
+                double bearingDeg = cam.AzimuthDeg(bcx, bcy);
 
                 if (_scanTarget is { } tgt)
                 {
                     if (i != targetIdx) continue;              // locked: ignore all but the centred target
                     // Force the locked identity onto whatever the detector called it this frame.
-                    var fusedT = _triangulation.AddAutoDetection(tgt.Label, _droneX, _droneY, _yawDeg + offsetFrac * (_cameraFovDeg / 2f));
+                    var fusedT = _triangulation.AddAutoDetection(tgt.Label, _droneX, _droneY, bearingDeg);
                     ProjectDetectionToCloud(cam, d.Box, tgt.ClassId, tgt.Label, d.Confidence, pose.When, samples, fusedT);
                     continue;
                 }
 
                 // Unlocked passive path: 2D map bearing + cloud projection with the class as detected.
-                var fusedXY = _triangulation.AddAutoDetection(d.Label, _droneX, _droneY, _yawDeg + offsetFrac * (_cameraFovDeg / 2f));
-                ProjectDetectionToCloud(cam, d.Box, d.ClassId, d.Label, d.Confidence, pose.When, samples, fusedXY);
+                if (!DiagCanonicalize(d.Label, out var canonLabel, out var canonClassId)) continue;
+                var fusedXY = _triangulation.AddAutoDetection(canonLabel, _droneX, _droneY, bearingDeg);
+                ProjectDetectionToCloud(cam, d.Box, canonClassId, canonLabel, d.Confidence, pose.When, samples, fusedXY);
             }
 
             // Stash for the Space hotkey (focused crosshair capture).
@@ -3238,6 +3320,19 @@ namespace HS175D
         // OS-responsive (a flooded message pump, not a deadlock).
         volatile bool _gamepadRedrawPending;
 
+        // Which source currently drives _pitch/_roll/_yaw/_throttle - the gamepad, or the on-screen
+        // sticks. Both used to write those fields unconditionally at once (this loop every ~16ms
+        // regardless of whether anyone was touching the on-screen sticks with the mouse), so simply
+        // having a gamepad plugged in - even untouched, resting near its own centre deadzone - would
+        // continuously re-assert a value UNDERNEATH whatever the mouse just set, which is what made
+        // releasing an on-screen stick look like it "sprang back": the gamepad's read on the very next
+        // 16ms tick, not any physics overshoot. A fresh gamepad connection takes over by default;
+        // grabbing an on-screen stick hands control back; moving the gamepad's own sticks past a small
+        // deadzone claims it again - so either side can be switched to at any time, and only the active
+        // one's sticks are drawn (see RecomposeVideo).
+        volatile bool _gamepadActive;
+        bool _gamepadWasConnected;   // GamepadLoop-only, edge-detects a fresh connection
+
         async Task GamepadLoop(CancellationToken ct)
         {
             try
@@ -3245,12 +3340,25 @@ namespace HS175D
                 while (!ct.IsCancellationRequested)
                 {
                     bool connected = XInputGamepad.TryGetState(0, out var gp);
+                    if (connected && !_gamepadWasConnected) _gamepadActive = true;   // fresh connect takes over
+                    if (!connected) _gamepadActive = false;                          // unplugged -> fall back
+                    _gamepadWasConnected = connected;
+
                     if (connected)
                     {
-                        _yaw = gp.LeftX;
-                        _throttle = gp.LeftY;
-                        _roll = gp.RightX;
-                        _pitch = gp.RightY;
+                        const float ReactivateDeadzone = 0.15f;
+                        if (!_gamepadActive &&
+                            (MathF.Abs(gp.LeftX) > ReactivateDeadzone || MathF.Abs(gp.LeftY) > ReactivateDeadzone ||
+                             MathF.Abs(gp.RightX) > ReactivateDeadzone || MathF.Abs(gp.RightY) > ReactivateDeadzone))
+                            _gamepadActive = true;   // operator picked the gamepad back up
+
+                        if (_gamepadActive)
+                        {
+                            _yaw = gp.LeftX;
+                            _throttle = gp.LeftY;
+                            _roll = gp.RightX;
+                            _pitch = gp.RightY;
+                        }
                     }
                     // Drop this frame's redraw if the previous one hasn't been processed yet - the
                     // control-input fields above are already updated every loop regardless; only the
@@ -3262,12 +3370,12 @@ namespace HS175D
                         {
                             _gamepadRedrawPending = false;
                             SetDot(_dotGamepad, connected);
-                            if (connected)
+                            if (connected && _gamepadActive)
                             {
                                 _stickLeft.SetVisualPosition(gp.LeftX, gp.LeftY);
                                 _stickRight.SetVisualPosition(gp.RightX, gp.RightY);
-                                RecomposeVideo();
                             }
+                            RecomposeVideo();
                         });
                     }
                     await Task.Delay(16, ct);   // ~60Hz, typical game-controller poll rate

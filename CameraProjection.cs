@@ -107,6 +107,22 @@ namespace HS175D
             return new Ray3D(_origin, dir);
         }
 
+        /// <summary>True compass bearing of the ray through pixel (u,v), projected onto the horizontal
+        /// plane - same convention as <see cref="Ray2D"/>.BearingDeg (0 = north/+X, 90 = east/+Y), so
+        /// the result drops straight into the 2D bearing triangulator. This replaces the old
+        /// yaw + (pixel-offset-fraction * halfFOV) approximation used at every AddAutoDetection call
+        /// site: that formula implicitly assumes a level, untilted camera - it has no tilt/pitch/roll
+        /// term at all, so a pixel's true azimuth silently drifts from the approximation as soon as the
+        /// camera points anywhere other than level, and the drift gets worse toward the frame edges on
+        /// a wide FOV. This is exact at any attitude/tilt: it's just the already-correct 3D ray's
+        /// horizontal direction (the same Ray() used for ground-casting), so bearing-only triangulation
+        /// stays accurate with the camera angled down, not just at 0 deg.</summary>
+        public double AzimuthDeg(double u, double v)
+        {
+            var dir = Ray(u, v).Dir;
+            return Math.Atan2(dir.Y, dir.X) * 180.0 / Math.PI;
+        }
+
         /// <summary>Convenience: pixel -> ground-plane hit in NED, or null if the ray misses the plane
         /// (points up / too oblique). <paramref name="maxRangeM"/> rejects near-horizon fabrications.</summary>
         public Vec3? GroundPoint(double u, double v, double groundZ = 0.0, double maxRangeM = 150.0)
