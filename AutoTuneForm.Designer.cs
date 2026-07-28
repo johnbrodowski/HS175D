@@ -30,10 +30,27 @@ namespace HS175D
             this.lblTiltStatus = new System.Windows.Forms.Label();
             this.lblTiltResult = new System.Windows.Forms.Label();
             this.btnTiltApply = new System.Windows.Forms.Button();
+            this.grpHoriz = new System.Windows.Forms.GroupBox();
+            this.lblHorizInfo = new System.Windows.Forms.Label();
+            this.btnHorizGo = new System.Windows.Forms.Button();
+            this.btnHorizStop = new System.Windows.Forms.Button();
+            this.lblHorizStatus = new System.Windows.Forms.Label();
+            this.lblHorizResult = new System.Windows.Forms.Label();
+            this.btnHorizApply = new System.Windows.Forms.Button();
+            this.grpYaw = new System.Windows.Forms.GroupBox();
+            this.lblYawInfo = new System.Windows.Forms.Label();
+            this.btnYawGo = new System.Windows.Forms.Button();
+            this.btnYawStop = new System.Windows.Forms.Button();
+            this.lblYawStatus = new System.Windows.Forms.Label();
+            this.lblYawResult = new System.Windows.Forms.Label();
+            this.btnYawApply = new System.Windows.Forms.Button();
+            this.flowMain = new System.Windows.Forms.FlowLayoutPanel();
             this.grpAlt.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numTestAlt)).BeginInit();
             this.grpTilt.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numMaxTilt)).BeginInit();
+            this.grpHoriz.SuspendLayout();
+            this.grpYaw.SuspendLayout();
             this.SuspendLayout();
             //
             // grpAlt
@@ -214,16 +231,166 @@ namespace HS175D
             this.btnTiltApply.Text = "Apply aggressiveness";
             this.btnTiltApply.Click += new System.EventHandler(this.btnTiltApply_Click);
             //
+            // grpHoriz
+            //
+            this.grpHoriz.Controls.Add(this.lblHorizInfo);
+            this.grpHoriz.Controls.Add(this.btnHorizGo);
+            this.grpHoriz.Controls.Add(this.btnHorizStop);
+            this.grpHoriz.Controls.Add(this.lblHorizStatus);
+            this.grpHoriz.Controls.Add(this.lblHorizResult);
+            this.grpHoriz.Controls.Add(this.btnHorizApply);
+            this.grpHoriz.Location = new System.Drawing.Point(12, 512);
+            this.grpHoriz.Name = "grpHoriz";
+            this.grpHoriz.Size = new System.Drawing.Size(390, 206);
+            this.grpHoriz.TabStop = false;
+            this.grpHoriz.Text = "Horizontal Hold";
+            //
+            // lblHorizInfo
+            //
+            this.lblHorizInfo.AutoSize = true;
+            this.lblHorizInfo.Location = new System.Drawing.Point(14, 22);
+            this.lblHorizInfo.MaximumSize = new System.Drawing.Size(360, 0);
+            this.lblHorizInfo.Name = "lblHorizInfo";
+            this.lblHorizInfo.Size = new System.Drawing.Size(300, 30);
+            this.lblHorizInfo.Text = "Nudges ~2m forward from wherever it's hovering and repeatedly recovers, sweeping one combined pitch/roll Kp toward the fastest response with no overshoot.";
+            //
+            // btnHorizGo
+            //
+            this.btnHorizGo.Location = new System.Drawing.Point(14, 60);
+            this.btnHorizGo.Name = "btnHorizGo";
+            this.btnHorizGo.Size = new System.Drawing.Size(130, 28);
+            this.btnHorizGo.TabIndex = 0;
+            this.btnHorizGo.Text = "▶ Run Test";
+            this.btnHorizGo.Click += new System.EventHandler(this.btnHorizGo_Click);
+            //
+            // btnHorizStop
+            //
+            this.btnHorizStop.Location = new System.Drawing.Point(150, 60);
+            this.btnHorizStop.Name = "btnHorizStop";
+            this.btnHorizStop.Size = new System.Drawing.Size(100, 28);
+            this.btnHorizStop.TabIndex = 1;
+            this.btnHorizStop.Text = "■ Stop";
+            this.btnHorizStop.Click += new System.EventHandler(this.btnHorizStop_Click);
+            //
+            // lblHorizStatus
+            //
+            this.lblHorizStatus.AutoSize = true;
+            this.lblHorizStatus.Location = new System.Drawing.Point(14, 96);
+            this.lblHorizStatus.MaximumSize = new System.Drawing.Size(360, 0);
+            this.lblHorizStatus.Name = "lblHorizStatus";
+            this.lblHorizStatus.Size = new System.Drawing.Size(160, 15);
+            this.lblHorizStatus.Text = "Ready.";
+            //
+            // lblHorizResult
+            //
+            this.lblHorizResult.Location = new System.Drawing.Point(14, 118);
+            this.lblHorizResult.Name = "lblHorizResult";
+            this.lblHorizResult.Size = new System.Drawing.Size(360, 50);
+            this.lblHorizResult.TabIndex = 2;
+            this.lblHorizResult.Text = "";
+            //
+            // btnHorizApply
+            //
+            this.btnHorizApply.Enabled = false;
+            this.btnHorizApply.Location = new System.Drawing.Point(14, 170);
+            this.btnHorizApply.Name = "btnHorizApply";
+            this.btnHorizApply.Size = new System.Drawing.Size(150, 26);
+            this.btnHorizApply.TabIndex = 3;
+            this.btnHorizApply.Text = "Apply gains";
+            this.btnHorizApply.Click += new System.EventHandler(this.btnHorizApply_Click);
+            //
+            // grpYaw
+            //
+            this.grpYaw.Controls.Add(this.lblYawInfo);
+            this.grpYaw.Controls.Add(this.btnYawGo);
+            this.grpYaw.Controls.Add(this.btnYawStop);
+            this.grpYaw.Controls.Add(this.lblYawStatus);
+            this.grpYaw.Controls.Add(this.lblYawResult);
+            this.grpYaw.Controls.Add(this.btnYawApply);
+            this.grpYaw.Location = new System.Drawing.Point(12, 726);
+            this.grpYaw.Name = "grpYaw";
+            this.grpYaw.Size = new System.Drawing.Size(390, 206);
+            this.grpYaw.TabStop = false;
+            this.grpYaw.Text = "Yaw Hold";
+            //
+            // lblYawInfo
+            //
+            this.lblYawInfo.AutoSize = true;
+            this.lblYawInfo.Location = new System.Drawing.Point(14, 22);
+            this.lblYawInfo.MaximumSize = new System.Drawing.Size(360, 0);
+            this.lblYawInfo.Name = "lblYawInfo";
+            this.lblYawInfo.Size = new System.Drawing.Size(300, 30);
+            this.lblYawInfo.Text = "Rotates a few degrees from the current heading and repeatedly recovers, sweeping Kp toward the fastest response with no overshoot. Lowest-risk of the three tests - no translation at all.";
+            //
+            // btnYawGo
+            //
+            this.btnYawGo.Location = new System.Drawing.Point(14, 60);
+            this.btnYawGo.Name = "btnYawGo";
+            this.btnYawGo.Size = new System.Drawing.Size(130, 28);
+            this.btnYawGo.TabIndex = 0;
+            this.btnYawGo.Text = "▶ Run Test";
+            this.btnYawGo.Click += new System.EventHandler(this.btnYawGo_Click);
+            //
+            // btnYawStop
+            //
+            this.btnYawStop.Location = new System.Drawing.Point(150, 60);
+            this.btnYawStop.Name = "btnYawStop";
+            this.btnYawStop.Size = new System.Drawing.Size(100, 28);
+            this.btnYawStop.TabIndex = 1;
+            this.btnYawStop.Text = "■ Stop";
+            this.btnYawStop.Click += new System.EventHandler(this.btnYawStop_Click);
+            //
+            // lblYawStatus
+            //
+            this.lblYawStatus.AutoSize = true;
+            this.lblYawStatus.Location = new System.Drawing.Point(14, 96);
+            this.lblYawStatus.MaximumSize = new System.Drawing.Size(360, 0);
+            this.lblYawStatus.Name = "lblYawStatus";
+            this.lblYawStatus.Size = new System.Drawing.Size(160, 15);
+            this.lblYawStatus.Text = "Ready.";
+            //
+            // lblYawResult
+            //
+            this.lblYawResult.Location = new System.Drawing.Point(14, 118);
+            this.lblYawResult.Name = "lblYawResult";
+            this.lblYawResult.Size = new System.Drawing.Size(360, 50);
+            this.lblYawResult.TabIndex = 2;
+            this.lblYawResult.Text = "";
+            //
+            // btnYawApply
+            //
+            this.btnYawApply.Enabled = false;
+            this.btnYawApply.Location = new System.Drawing.Point(14, 170);
+            this.btnYawApply.Name = "btnYawApply";
+            this.btnYawApply.Size = new System.Drawing.Size(150, 26);
+            this.btnYawApply.TabIndex = 3;
+            this.btnYawApply.Text = "Apply gains";
+            this.btnYawApply.Click += new System.EventHandler(this.btnYawApply_Click);
+            //
+            // flowMain
+            //
+            this.flowMain.AutoScroll = true;
+            this.flowMain.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.flowMain.FlowDirection = System.Windows.Forms.FlowDirection.TopDown;
+            this.flowMain.WrapContents = false;
+            this.flowMain.Padding = new System.Windows.Forms.Padding(12);
+            this.flowMain.Controls.Add(this.grpAlt);
+            this.flowMain.Controls.Add(this.grpTilt);
+            this.flowMain.Controls.Add(this.grpHoriz);
+            this.flowMain.Controls.Add(this.grpYaw);
+            this.flowMain.Name = "flowMain";
+            //
             // AutoTuneForm
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(414, 514);
-            this.Controls.Add(this.grpAlt);
-            this.Controls.Add(this.grpTilt);
+            this.ClientSize = new System.Drawing.Size(480, 460);
+            this.MinimumSize = new System.Drawing.Size(480, 300);
+            this.MaximumSize = new System.Drawing.Size(480, 0);
+            this.Controls.Add(this.flowMain);
             this.MinimizeBox = false;
             this.MaximizeBox = false;
-            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
+            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
             this.Name = "AutoTuneForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Auto-Tune";
@@ -233,6 +400,10 @@ namespace HS175D
             this.grpTilt.ResumeLayout(false);
             this.grpTilt.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numMaxTilt)).EndInit();
+            this.grpHoriz.ResumeLayout(false);
+            this.grpHoriz.PerformLayout();
+            this.grpYaw.ResumeLayout(false);
+            this.grpYaw.PerformLayout();
             this.ResumeLayout(false);
         }
 
@@ -254,5 +425,20 @@ namespace HS175D
         private System.Windows.Forms.Label lblTiltStatus;
         private System.Windows.Forms.Label lblTiltResult;
         private System.Windows.Forms.Button btnTiltApply;
+        private System.Windows.Forms.GroupBox grpHoriz;
+        private System.Windows.Forms.Label lblHorizInfo;
+        private System.Windows.Forms.Button btnHorizGo;
+        private System.Windows.Forms.Button btnHorizStop;
+        private System.Windows.Forms.Label lblHorizStatus;
+        private System.Windows.Forms.Label lblHorizResult;
+        private System.Windows.Forms.Button btnHorizApply;
+        private System.Windows.Forms.GroupBox grpYaw;
+        private System.Windows.Forms.Label lblYawInfo;
+        private System.Windows.Forms.Button btnYawGo;
+        private System.Windows.Forms.Button btnYawStop;
+        private System.Windows.Forms.Label lblYawStatus;
+        private System.Windows.Forms.Label lblYawResult;
+        private System.Windows.Forms.Button btnYawApply;
+        private System.Windows.Forms.FlowLayoutPanel flowMain;
     }
 }

@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>GMap.NET.Windows</PackageId>
+    <Product>GMap.NET.Windows</Product>
+    <AssemblyTitle>GMap.NET.Windows</AssemblyTitle>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+
+    <PackageReleaseNotes>
+Library migrated to .Net Core and published in new individual packages
+
+- GMap.NET.Core
+- GMap.NET.WinForms
+- GMap.NET.WinPresentation
+- GMap.NET.WinAvalonia
+
+History Release Notes
+https://github.com/judero01col/GMap.NET/blob/master/README.md#release-notes
+    </PackageReleaseNotes>
+
+    <TargetFramework>net10.0-windows7.0</TargetFramework>
+
+  </PropertyGroup>  
+  <ItemGroup>
+    <PackageReference Include="GMap.NET.WinForms" Version="$(PackageVersion)" />
+    <PackageReference Include="GMap.NET.WinPresentation" Version="$(PackageVersion)" />
+    <PackageReference Include="System.Data.SqlClient" Version="4.9.1" />
+    <PackageReference Include="System.Drawing.Common" Version="10.0.10" />
+    <None Include="reame.txt" Pack="true" PackagePath="lib\reame.txt" />
+  </ItemGroup>
+</Project>

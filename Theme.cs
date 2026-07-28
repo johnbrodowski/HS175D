@@ -250,7 +250,7 @@ namespace HS175D
         public const int CardHeaderH = 30;
 
         /// <summary>A flat card: accent title bar with a collapse chevron over a body panel.</summary>
-        public static Panel Card(string title, out Panel body, int width, int bodyHeight)
+        public static Panel Card(string title, out Panel body, int width, int bodyHeight, bool startCollapsed = false)
         {
             int w = width <= 0 ? 460 : width;
             var card = new Panel { BackColor = Bg1, Size = new Size(w, CardHeaderH + bodyHeight), Margin = new Padding(7) };
@@ -295,18 +295,69 @@ namespace HS175D
                 using var p = new Pen(Border);
                 e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1);
             };
+            if (startCollapsed) Toggle();
             return card;
         }
 
         /// <summary>Re-chrome a GroupBox as a card: its children move into the card body, positions kept,
         /// so every wired-up event handler survives — only the container changes.</summary>
-        public static Panel CardFromGroup(GroupBox g)
+        public static Panel CardFromGroup(GroupBox g, bool startCollapsed = false)
         {
-            var card = Card(g.Text, out var body, g.Width, g.Height);
+            var card = Card(g.Text, out var body, g.Width, g.Height, startCollapsed);
             var kids = new List<Control>();
             foreach (Control k in g.Controls) kids.Add(k);
             foreach (var k in kids) { var loc = k.Location; g.Controls.Remove(k); body.Controls.Add(k); k.Location = loc; }
             return card;
+        }
+
+        /// <summary>Collapsible Dock=Top toolbar strip for docked, width-elastic layouts (Card()/
+        /// CardFromGroup are for fixed-width dialogs instead - this stretches with its parent and its
+        /// button row wraps like a normal toolbar FlowLayoutPanel already does). Returns the button
+        /// row to add controls to; the header (click anywhere on it) and collapse are wired already.</summary>
+        public static FlowLayoutPanel ToolbarSection(string title, out FlowLayoutPanel body, bool startCollapsed = false)
+        {
+            var outer = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Bg1, Margin = new Padding(0)
+            };
+
+            var header = new Panel { Dock = DockStyle.Top, Height = CardHeaderH, BackColor = Bg2, Cursor = Cursors.Hand, Margin = new Padding(0) };
+            var lbl = new Label
+            {
+                Text = title, ForeColor = Accent, AutoSize = false, Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(11, 0, 0, 0),
+                Font = new Font("Segoe UI Semibold", 9.75F), BackColor = Color.Transparent, Cursor = Cursors.Hand
+            };
+            var chev = new Label
+            {
+                Text = "▾", ForeColor = Muted, AutoSize = false, Dock = DockStyle.Right, Width = 26,
+                TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.Transparent, Cursor = Cursors.Hand
+            };
+            header.Controls.Add(lbl);
+            header.Controls.Add(chev);
+
+            body = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Bg1, Padding = new Padding(8, 6, 8, 6), Margin = new Padding(0)
+            };
+            var b = body;
+
+            void Toggle()
+            {
+                b.Visible = !b.Visible;
+                chev.Text = b.Visible ? "▾" : "▸";
+            }
+            header.Click += (s, e) => Toggle();
+            lbl.Click += (s, e) => Toggle();
+            chev.Click += (s, e) => Toggle();
+
+            outer.Controls.Add(header);
+            outer.Controls.Add(b);
+            if (startCollapsed) Toggle();
+            return outer;
         }
 
         // ---- static card chrome (drawn over a flat Panel; no controls created/reparented) ----

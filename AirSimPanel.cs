@@ -427,6 +427,9 @@ namespace HS175D
         // crosshair's level-lock HUD.
         volatile float _droneX, _droneY, _droneAltM, _rollDeg, _pitchDeg;
         volatile float _droneVzMps;   // measured climb rate (+ = climbing) - see AltHoldSettleVzMps's own doc comment
+        volatile float _droneHorizSpeedMps;      // sqrt(Vx^2+Vy^2) - real measured ground speed, for the horizontal idle-hold's settle gate
+        volatile float _droneYawRateDegPerSec;   // approximated by differencing consecutive _yawDeg readings (TelemetryLoop has no raw angular-velocity field) - a settle-gate THRESHOLD input only, not a control feedback signal
+        float _lastYawSampleDeg; double _lastYawSampleSec = double.NaN;
         // Object/survey-point bearing triangulation (ObjectTriangulation.cs) - fed by DetectionLoop
         // (YOLO) and the Mark Point button, read live by TriangulationMapForm.
         readonly TriangulationStore _triangulation = new();
@@ -498,6 +501,65 @@ namespace HS175D
             return output;
         }
 
+        // Shared horizontal-position-hold outer-loop PIDs - two instances (each needs its own
+        // independent integral/derivative state) but always kept at the SAME Kp/Ki/Kd, since pitch and
+        // roll are already treated as fully symmetric everywhere else in this file (one shared
+        // _maxHorizSpeed, one shared _tiltAggressiveness/_decelAggressiveness pair for both axes).
+        readonly PidController _xPid = new(0.3, 0.0, 0.0);
+        readonly PidController _yPid = new(0.3, 0.0, 0.0);
+        double _lastPosPidTick;
+        float _lastHorizCorrection; double _lastHorizCorrectionSec;
+
+        // Converts a target world-frame (X,Y) into a body-frame (pitch, roll) -1..1 stick pair. Error is
+        // computed in world frame (matching how _droneX/_droneY are already stored) and normalised by
+        // _maxHorizSpeed exactly like AltitudeHoldThrottle normalises altitude error, then the resulting
+        // world-frame corrective velocity is rotated into body frame by the current yaw - the SAME
+        // rotation DriveOrbit/DriveLinePass already use to turn a world-frame intent into pitch/roll.
+        (float Pitch, float Roll) HorizontalHoldStick(double targetX, double targetY)
+        {
+            double now = _controlSw.Elapsed.TotalSeconds;
+            double dt = _lastPosPidTick > 0 ? Math.Min(now - _lastPosPidTick, 0.2) : 0.05;
+            _lastPosPidTick = now;
+
+            double normErrX = (targetX - _droneX) / Math.Max(0.5f, _maxHorizSpeed);
+            double normErrY = (targetY - _droneY) / Math.Max(0.5f, _maxHorizSpeed);
+            double vWorldX = _xPid.Update(normErrX, _droneX, dt);
+            double vWorldY = _yPid.Update(normErrY, _droneY, dt);
+
+            double yawRad = _yawDeg * Math.PI / 180.0;
+            double fwd = vWorldX * Math.Cos(yawRad) + vWorldY * Math.Sin(yawRad);
+            double right = -vWorldX * Math.Sin(yawRad) + vWorldY * Math.Cos(yawRad);
+            float pitch = (float)Math.Clamp(fwd, -1.0, 1.0);
+            float roll = (float)Math.Clamp(right, -1.0, 1.0);
+            _lastHorizCorrection = Math.Max(Math.Abs(pitch), Math.Abs(roll));
+            _lastHorizCorrectionSec = now;
+            return (pitch, roll);
+        }
+
+        // Shared yaw/heading-hold outer-loop PID.
+        readonly PidController _yawPid = new(2.0, 0.0, 0.0);
+        double _lastYawPidTick;
+        float _lastYawCorrection; double _lastYawCorrectionSec;
+
+        // Converts a target heading into a -1..1 yaw-rate stick fraction via _yawPid, using the same
+        // wraparound-aware heading error DriveOrbit's own yaw-to-centre tracking already uses
+        // (NormalizeDeg). Deliberately passes the normalised ERROR, not raw _yawDeg, as the PID's
+        // derivative "measurement" - heading wraps at +/-180, which would otherwise produce a huge
+        // spurious derivative spike crossing the wrap boundary for what's physically a tiny rotation;
+        // the normalised error is already wraparound-safe and, with the hold's target fixed while
+        // engaged, carries the same rate-of-change information.
+        float YawHoldRate(double targetHeadingDeg)
+        {
+            double now = _controlSw.Elapsed.TotalSeconds;
+            double dt = _lastYawPidTick > 0 ? Math.Min(now - _lastYawPidTick, 0.2) : 0.05;
+            _lastYawPidTick = now;
+            double normErr = NormalizeDeg(targetHeadingDeg - _yawDeg) / Math.Max(1f, _maxYawRateDeg);
+            float output = (float)_yawPid.Update(normErr, normErr, dt);
+            _lastYawCorrection = output;
+            _lastYawCorrectionSec = now;
+            return output;
+        }
+
         // Idle-hold: once the throttle stick is released during ORDINARY manual flight (not an
         // autopilot loop - those already drive AltitudeHoldThrottle themselves with their own target)
         // AND the drone has actually stopped ascending/descending - not just the stick reaching centre,
@@ -512,6 +574,16 @@ namespace HS175D
         const float AltHoldSettleVzMps = 0.15f;   // real climb/descent rate under this = "actually stopped"
         bool _altHoldActive;
         float _altHoldTargetM;
+
+        // Same idle-hold pattern as altitude, for horizontal position and yaw/heading - see
+        // ControlLoop's own comment at each engagement site for why every one of these gates on the
+        // REAL measured rate settling, not just the stick reaching centre.
+        const float PosHoldSettleSpeedMps = 0.15f;
+        const float YawHoldSettleDegPerSec = 3f;
+        bool _posHoldActive;
+        float _posHoldTargetX, _posHoldTargetY;
+        bool _yawHoldActive;
+        float _yawHoldTargetDeg;
 
         // --- Reproducible straight-line test pass (🏁 Line Pass) -----------------------------------
         // Same shape as Orbit Scan (DriveOrbit) - constant-speed autopilot writing _pitch/_roll/_yaw/
@@ -655,12 +727,12 @@ namespace HS175D
         readonly Label _dotSticks = Theme.Lbl("● Sticks", 0, 0, Theme.Danger);
         readonly Label _dotGamepad = Theme.Lbl("● Gamepad", 0, 0, Theme.Danger);
 
-        readonly Button _btnApiControl = Theme.Btn("Enable API Control", 0, 0, 150);
-        readonly Button _btnArm = Theme.Btn("Arm", 0, 0, 96);
-        readonly Button _btnTakeoff = Theme.Btn("Takeoff", 0, 0, 96);
-        readonly Button _btnLand = Theme.Btn("Land", 0, 0, 96);
-        readonly Button _btnHover = Theme.Btn("Hover", 0, 0, 96);
-        readonly Button _btnSticksLive = Theme.Btn("Sticks: OFF", 0, 0, 130);
+        readonly Button _btnApiControl = Theme.Btn("Enable API Control", 0, 0, 130, 24);
+        readonly Button _btnArm = Theme.Btn("Arm", 0, 0, 76, 24);
+        readonly Button _btnTakeoff = Theme.Btn("Takeoff", 0, 0, 76, 24);
+        readonly Button _btnLand = Theme.Btn("Land", 0, 0, 70, 24);
+        readonly Button _btnHover = Theme.Btn("Hover", 0, 0, 70, 24);
+        readonly Button _btnSticksLive = Theme.Btn("Sticks: OFF", 0, 0, 108, 24);
 
         // Zoom mode's built-in stretch is low quality (visibly blocky scaling a 854x480 capture up
         // to fill a much bigger panel) - VideoLoop does its own high-quality letterboxed resize
@@ -682,13 +754,13 @@ namespace HS175D
         // captured frame BEFORE VideoLoop's display-size scaling, so detection accuracy doesn't
         // degrade when the "Video display size" slider is turned down; DetectionLoop runs on its
         // own cadence (inference takes real time) rather than every VideoLoop tick.
-        readonly Button _btnDetect = Theme.Btn("🎯 Detect: OFF", 0, 0, 130);
+        readonly Button _btnDetect = Theme.Btn("🎯 Detect: OFF", 0, 0, 112, 24);
         bool _detectEnabled;
         // Triangulation map + manual survey trigger (ObjectTriangulation.cs / TriangulationMapForm.cs).
-        readonly Button _btnMap = Theme.Btn("🗺 Map", 0, 0, 90);
-        readonly Button _btn3D = Theme.Btn("🧊 3D View", 0, 0, 100);
-        readonly Button _btnWaypoints = Theme.Btn("📌 Waypoints", 0, 0, 120);
-        readonly Button _btnMarkPoint = Theme.Btn("📍 Mark Point", 0, 0, 130);
+        readonly Button _btnMap = Theme.Btn("🗺 Map", 0, 0, 70, 24);
+        readonly Button _btn3D = Theme.Btn("🧊 3D View", 0, 0, 85, 24);
+        readonly Button _btnWaypoints = Theme.Btn("📌 Waypoints", 0, 0, 100, 24);
+        readonly Button _btnMarkPoint = Theme.Btn("📍 Mark Point", 0, 0, 108, 24);
         readonly Label _lblSurvey = Theme.Lbl("", 0, 0, Theme.Muted);
         // Vision point cloud (PointCloudModel.cs / PointCloudForm.cs): _btnCloud toggles generation,
         // _btnCloudView opens the orbit viewer. Fed by DetectionLoop below.
@@ -889,6 +961,23 @@ namespace HS175D
         readonly Panel _altCorrectionLight = new() { Size = new Size(14, 14), BackColor = Color.DimGray, BorderStyle = BorderStyle.FixedSingle };
         float _lastAltCorrection;       // most recent AltitudeHoldThrottle output, signed (+ = climb correction)
         double _lastAltCorrectionSec;   // _controlSw timestamp of that reading, so a stale value fades back to grey
+        // Same convention, one per remaining axis - see HorizontalHoldStick/YawHoldRate's own doc
+        // comments for what feeds _lastHorizCorrection/_lastYawCorrection.
+        readonly Panel _horizCorrectionLight = new() { Size = new Size(14, 14), BackColor = Color.DimGray, BorderStyle = BorderStyle.FixedSingle };
+        readonly Panel _yawCorrectionLight = new() { Size = new Size(14, 14), BackColor = Color.DimGray, BorderStyle = BorderStyle.FixedSingle };
+
+        // Stacked to the right of the telemetry block rather than inside its top-right corner - the
+        // block's width varies a lot (theme font/size, GPS digit count, longer state text, etc.), so
+        // a fixed offset from its Left edge used to land the lights on top of the text itself once the
+        // font was big enough. Right/Top track the label's real AutoSize bounds instead, so this can't
+        // overlap any of its lines regardless of content or font.
+        void RepositionCorrectionLights()
+        {
+            _altCorrectionLight.Location = new Point(_telemetry.Right + 8, _telemetry.Top + 2);
+            _horizCorrectionLight.Location = new Point(_telemetry.Right + 8, _telemetry.Top + 20);
+            _yawCorrectionLight.Location = new Point(_telemetry.Right + 8, _telemetry.Top + 38);
+        }
+
         readonly Button _btnToggleControls = Theme.Btn("▲ Hide Controls", 0, 0, 130);
 
         // Stick position/spacing/opacity, tablet-adjustable (mirrors DronePage.xaml.cs's
@@ -1081,7 +1170,13 @@ namespace HS175D
                 lblHost, _host, lblPort, _port, _btnConnect, _status, _dotConnected, _dotArmed, _dotSticks, _dotGamepad
             });
 
-            var toolbar = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg1 };
+            // Plain wrapping row, no collapsible header - these are core flight controls, always on screen.
+            var toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true, FlowDirection = FlowDirection.LeftToRight,
+                BackColor = Theme.Bg1, Padding = new Padding(8, 6, 8, 6)
+            };
             _btnApiControl.Location = new Point(8, 6);
             _btnArm.Location = new Point(166, 6);
             _btnTakeoff.Location = new Point(270, 6);
@@ -1106,18 +1201,11 @@ namespace HS175D
             _tip.SetToolTip(_btnWaypoints, "Opens the waypoint list - reorder or remove points you've marked, or re-fly to one. Add a point by right-clicking outside the sticks while the bottom camera is selected; the drone creeps toward it until the magenta ring settles inside the crosshair.");
             toolbar.Controls.AddRange(new Control[] { _btnApiControl, _btnArm, _btnTakeoff, _btnLand, _btnHover, _btnSticksLive, _btnDetect, _btnMap, _btn3D, _btnMarkPoint, _btnWaypoints, _lblSurvey });
 
-            // Second toolbar row - the first one was already full-width; the point-cloud controls get
-            // their own row. FlowLayoutPanel (not a plain Panel with hand-picked Point() coordinates,
-            // which is what this used to be) so each button auto-sizes to its own text - no more wasted
-            // gaps from a guessed-too-wide fixed width - and, critically, WRAPS onto a second line
-            // instead of running off the right edge once enough buttons accumulate (which is exactly
-            // what started happening as this row grew over the session).
-            var toolbar2 = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                WrapContents = true, FlowDirection = FlowDirection.LeftToRight,
-                BackColor = Theme.Bg1, Padding = new Padding(8, 6, 8, 6)
-            };
+            // Second toolbar row - collapsed by default (starts out of the way; these are the less-
+            // frequently-used mapping/scene tools, not the core flight controls) with its own header
+            // to expand it. Its button row is still the same wrapping FlowLayoutPanel as before, so
+            // it still wraps onto more lines rather than running off the right edge as it grows.
+            var toolbar2 = Theme.ToolbarSection("Mapping & Scene Tools", out var toolsBody, startCollapsed: false);
             foreach (var b in new[] { _btnCloud, _btnCloudView, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune })
                 b.AutoSize = true;
             var lblSegModel = Theme.Lbl("Seg model", 0, 0);
@@ -1155,7 +1243,7 @@ namespace HS175D
             _btnLinePass.Click += (s, e) => StartLinePass();
             _tip.SetToolTip(_btnAutoTune, "Opens Auto-Tune: measures altitude-hold and tilt-response gains from a real controlled flight test instead of hand-guessing them. Single-pass characterization - reviews results before applying, never auto-applies.");
             _btnAutoTune.Click += (s, e) => { var w = EnsureAutoTuneForm(); w.Show(); w.BringToFront(); };
-            toolbar2.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune });
+            toolsBody.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
@@ -1658,8 +1746,12 @@ namespace HS175D
             videoArea.Controls.Add(_video);
             videoArea.Controls.Add(_telemetry);
             videoArea.Controls.Add(_altCorrectionLight);
+            videoArea.Controls.Add(_horizCorrectionLight);
+            videoArea.Controls.Add(_yawCorrectionLight);
             videoArea.Controls.Add(_detectLog);
             _tip.SetToolTip(_altCorrectionLight, "Lights up while the altitude-hold PID is actively correcting: green = adding climb, orange = adding descent, grey = no correction needed right now.");
+            _tip.SetToolTip(_horizCorrectionLight, "Lights up while the horizontal-position hold is actively correcting drift. Grey = no correction needed right now.");
+            _tip.SetToolTip(_yawCorrectionLight, "Lights up while the heading hold is actively correcting drift. Grey = no correction needed right now.");
             // WinForms z-order is the opposite of what Add-order suggests: Controls[0] is the
             // FRONT-most (topmost) control, and later Adds land further back - so _video, added
             // first, was actually painting IN FRONT of the overlay the whole time, hiding it
@@ -1741,7 +1833,7 @@ namespace HS175D
                 _stickLeft.Center = new Point(_stickSideMargin + half, videoArea.ClientSize.Height - _stickBottomMargin - half);
                 _stickRight.Center = new Point(videoArea.ClientSize.Width - _stickSideMargin - half, videoArea.ClientSize.Height - _stickBottomMargin - half);
                 _telemetry.Location = new Point(12, 12);
-                _altCorrectionLight.Location = new Point(_telemetry.Left + 210, _telemetry.Top + 2);
+                RepositionCorrectionLights();
                 _detectLog.Location = new Point(12, videoArea.ClientSize.Height - _detectLog.Height - 10);
                 RecomposeVideo();
             }
@@ -1882,6 +1974,8 @@ namespace HS175D
             _ = Task.Run(() => OrbitLoop(_lifetimeCts.Token));
             _ = Task.Run(() => LinePassLoop(_lifetimeCts.Token));
             _ = Task.Run(() => AltitudeTuneLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => HorizontalTuneLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => YawTuneLoop(_lifetimeCts.Token));
             _ = Task.Run(() => TiltTuneLoop(_lifetimeCts.Token));
             Disposed += (s, e) =>
             {
@@ -2619,9 +2713,38 @@ namespace HS175D
                         float rIn = direct ? _roll : Expo(_roll);
                         float tIn = direct ? _throttle : Expo(_throttle);
                         float yIn = direct ? _yaw : Expo(_yaw);
-                        float targetVx = Math.Clamp(pIn + _pitchTrim, -1f, 1f) * _maxHorizSpeed;
-                        float targetVy = Math.Clamp(rIn + _rollTrim, -1f, 1f) * _maxHorizSpeed;
-                        float targetYawRate = yIn * _maxYawRateDeg;
+                        // Idle horizontal-position hold - same "wait for the real stop, not just the
+                        // stick" pattern as the altitude hold below, gated on measured ground speed
+                        // (not our own commanded _curVx/_curVy, which eases toward zero on its own
+                        // schedule and would say "stopped" well before the airframe actually has).
+                        float targetVx, targetVy;
+                        if (!direct && Math.Abs(_pitch) < AltHoldStickDeadzone && Math.Abs(_roll) < AltHoldStickDeadzone && _droneHorizSpeedMps < PosHoldSettleSpeedMps)
+                        {
+                            if (!_posHoldActive) { _posHoldActive = true; _posHoldTargetX = _droneX; _posHoldTargetY = _droneY; }
+                            var (holdPitch, holdRoll) = HorizontalHoldStick(_posHoldTargetX, _posHoldTargetY);
+                            targetVx = holdPitch * _maxHorizSpeed;
+                            targetVy = holdRoll * _maxHorizSpeed;
+                        }
+                        else
+                        {
+                            _posHoldActive = false;
+                            targetVx = Math.Clamp(pIn + _pitchTrim, -1f, 1f) * _maxHorizSpeed;
+                            targetVy = Math.Clamp(rIn + _rollTrim, -1f, 1f) * _maxHorizSpeed;
+                        }
+
+                        // Idle yaw/heading hold - same pattern, gated on the differenced (wraparound-
+                        // safe) measured yaw rate rather than the stick or our own commanded _curYawRate.
+                        float targetYawRate;
+                        if (!direct && Math.Abs(_yaw) < AltHoldStickDeadzone && Math.Abs(_droneYawRateDegPerSec) < YawHoldSettleDegPerSec)
+                        {
+                            if (!_yawHoldActive) { _yawHoldActive = true; _yawHoldTargetDeg = _yawDeg; }
+                            targetYawRate = YawHoldRate(_yawHoldTargetDeg) * _maxYawRateDeg;
+                        }
+                        else
+                        {
+                            _yawHoldActive = false;
+                            targetYawRate = yIn * _maxYawRateDeg;
+                        }
 
                         // Idle altitude hold - see AltHoldStickDeadzone/AltHoldSettleVzMps's own doc
                         // comment. Only during plain manual flight: an autopilot loop (direct=true)
@@ -2669,11 +2792,13 @@ namespace HS175D
                     {
                         // Sticks are off/disarmed/disconnected - reset so re-engaging doesn't ramp
                         // FROM whatever stale velocity was last commanded, and so dt doesn't include
-                        // this idle gap next time the branch above runs. Also drop the idle altitude
-                        // hold so re-engaging recaptures wherever the drone actually is then, not a
-                        // target from before this gap.
+                        // this idle gap next time the branch above runs. Also drop every idle hold so
+                        // re-engaging recaptures wherever the drone actually is then, not a target from
+                        // before this gap.
                         _curVx = _curVy = _curVz = _curYawRate = 0;
                         _altHoldActive = false;
+                        _posHoldActive = false;
+                        _yawHoldActive = false;
                         _lastControlTick = _controlSw.Elapsed.TotalSeconds;
                     }
                     await Task.Delay(5, ct);
@@ -3256,6 +3381,509 @@ namespace HS175D
             _altitudePid.Reset();
         }
 
+        // --- Horizontal-position auto-tune (🎯 Auto-Tune > Horizontal Hold) ------------------------
+        // Same iterative displace-and-recover shape as the altitude tune - see that section's own doc
+        // comment for the full rationale, only differences noted here. No "climb to a test altitude"
+        // phase is needed (there's no equivalent "test altitude" input - the recovery TARGET is simply
+        // wherever the drone is standing when you hit Go, exactly like a position hold conceptually
+        // should be). The open-loop step is a fixed body-forward pitch nudge, captured as a WORLD-frame
+        // unit direction once at search start and reused for every iteration (same "measure once, reuse"
+        // treatment as the altitude tune's dead time). Altitude is held steady throughout via the
+        // already-tuned _altitudePid, so vertical drift can't confound the horizontal measurement.
+        enum HorizTunePhase { Idle, Settling, Stepping, Recovering }
+        volatile HorizTunePhase _horizTunePhase = HorizTunePhase.Idle;
+        const float HorizStepPitch = 0.3f;          // fixed open-loop body-forward pitch step
+        const float HorizStepDurationSec = 2.0f;    // short - ~2m at a modest speed, per the approved test range
+        const float HorizSettleBandM = 0.4f;        // distance-to-target under this = "stable enough to trust"
+        const float HorizSettleDurationSec = 2.0f;
+        const float HorizCorridorM = 8f;            // abort radius - the approved test range
+        const float HorizMaxDurationSec = 45f;      // per-iteration cap
+        const float HorizMaxTotalDurationSec = 300f;// cap across the whole search
+        const int HorizMaxIterations = 6;
+        const float HorizOvershootToleranceM = 0.5f;
+        const float HorizSlowSettleSec = 6.0f;
+        double _horizPhaseStartSec, _horizSettleStartSec = double.NaN, _horizIterationStartSec, _horizOverallStartSec;
+        float _horizTargetX, _horizTargetY;         // fixed recovery target - captured once at search start
+        float _horizDirX, _horizDirY;               // world-frame unit step direction - captured once at search start
+        float _horizHoldAltM;                       // altitude held steady throughout, via _altitudePid
+        float _horizBaselineX, _horizBaselineY;     // position at the instant each iteration's step begins
+        readonly List<(double T, float AlongM)> _horizStepSamples = new();
+        float _horizRecoveryPeakErr, _horizRecoveryPeakOvershoot;
+        int _horizIteration;
+        double _horizDeadTimeSec;
+        float _horizOriginalKp, _horizOriginalKi, _horizOriginalKd;
+        float _horizBestKp; double _horizBestSettleSec = double.MaxValue;
+        Action<string>? _onHorizTuneDone;
+        readonly record struct HorizTuneResult(double Kp, double Ki, double Kd, double VelocityGain, double DeadTimeSec, string Note);
+        HorizTuneResult? _horizTuneResult;
+
+        void StartHorizontalTune()
+        {
+            if (!_client.Connected) { _lblSurvey.Text = "Auto-Tune: no telemetry yet"; return; }
+            if (!_armed || !_sticksLive) { _lblSurvey.Text = "Auto-Tune: Arm + turn Sticks: ON first"; return; }
+            if (_droneAltM < 0.5f) { _lblSurvey.Text = "Auto-Tune: take off first (need some altitude)"; return; }
+            if (_horizTunePhase != HorizTunePhase.Idle) { StopHorizontalTune("Horizontal tune aborted"); return; }
+
+            _horizStepSamples.Clear();
+            _horizTuneResult = null;
+            _horizSettleStartSec = double.NaN;
+            _horizIteration = 0;
+            _horizBestSettleSec = double.MaxValue;
+            _horizTargetX = _droneX; _horizTargetY = _droneY;
+            _horizHoldAltM = _droneAltM;
+            double yawRad = _yawDeg * Math.PI / 180.0;
+            _horizDirX = (float)Math.Cos(yawRad); _horizDirY = (float)Math.Sin(yawRad);
+            _horizOriginalKp = (float)_xPid.Kp; _horizOriginalKi = (float)_xPid.Ki; _horizOriginalKd = (float)_xPid.Kd;
+            _horizOverallStartSec = _horizIterationStartSec = _controlSw.Elapsed.TotalSeconds;
+            _aligning = false;
+            _autopilotDirect = true;
+            _horizTunePhase = HorizTunePhase.Settling;
+            _lblSurvey.Text = "Auto-Tune: confirming horizontal stability...";
+        }
+
+        void StopHorizontalTune(string why)
+        {
+            _horizTunePhase = HorizTunePhase.Idle;
+            _autopilotDirect = false;
+            _pitch = 0f; _roll = 0f; _yaw = 0f; _throttle = 0f;
+            UiInvoke(() => _lblSurvey.Text = why);
+            var done = _onHorizTuneDone; _onHorizTuneDone = null;
+            done?.Invoke(why);
+        }
+
+        async Task HorizontalTuneLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (_horizTunePhase != HorizTunePhase.Idle && _client.Connected && _armed && _sticksLive)
+                    {
+                        if (_stickLeft.Dragging || _stickRight.Dragging) StopHorizontalTune("Horizontal tune aborted (manual stick input)");
+                        else DriveHorizontalTune();
+                    }
+                    await Task.Delay(50, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        void DriveHorizontalTune()
+        {
+            double now = _controlSw.Elapsed.TotalSeconds;
+            _yaw = 0f;                                    // pure translation test - no turning
+            _throttle = AltitudeHoldThrottle(_horizHoldAltM);   // hold altitude steady throughout
+
+            double distFromTarget = Math.Sqrt(Math.Pow(_droneX - _horizTargetX, 2) + Math.Pow(_droneY - _horizTargetY, 2));
+            if (now - _horizIterationStartSec > HorizMaxDurationSec) { StopHorizontalTune($"Auto-Tune: iteration {_horizIteration + 1} timed out - aborted to hover."); return; }
+            if (now - _horizOverallStartSec > HorizMaxTotalDurationSec) { FinishHorizSearch("Auto-Tune: overall time cap reached"); return; }
+            if (distFromTarget > HorizCorridorM) { StopHorizontalTune("Auto-Tune: horizontal corridor breached - aborted to hover."); return; }
+
+            switch (_horizTunePhase)
+            {
+                case HorizTunePhase.Settling:
+                {
+                    var (hp, hr) = HorizontalHoldStick(_horizTargetX, _horizTargetY);
+                    _pitch = hp; _roll = hr;
+                    if (distFromTarget >= HorizSettleBandM) _horizSettleStartSec = double.NaN;
+                    else if (double.IsNaN(_horizSettleStartSec)) _horizSettleStartSec = now;
+                    else if (now - _horizSettleStartSec >= HorizSettleDurationSec)
+                    {
+                        _horizBaselineX = _droneX; _horizBaselineY = _droneY;
+                        _horizPhaseStartSec = now;
+                        _horizStepSamples.Clear();
+                        _horizTunePhase = HorizTunePhase.Stepping;
+                        UiInvoke(() => _lblSurvey.Text = $"Auto-Tune: iteration {_horizIteration + 1} - stable, applying step...");
+                    }
+                    break;
+                }
+
+                case HorizTunePhase.Stepping:
+                {
+                    _pitch = HorizStepPitch; _roll = 0f;   // OPEN LOOP body-forward nudge, not the live PID
+                    float along = (_droneX - _horizBaselineX) * _horizDirX + (_droneY - _horizBaselineY) * _horizDirY;
+                    _horizStepSamples.Add((now - _horizPhaseStartSec, along));
+                    if (now - _horizPhaseStartSec >= HorizStepDurationSec)
+                    {
+                        if (_horizIteration == 0) SeedHorizGains();
+                        _horizPhaseStartSec = now;
+                        _horizRecoveryPeakErr = 0f; _horizRecoveryPeakOvershoot = 0f;
+                        _horizTunePhase = HorizTunePhase.Recovering;
+                        UiInvoke(() => _lblSurvey.Text = $"Auto-Tune: iteration {_horizIteration + 1} - recovering with Kp={_xPid.Kp:F3}...");
+                    }
+                    break;
+                }
+
+                case HorizTunePhase.Recovering:
+                {
+                    var (hp, hr) = HorizontalHoldStick(_horizTargetX, _horizTargetY);
+                    _pitch = hp; _roll = hr;
+                    float err = (float)distFromTarget;
+                    // Overshoot: displacement PAST the target in the direction opposite the original
+                    // step - i.e. it flew back through the target and out the other side.
+                    float alongFromTarget = (_droneX - _horizTargetX) * _horizDirX + (_droneY - _horizTargetY) * _horizDirY;
+                    float overshoot = Math.Max(0f, -alongFromTarget);
+                    if (overshoot > _horizRecoveryPeakOvershoot) _horizRecoveryPeakOvershoot = overshoot;
+
+                    if (err > _horizRecoveryPeakErr) _horizRecoveryPeakErr = err;
+                    else if (err > _horizRecoveryPeakErr * 1.5f + 0.2f) { StopHorizontalTune($"Auto-Tune: iteration {_horizIteration + 1} diverged (Kp={_xPid.Kp:F3} too aggressive) - aborted to hover."); return; }
+
+                    if (err < HorizSettleBandM && now - _horizPhaseStartSec > HorizSettleDurationSec)
+                        FinishHorizIteration(now - _horizPhaseStartSec);
+                    break;
+                }
+            }
+        }
+
+        // Same measurement shape as SeedInitialGains, along the captured step direction instead of
+        // vertically - see that method's own doc comment for why the integrating-process model applies
+        // here too (a commanded velocity, not raw thrust or a self-regulating position).
+        void SeedHorizGains()
+        {
+            try
+            {
+                string path = Path.Combine(AppContext.BaseDirectory, $"pid_tune_horiz_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+                var sb = new System.Text.StringBuilder("SecondsSinceStep,AlongM\n");
+                foreach (var (t, along) in _horizStepSamples) sb.Append(t.ToString("F2")).Append(',').Append(along.ToString("F3")).Append('\n');
+                File.WriteAllText(path, sb.ToString());
+            }
+            catch { }
+
+            const float DeadBandM = 0.15f;
+            double deadTimeSec = HorizStepDurationSec;
+            foreach (var (t, along) in _horizStepSamples)
+                if (Math.Abs(along) >= DeadBandM) { deadTimeSec = t; break; }
+
+            var linear = _horizStepSamples.Where(s => s.T >= deadTimeSec).ToList();
+            double velocityGain;
+            if (linear.Count >= 2)
+            {
+                var first = linear[0]; var last = linear[^1];
+                double dtSec = last.T - first.T;
+                double rate = dtSec > 0.1 ? (last.AlongM - first.AlongM) / dtSec : 0.0;
+                velocityGain = HorizStepPitch != 0 ? rate / HorizStepPitch : 0.0;
+            }
+            else velocityGain = 0.1;
+
+            _horizDeadTimeSec = deadTimeSec;
+            var (kp, ki, kd) = PidController.TuneFromIntegratingStepResponse(Math.Max(Math.Abs(velocityGain), 0.02), deadTimeSec);
+            _xPid.Kp = kp; _xPid.Ki = ki; _xPid.Kd = kd; _xPid.Reset();
+            _yPid.Kp = kp; _yPid.Ki = ki; _yPid.Kd = kd; _yPid.Reset();
+        }
+
+        // Applies a new candidate Kp to BOTH _xPid and _yPid together (one combined horizontal PID -
+        // see this section's own doc comment), deriving Ki/Kd the same way SetCandidateKp does.
+        void SetHorizCandidateKp(double kp)
+        {
+            double l = Math.Max(_horizDeadTimeSec, 0.1);
+            double ki = kp / (6.0 * l), kd = kp * l * 0.25;
+            _xPid.Kp = kp; _xPid.Ki = ki; _xPid.Kd = kd; _xPid.Reset();
+            _yPid.Kp = kp; _yPid.Ki = ki; _yPid.Kd = kd; _yPid.Reset();
+        }
+
+        // Same decision rule as FinishIteration - see its own doc comment.
+        void FinishHorizIteration(double settleSec)
+        {
+            double now = _controlSw.Elapsed.TotalSeconds;
+            float overshoot = _horizRecoveryPeakOvershoot;
+            double currentKp = _xPid.Kp;
+            bool acceptable = overshoot <= HorizOvershootToleranceM;
+
+            if (acceptable && settleSec < _horizBestSettleSec) { _horizBestSettleSec = settleSec; _horizBestKp = (float)currentKp; }
+
+            _horizIteration++;
+            bool searchDone = _horizIteration >= HorizMaxIterations;
+            string verdict;
+            if (!acceptable)
+            {
+                double newKp = currentKp * 0.7;
+                verdict = $"Iteration {_horizIteration}: overshot {overshoot:F2}m - backing off to Kp={newKp:F3}.";
+                SetHorizCandidateKp(newKp);
+            }
+            else if (settleSec > HorizSlowSettleSec)
+            {
+                double newKp = currentKp * 1.3;
+                verdict = $"Iteration {_horizIteration}: settled in {settleSec:F1}s with no overshoot - trying more aggressive Kp={newKp:F3}.";
+                SetHorizCandidateKp(newKp);
+            }
+            else
+            {
+                searchDone = true;
+                verdict = $"Iteration {_horizIteration}: settled in {settleSec:F1}s with no overshoot - converged.";
+            }
+
+            if (searchDone) { FinishHorizSearch(verdict); return; }
+
+            _horizIterationStartSec = now;
+            _horizSettleStartSec = double.NaN;
+            _horizTunePhase = HorizTunePhase.Settling;
+            UiInvoke(() => _lblSurvey.Text = verdict);
+        }
+
+        // Same restore-and-report shape as FinishSearch.
+        void FinishHorizSearch(string reason)
+        {
+            float bestKp = _horizBestSettleSec < double.MaxValue ? _horizBestKp : (float)_xPid.Kp;
+            double l = Math.Max(_horizDeadTimeSec, 0.1);
+            string note = _horizBestSettleSec < double.MaxValue
+                ? $"Best of {_horizIteration} iteration(s): settled in {_horizBestSettleSec:F1}s with no overshoot."
+                : "No iteration avoided overshoot within the tolerance - this is the least-aggressive candidate tried, not a confirmed-good one.";
+            _horizTuneResult = new HorizTuneResult(bestKp, bestKp / (6.0 * l), bestKp * l * 0.25, 0, _horizDeadTimeSec, note);
+
+            _xPid.Kp = _horizOriginalKp; _xPid.Ki = _horizOriginalKi; _xPid.Kd = _horizOriginalKd; _xPid.Reset();
+            _yPid.Kp = _horizOriginalKp; _yPid.Ki = _horizOriginalKi; _yPid.Kd = _horizOriginalKd; _yPid.Reset();
+            StopHorizontalTune($"{reason} - best Kp={bestKp:F3} after {_horizIteration} iteration(s) (see result panel).");
+        }
+
+        void ApplyHorizTuneResult()
+        {
+            if (_horizTuneResult is not { } r) return;
+            _xPid.Kp = r.Kp; _xPid.Ki = r.Ki; _xPid.Kd = r.Kd; _xPid.Reset();
+            _yPid.Kp = r.Kp; _yPid.Ki = r.Ki; _yPid.Kd = r.Kd; _yPid.Reset();
+        }
+
+        // --- Yaw/heading auto-tune (🎯 Auto-Tune > Yaw Hold) ---------------------------------------
+        // Same iterative displace-and-recover shape as the altitude/horizontal tunes - see the altitude
+        // section's own doc comment for the full rationale. Lowest physical risk of the three axes: the
+        // open-loop step is a fixed yaw-rate nudge (rotate a few degrees in place), no translation at
+        // all. Altitude is held steady throughout via the already-tuned _altitudePid, same as the
+        // horizontal tune does, so vertical drift can't confound the heading measurement.
+        enum YawTunePhase { Idle, Settling, Stepping, Recovering }
+        volatile YawTunePhase _yawTunePhase = YawTunePhase.Idle;
+        const float YawStepRate = 0.3f;              // fixed open-loop yaw-rate step
+        const float YawStepDurationSec = 1.5f;       // short - just a few degrees of rotation
+        const float YawSettleBandDeg = 3f;           // heading error under this = "stable enough to trust"
+        const float YawSettleDurationSec = 2.0f;
+        const float YawCorridorDeg = 45f;            // abort if heading strays this far from target
+        const float YawMaxDurationSec = 30f;         // per-iteration cap
+        const float YawMaxTotalDurationSec = 240f;   // cap across the whole search
+        const int YawMaxIterations = 6;
+        const float YawOvershootToleranceDeg = 3f;
+        const float YawSlowSettleSec = 5.0f;
+        double _yawPhaseStartSec, _yawSettleStartSec = double.NaN, _yawIterationStartSec, _yawOverallStartSec;
+        float _yawTargetDeg;                         // fixed recovery heading - captured once at search start
+        float _yawTestHoldAltM;                      // altitude held steady throughout, via _altitudePid
+        float _yawBaselineDeg;                       // heading at the instant each iteration's step begins
+        readonly List<(double T, float DeltaDeg)> _yawStepSamples = new();
+        float _yawRecoveryPeakErr, _yawRecoveryPeakOvershoot;
+        int _yawIteration;
+        double _yawDeadTimeSec;
+        float _yawOriginalKp, _yawOriginalKi, _yawOriginalKd;
+        float _yawBestKp; double _yawBestSettleSec = double.MaxValue;
+        Action<string>? _onYawTuneDone;
+        readonly record struct YawTuneResult(double Kp, double Ki, double Kd, double VelocityGain, double DeadTimeSec, string Note);
+        YawTuneResult? _yawTuneResult;
+
+        void StartYawTune()
+        {
+            if (!_client.Connected) { _lblSurvey.Text = "Auto-Tune: no telemetry yet"; return; }
+            if (!_armed || !_sticksLive) { _lblSurvey.Text = "Auto-Tune: Arm + turn Sticks: ON first"; return; }
+            if (_droneAltM < 0.5f) { _lblSurvey.Text = "Auto-Tune: take off first (need some altitude)"; return; }
+            if (_yawTunePhase != YawTunePhase.Idle) { StopYawTune("Yaw tune aborted"); return; }
+
+            _yawStepSamples.Clear();
+            _yawTuneResult = null;
+            _yawSettleStartSec = double.NaN;
+            _yawIteration = 0;
+            _yawBestSettleSec = double.MaxValue;
+            _yawTargetDeg = _yawDeg;
+            _yawTestHoldAltM = _droneAltM;
+            _yawOriginalKp = (float)_yawPid.Kp; _yawOriginalKi = (float)_yawPid.Ki; _yawOriginalKd = (float)_yawPid.Kd;
+            _yawOverallStartSec = _yawIterationStartSec = _controlSw.Elapsed.TotalSeconds;
+            _aligning = false;
+            _autopilotDirect = true;
+            _yawTunePhase = YawTunePhase.Settling;
+            _lblSurvey.Text = "Auto-Tune: confirming heading stability...";
+        }
+
+        void StopYawTune(string why)
+        {
+            _yawTunePhase = YawTunePhase.Idle;
+            _autopilotDirect = false;
+            _pitch = 0f; _roll = 0f; _yaw = 0f; _throttle = 0f;
+            UiInvoke(() => _lblSurvey.Text = why);
+            var done = _onYawTuneDone; _onYawTuneDone = null;
+            done?.Invoke(why);
+        }
+
+        async Task YawTuneLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (_yawTunePhase != YawTunePhase.Idle && _client.Connected && _armed && _sticksLive)
+                    {
+                        if (_stickLeft.Dragging || _stickRight.Dragging) StopYawTune("Yaw tune aborted (manual stick input)");
+                        else DriveYawTune();
+                    }
+                    await Task.Delay(50, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        void DriveYawTune()
+        {
+            double now = _controlSw.Elapsed.TotalSeconds;
+            _pitch = 0f; _roll = 0f;                              // pure rotation test - no translation
+            _throttle = AltitudeHoldThrottle(_yawTestHoldAltM);   // hold altitude steady throughout
+
+            float headingErr = (float)Math.Abs(NormalizeDeg(_yawDeg - _yawTargetDeg));
+            if (now - _yawIterationStartSec > YawMaxDurationSec) { StopYawTune($"Auto-Tune: iteration {_yawIteration + 1} timed out - aborted to hover."); return; }
+            if (now - _yawOverallStartSec > YawMaxTotalDurationSec) { FinishYawSearch("Auto-Tune: overall time cap reached"); return; }
+            if (headingErr > YawCorridorDeg) { StopYawTune("Auto-Tune: heading corridor breached - aborted to hover."); return; }
+
+            switch (_yawTunePhase)
+            {
+                case YawTunePhase.Settling:
+                    _yaw = YawHoldRate(_yawTargetDeg);
+                    if (headingErr >= YawSettleBandDeg) _yawSettleStartSec = double.NaN;
+                    else if (double.IsNaN(_yawSettleStartSec)) _yawSettleStartSec = now;
+                    else if (now - _yawSettleStartSec >= YawSettleDurationSec)
+                    {
+                        _yawBaselineDeg = _yawDeg;
+                        _yawPhaseStartSec = now;
+                        _yawStepSamples.Clear();
+                        _yawTunePhase = YawTunePhase.Stepping;
+                        UiInvoke(() => _lblSurvey.Text = $"Auto-Tune: iteration {_yawIteration + 1} - stable, applying step...");
+                    }
+                    break;
+
+                case YawTunePhase.Stepping:
+                {
+                    _yaw = YawStepRate;   // OPEN LOOP yaw-rate nudge, not the live PID
+                    float delta = (float)NormalizeDeg(_yawDeg - _yawBaselineDeg);
+                    _yawStepSamples.Add((now - _yawPhaseStartSec, delta));
+                    if (now - _yawPhaseStartSec >= YawStepDurationSec)
+                    {
+                        if (_yawIteration == 0) SeedYawGains();
+                        _yawPhaseStartSec = now;
+                        _yawRecoveryPeakErr = 0f; _yawRecoveryPeakOvershoot = 0f;
+                        _yawTunePhase = YawTunePhase.Recovering;
+                        UiInvoke(() => _lblSurvey.Text = $"Auto-Tune: iteration {_yawIteration + 1} - recovering with Kp={_yawPid.Kp:F3}...");
+                    }
+                    break;
+                }
+
+                case YawTunePhase.Recovering:
+                {
+                    _yaw = YawHoldRate(_yawTargetDeg);
+                    float err = headingErr;
+                    // Overshoot: rotated PAST the target in the direction opposite the step - i.e.
+                    // swung through the target heading and out the other side.
+                    float deltaFromTarget = (float)NormalizeDeg(_yawDeg - _yawTargetDeg);
+                    float overshoot = Math.Max(0f, -deltaFromTarget);
+                    if (overshoot > _yawRecoveryPeakOvershoot) _yawRecoveryPeakOvershoot = overshoot;
+
+                    if (err > _yawRecoveryPeakErr) _yawRecoveryPeakErr = err;
+                    else if (err > _yawRecoveryPeakErr * 1.5f + 1.0f) { StopYawTune($"Auto-Tune: iteration {_yawIteration + 1} diverged (Kp={_yawPid.Kp:F3} too aggressive) - aborted to hover."); return; }
+
+                    if (err < YawSettleBandDeg && now - _yawPhaseStartSec > YawSettleDurationSec)
+                        FinishYawIteration(now - _yawPhaseStartSec);
+                    break;
+                }
+            }
+        }
+
+        // Same measurement shape as SeedInitialGains/SeedHorizGains, in degrees instead of metres.
+        void SeedYawGains()
+        {
+            try
+            {
+                string path = Path.Combine(AppContext.BaseDirectory, $"pid_tune_yaw_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+                var sb = new System.Text.StringBuilder("SecondsSinceStep,DeltaDeg\n");
+                foreach (var (t, d) in _yawStepSamples) sb.Append(t.ToString("F2")).Append(',').Append(d.ToString("F2")).Append('\n');
+                File.WriteAllText(path, sb.ToString());
+            }
+            catch { }
+
+            const float DeadBandDeg = 0.5f;
+            double deadTimeSec = YawStepDurationSec;
+            foreach (var (t, d) in _yawStepSamples)
+                if (Math.Abs(d) >= DeadBandDeg) { deadTimeSec = t; break; }
+
+            var linear = _yawStepSamples.Where(s => s.T >= deadTimeSec).ToList();
+            double velocityGain;
+            if (linear.Count >= 2)
+            {
+                var first = linear[0]; var last = linear[^1];
+                double dtSec = last.T - first.T;
+                double rate = dtSec > 0.1 ? (last.DeltaDeg - first.DeltaDeg) / dtSec : 0.0;
+                velocityGain = YawStepRate != 0 ? rate / YawStepRate : 0.0;
+            }
+            else velocityGain = 0.1;
+
+            _yawDeadTimeSec = deadTimeSec;
+            var (kp, ki, kd) = PidController.TuneFromIntegratingStepResponse(Math.Max(Math.Abs(velocityGain), 0.02), deadTimeSec);
+            _yawPid.Kp = kp; _yawPid.Ki = ki; _yawPid.Kd = kd; _yawPid.Reset();
+        }
+
+        void SetYawCandidateKp(double kp)
+        {
+            double l = Math.Max(_yawDeadTimeSec, 0.1);
+            _yawPid.Kp = kp; _yawPid.Ki = kp / (6.0 * l); _yawPid.Kd = kp * l * 0.25;
+            _yawPid.Reset();
+        }
+
+        // Same decision rule as FinishIteration/FinishHorizIteration.
+        void FinishYawIteration(double settleSec)
+        {
+            double now = _controlSw.Elapsed.TotalSeconds;
+            float overshoot = _yawRecoveryPeakOvershoot;
+            double currentKp = _yawPid.Kp;
+            bool acceptable = overshoot <= YawOvershootToleranceDeg;
+
+            if (acceptable && settleSec < _yawBestSettleSec) { _yawBestSettleSec = settleSec; _yawBestKp = (float)currentKp; }
+
+            _yawIteration++;
+            bool searchDone = _yawIteration >= YawMaxIterations;
+            string verdict;
+            if (!acceptable)
+            {
+                double newKp = currentKp * 0.7;
+                verdict = $"Iteration {_yawIteration}: overshot {overshoot:F1}° - backing off to Kp={newKp:F3}.";
+                SetYawCandidateKp(newKp);
+            }
+            else if (settleSec > YawSlowSettleSec)
+            {
+                double newKp = currentKp * 1.3;
+                verdict = $"Iteration {_yawIteration}: settled in {settleSec:F1}s with no overshoot - trying more aggressive Kp={newKp:F3}.";
+                SetYawCandidateKp(newKp);
+            }
+            else
+            {
+                searchDone = true;
+                verdict = $"Iteration {_yawIteration}: settled in {settleSec:F1}s with no overshoot - converged.";
+            }
+
+            if (searchDone) { FinishYawSearch(verdict); return; }
+
+            _yawIterationStartSec = now;
+            _yawSettleStartSec = double.NaN;
+            _yawTunePhase = YawTunePhase.Settling;
+            UiInvoke(() => _lblSurvey.Text = verdict);
+        }
+
+        void FinishYawSearch(string reason)
+        {
+            float bestKp = _yawBestSettleSec < double.MaxValue ? _yawBestKp : (float)_yawPid.Kp;
+            double l = Math.Max(_yawDeadTimeSec, 0.1);
+            string note = _yawBestSettleSec < double.MaxValue
+                ? $"Best of {_yawIteration} iteration(s): settled in {_yawBestSettleSec:F1}s with no overshoot."
+                : "No iteration avoided overshoot within the tolerance - this is the least-aggressive candidate tried, not a confirmed-good one.";
+            _yawTuneResult = new YawTuneResult(bestKp, bestKp / (6.0 * l), bestKp * l * 0.25, 0, _yawDeadTimeSec, note);
+
+            _yawPid.Kp = _yawOriginalKp; _yawPid.Ki = _yawOriginalKi; _yawPid.Kd = _yawOriginalKd; _yawPid.Reset();
+            StopYawTune($"{reason} - best Kp={bestKp:F3} after {_yawIteration} iteration(s) (see result panel).");
+        }
+
+        void ApplyYawTuneResult()
+        {
+            if (_yawTuneResult is not { } r) return;
+            _yawPid.Kp = r.Kp; _yawPid.Ki = r.Ki; _yawPid.Kd = r.Kd; _yawPid.Reset();
+        }
+
         // --- Tilt-response auto-tune (🎯 Auto-Tune > Tilt Response) --------------------------------
         // Rides the EXISTING Line Pass flight (StartLinePass/DriveLinePass) as-is - no new flight-control
         // math needed. Just samples the ACTUAL measured pitch/roll (not the commanded _pitch/_roll
@@ -3399,6 +4027,16 @@ namespace HS175D
                             _droneX = (float)t.X; _droneY = (float)t.Y; _droneAltM = (float)-t.Z;
                             _rollDeg = (float)t.RollDeg; _pitchDeg = (float)t.PitchDeg;
                             _droneVzMps = (float)-t.VzMps;   // climb-rate convention (+ = climbing), matching _droneAltM's own sign flip - ControlLoop's idle-hold needs the REAL measured rate, not just our own commanded _curVz easing toward zero
+                            _droneHorizSpeedMps = (float)Math.Sqrt(t.VxMps * t.VxMps + t.VyMps * t.VyMps);
+                            {
+                                double nowSec = _controlSw.Elapsed.TotalSeconds;
+                                if (!double.IsNaN(_lastYawSampleSec))
+                                {
+                                    double dtSec = nowSec - _lastYawSampleSec;
+                                    if (dtSec > 0.01) _droneYawRateDegPerSec = (float)(NormalizeDeg(_yawDeg - _lastYawSampleDeg) / dtSec);
+                                }
+                                _lastYawSampleDeg = _yawDeg; _lastYawSampleSec = nowSec;
+                            }
                             _triangulation.UpdateDronePosition(t.X, t.Y, t.Lat, t.Lon);
                             _pointCloud.UpdateDronePosition(t.X, t.Y, -t.Z, t.Lat, t.Lon);
                             string landed = t.LandedState == 0 ? "Landed" : "Flying";
@@ -3420,12 +4058,26 @@ namespace HS175D
                             // idle-hold disengages (stick moved) or an autopilot loop isn't running, so a
                             // stale reading here means "nothing's correcting right now", not "correcting
                             // to zero".
-                            bool altCorrecting = (_controlSw.Elapsed.TotalSeconds - _lastAltCorrectionSec) < 0.4
-                                && Math.Abs(_lastAltCorrection) > 0.03f;
+                            double lightNowSec = _controlSw.Elapsed.TotalSeconds;
+                            bool altCorrecting = (lightNowSec - _lastAltCorrectionSec) < 0.4 && Math.Abs(_lastAltCorrection) > 0.03f;
                             Color altColor = !altCorrecting ? Color.DimGray
                                 : _lastAltCorrection > 0 ? Color.LimeGreen : Color.OrangeRed;
+                            // Horizontal/yaw corrections don't have a natural "direction" colour the way
+                            // climb/descent does (any heading could be "correcting"), so both just light
+                            // up a single colour (cyan/yellow) rather than trying to encode a direction.
+                            bool horizCorrecting = (lightNowSec - _lastHorizCorrectionSec) < 0.4 && Math.Abs(_lastHorizCorrection) > 0.03f;
+                            Color horizColor = horizCorrecting ? Color.Cyan : Color.DimGray;
+                            bool yawCorrecting = (lightNowSec - _lastYawCorrectionSec) < 0.4 && Math.Abs(_lastYawCorrection) > 0.03f;
+                            Color yawColor = yawCorrecting ? Color.Gold : Color.DimGray;
 
-                            UiInvoke(() => { _telemetry.Text = text; _altCorrectionLight.BackColor = altColor; });
+                            UiInvoke(() =>
+                            {
+                                _telemetry.Text = text;
+                                RepositionCorrectionLights();
+                                _altCorrectionLight.BackColor = altColor;
+                                _horizCorrectionLight.BackColor = horizColor;
+                                _yawCorrectionLight.BackColor = yawColor;
+                            });
                         }
                         catch { /* transient RPC hiccup - next tick retries */ }
                     }
@@ -4058,7 +4710,15 @@ namespace HS175D
                     () => { _onTiltTuneDone = why => _autoTuneForm?.OnTiltTuneFinished(why); StartTiltTune(); },
                     () => StopTiltTune("Tilt tune stopped by operator."),
                     () => _tiltTuneResult is { } r ? new AutoTuneForm.TiltResult(r.PeakAccelDeg, r.PeakDecelDeg, r.SettleSec, r.RecommendedAggressiveness, r.Note) : null,
-                    ApplyTiltTuneResult);
+                    ApplyTiltTuneResult,
+                    () => { _onHorizTuneDone = why => _autoTuneForm?.OnHorizTuneFinished(why); StartHorizontalTune(); },
+                    () => StopHorizontalTune("Horizontal tune stopped by operator."),
+                    () => _horizTuneResult is { } r ? new AutoTuneForm.HorizResult(r.Kp, r.Ki, r.Kd, r.VelocityGain, r.DeadTimeSec, r.Note) : null,
+                    ApplyHorizTuneResult,
+                    () => { _onYawTuneDone = why => _autoTuneForm?.OnYawTuneFinished(why); StartYawTune(); },
+                    () => StopYawTune("Yaw tune stopped by operator."),
+                    () => _yawTuneResult is { } r ? new AutoTuneForm.YawResult(r.Kp, r.Ki, r.Kd, r.VelocityGain, r.DeadTimeSec, r.Note) : null,
+                    ApplyYawTuneResult);
             return _autoTuneForm;
         }
 
