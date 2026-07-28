@@ -727,12 +727,12 @@ namespace HS175D
         readonly Label _dotSticks = Theme.Lbl("● Sticks", 0, 0, Theme.Danger);
         readonly Label _dotGamepad = Theme.Lbl("● Gamepad", 0, 0, Theme.Danger);
 
-        readonly Button _btnApiControl = Theme.Btn("Enable API Control", 0, 0, 130, 24);
-        readonly Button _btnArm = Theme.Btn("Arm", 0, 0, 76, 24);
-        readonly Button _btnTakeoff = Theme.Btn("Takeoff", 0, 0, 76, 24);
-        readonly Button _btnLand = Theme.Btn("Land", 0, 0, 70, 24);
-        readonly Button _btnHover = Theme.Btn("Hover", 0, 0, 70, 24);
-        readonly Button _btnSticksLive = Theme.Btn("Sticks: OFF", 0, 0, 108, 24);
+        readonly Button _btnApiControl = Theme.IconBtn("plug", 0, 0);
+        readonly Button _btnArm = Theme.IconBtn("bolt", 0, 0);
+        readonly Button _btnTakeoff = Theme.IconBtn("takeoff", 0, 0);
+        readonly Button _btnLand = Theme.IconBtn("land", 0, 0);
+        readonly Button _btnHover = Theme.IconBtn("hover", 0, 0);
+        readonly Button _btnSticksLive = Theme.IconBtn("joystick", 0, 0);
 
         // Zoom mode's built-in stretch is low quality (visibly blocky scaling a 854x480 capture up
         // to fill a much bigger panel) - VideoLoop does its own high-quality letterboxed resize
@@ -754,26 +754,26 @@ namespace HS175D
         // captured frame BEFORE VideoLoop's display-size scaling, so detection accuracy doesn't
         // degrade when the "Video display size" slider is turned down; DetectionLoop runs on its
         // own cadence (inference takes real time) rather than every VideoLoop tick.
-        readonly Button _btnDetect = Theme.Btn("🎯 Detect: OFF", 0, 0, 112, 24);
+        readonly IconButton _btnDetect = Theme.IconBtn("crosshair", "Detect: OFF", IconCaptionPosition.Right, 0, 0, 112, 26, iconSize: 16);
         bool _detectEnabled;
         // Triangulation map + manual survey trigger (ObjectTriangulation.cs / TriangulationMapForm.cs).
-        readonly Button _btnMap = Theme.Btn("🗺 Map", 0, 0, 70, 24);
-        readonly Button _btn3D = Theme.Btn("🧊 3D View", 0, 0, 85, 24);
-        readonly Button _btnWaypoints = Theme.Btn("📌 Waypoints", 0, 0, 100, 24);
-        readonly Button _btnMarkPoint = Theme.Btn("📍 Mark Point", 0, 0, 108, 24);
+        readonly Button _btnMap = Theme.IconBtn("map", "Map", IconCaptionPosition.Right, 0, 0, 76, 26, iconSize: 16);
+        readonly Button _btn3D = Theme.IconBtn("axes3d", "3D View", IconCaptionPosition.Right, 0, 0, 92, 26, iconSize: 16);
+        readonly Button _btnWaypoints = Theme.IconBtn("route", "Waypoints", IconCaptionPosition.Right, 0, 0, 104, 26, iconSize: 16);
+        readonly Button _btnMarkPoint = Theme.IconBtn("pin", "Mark Point", IconCaptionPosition.Right, 0, 0, 112, 26, iconSize: 16);
         readonly Label _lblSurvey = Theme.Lbl("", 0, 0, Theme.Muted);
         // Vision point cloud (PointCloudModel.cs / PointCloudForm.cs): _btnCloud toggles generation,
         // _btnCloudView opens the orbit viewer. Fed by DetectionLoop below.
-        readonly Button _btnCloud = Theme.Btn("☁ Cloud: OFF", 0, 0, 120);
-        readonly Button _btnCloudView = Theme.Btn("🌐 Cloud View", 0, 0, 120);
-        readonly Button _btnScene = Theme.Btn("🌲 Scene", 0, 0, 100);
-        readonly Button _btnScan = Theme.Btn("🛰 Orbit Scan", 0, 0, 120);
-        readonly Button _btnSaveLoc = Theme.Btn("📌 Save Loc", 0, 0, 100);
-        readonly Button _btnGoLoc = Theme.Btn("🚀 Go Loc", 0, 0, 96);
-        readonly Button _btnLinePass = Theme.Btn("🏁 Line Pass", 0, 0, 110);
-        readonly Button _btnOrbitWizard = Theme.Btn("🧙 Auto Scan", 0, 0, 120);
-        readonly Button _btnWorldMap = Theme.Btn("🌍 World Map", 0, 0, 120);
-        readonly Button _btnAutoTune = Theme.Btn("🎯 Auto-Tune", 0, 0, 110);
+        readonly Button _btnCloud = Theme.IconBtn("cloud", 0, 0);
+        readonly Button _btnCloudView = Theme.IconBtn("orbit", 0, 0);
+        readonly Button _btnScene = Theme.IconBtn("tree", 0, 0);
+        readonly Button _btnScan = Theme.IconBtn("dish", 0, 0);
+        readonly Button _btnSaveLoc = Theme.IconBtn("pin", 0, 0);
+        readonly Button _btnGoLoc = Theme.IconBtn("rocket", 0, 0);
+        readonly Button _btnLinePass = Theme.IconBtn("flag", 0, 0);
+        readonly Button _btnOrbitWizard = Theme.IconBtn("wand", 0, 0);
+        readonly Button _btnWorldMap = Theme.IconBtn("world", 0, 0);
+        readonly Button _btnAutoTune = Theme.IconBtn("target", 0, 0);
         SceneManagerForm? _sceneManager;   // modeless singleton - reused across opens
         OrbitWizardForm? _orbitWizard;     // modeless singleton - reused across opens
         AutoTuneForm? _autoTuneForm;       // modeless singleton - reused across opens
@@ -906,7 +906,7 @@ namespace HS175D
         const int LiveCarveMinNewFrames = 15;
         DateTime _lastLiveCarve = DateTime.MinValue;
         int _lastLiveCarveFrameCount;
-        readonly Button _btnSolidify = Theme.Btn("🧊 Solidify", 0, 0, 120);
+        readonly Button _btnSolidify = Theme.IconBtn("cube", 0, 0);
         volatile bool _solidifying;
 
         volatile bool _shuttingDown;            // set first in Disposed so late redraws bail before touching disposed frames
@@ -1110,6 +1110,9 @@ namespace HS175D
         // that clutter is never wanted. Telemetry-overlay visibility is local-only (no RPC).
         bool _hideAirSimMessages = true;
         readonly Panel _airSimOptionsPanel = new() { BackColor = Theme.Bg1, Visible = false, Size = new Size(240, 96) };
+        // AirSim exe path/Launch-Kill + Host/Port/Connect - moved off the main video panel into the
+        // sidebar (as its own CONNECTION section, above CAMERA) so only the status readout stays put.
+        readonly Panel _connectionPanel = new() { BackColor = Theme.Bg1, Visible = false };
         readonly CheckBox _chkHideMessages = new() { Text = "Hide AirSim on-screen messages", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
         readonly CheckBox _chkShowTelemetry = new() { Text = "Show telemetry overlay", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
 
@@ -1142,33 +1145,15 @@ namespace HS175D
             Dock = DockStyle.Fill;
             BackColor = Theme.Bg1;
 
-            var airSimBar = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = Theme.Bg1 };
-            var lblAirSimPath = Theme.Lbl("AirSim exe", 8, 10);
-            _airSimPath.SetBounds(80, 7, 420, 23);
-            _btnLaunchAirSim.Location = new Point(508, 6);
-            _airSimStatus.Location = new Point(646, 11);
-            _tip.SetToolTip(_airSimPath, "Path to AirSimNH.exe (or any AirSim binary) - only used by Launch/Kill below, unrelated to the Connect fields.");
-            _tip.SetToolTip(_btnLaunchAirSim, "Starts AirSimNH.exe windowed (moved off-screen automatically once it appears, so it won't clutter your desktop) with shadows/post-process/effects/view-distance/AA/foliage quality turned down. Click again once running to kill it.");
-            airSimBar.Controls.AddRange(new Control[] { lblAirSimPath, _airSimPath, _btnLaunchAirSim, _airSimStatus });
-
-            var top = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg1 };
-            var lblHost = Theme.Lbl("Host", 8, 12);
-            _host.SetBounds(46, 9, 110, 23);
-            var lblPort = Theme.Lbl("Port", 164, 12);
-            _port.SetBounds(198, 9, 60, 23);
-            _btnConnect.Location = new Point(266, 8);
-            _status.Location = new Point(370, 13);
-            _dotConnected.Location = new Point(560, 13);
-            _dotArmed.Location = new Point(680, 13);
-            _dotSticks.Location = new Point(770, 13);
-            _dotGamepad.Location = new Point(860, 13);
+            // AirSim exe path/Launch-Kill and Host/Port/Connect moved into the sidebar's CONNECTION
+            // section (built further down, alongside the other Sec*-based settings groups). The
+            // status readout moved into the sidebar too, fixed just above CONNECTION (see the Side*
+            // calls further down) - it used to float in the flight-controls row below, but that row
+            // wraps/reflows as the window is resized, which bounced the labels around; the sidebar has
+            // a fixed width so they can't move.
             _tip.SetToolTip(_host, "AirSim RPC host - 127.0.0.1 since AirSimNH runs on this PC.");
             _tip.SetToolTip(_port, "AirSim RPC port - 41451 is the default (settings.json didn't override it).");
             _tip.SetToolTip(_dotGamepad, "Lights up when an XInput controller (Xbox/compatible) is detected - left stick drives yaw/climb, right stick drives roll/pitch, same mapping as the on-screen sticks. Still gated by Arm + Sticks like everything else. Only one input source drives the sticks at a time: connecting takes over from on-screen, grabbing an on-screen stick hands it back, moving the gamepad's own sticks claims it again - whichever is inactive is hidden.");
-            top.Controls.AddRange(new Control[]
-            {
-                lblHost, _host, lblPort, _port, _btnConnect, _status, _dotConnected, _dotArmed, _dotSticks, _dotGamepad
-            });
 
             // Plain wrapping row, no collapsible header - these are core flight controls, always on screen.
             var toolbar = new FlowLayoutPanel
@@ -1189,11 +1174,12 @@ namespace HS175D
             _btnMarkPoint.Location = new Point(1072, 6);
             _btnWaypoints.Location = new Point(1210, 6);
             _lblSurvey.Location = new Point(1340, 12);
-            _tip.SetToolTip(_btnApiControl, "enableApiControl(true) - required before armDisarm/MoveByStick will do anything.");
-            _tip.SetToolTip(_btnArm, "armDisarm - AirSim has no stick arm-gesture like the real drone, this is the only arm lever.");
-            _tip.SetToolTip(_btnTakeoff, "takeoff RPC - climbs to a default hover altitude and waits for it to finish.");
-            _tip.SetToolTip(_btnHover, "hover RPC - cancels whatever's in progress and holds position.");
-            _tip.SetToolTip(_btnSticksLive, "Gates the ~33Hz moveByRollPitchYawrateThrottle loop, same safety-gate idea as Form1's \"Enable flight commands\".");
+            _tip.SetToolTip(_btnApiControl, "Enable API Control - enableApiControl(true), required before armDisarm/MoveByStick will do anything.");
+            _tip.SetToolTip(_btnArm, "Arm - armDisarm, AirSim has no stick arm-gesture like the real drone, this is the only arm lever.");
+            _tip.SetToolTip(_btnTakeoff, "Takeoff - takeoff RPC, climbs to a default hover altitude and waits for it to finish.");
+            _tip.SetToolTip(_btnLand, "Land - land RPC.");
+            _tip.SetToolTip(_btnHover, "Hover - hover RPC, cancels whatever's in progress and holds position.");
+            _tip.SetToolTip(_btnSticksLive, "Sticks: OFF - gates the ~33Hz moveByRollPitchYawrateThrottle loop, same safety-gate idea as Form1's \"Enable flight commands\".");
             _tip.SetToolTip(_btnDetect, "Runs YOLOv5s locally (models/yolov5s.onnx) against each captured frame and draws bounding boxes - same model family the real drone runs on its NPU, run directly here instead. First click loads the model (a moment's pause).");
             _tip.SetToolTip(_btnMap, "Opens the top-down triangulation map: YOLO detection bearing lines plus manual survey points, both fused from multiple viewing angles.");
             _tip.SetToolTip(_btn3D, "Opens a rotatable 3D view of the manual survey points (drag to orbit, scroll to zoom) - good for checking the actual shape of a curve you walked (e.g. a rounded corner) rather than just its averaged fix.");
@@ -1201,16 +1187,19 @@ namespace HS175D
             _tip.SetToolTip(_btnWaypoints, "Opens the waypoint list - reorder or remove points you've marked, or re-fly to one. Add a point by right-clicking outside the sticks while the bottom camera is selected; the drone creeps toward it until the magenta ring settles inside the crosshair.");
             toolbar.Controls.AddRange(new Control[] { _btnApiControl, _btnArm, _btnTakeoff, _btnLand, _btnHover, _btnSticksLive, _btnDetect, _btnMap, _btn3D, _btnMarkPoint, _btnWaypoints, _lblSurvey });
 
-            // Second toolbar row - collapsed by default (starts out of the way; these are the less-
-            // frequently-used mapping/scene tools, not the core flight controls) with its own header
-            // to expand it. Its button row is still the same wrapping FlowLayoutPanel as before, so
-            // it still wraps onto more lines rather than running off the right edge as it grows.
-            var toolbar2 = Theme.ToolbarSection("Mapping & Scene Tools", out var toolsBody, startCollapsed: false);
-            foreach (var b in new[] { _btnCloud, _btnCloudView, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune })
-                b.AutoSize = true;
+            // Second toolbar row - plain wrapping row like the flight-controls row above, no
+            // collapsible header: these mapping/scene tools stay visible at all times as square
+            // icon-only buttons instead of being hidden behind a "Mapping & Scene Tools" bar.
+            var toolbar2 = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true, FlowDirection = FlowDirection.LeftToRight,
+                BackColor = Theme.Bg1, Padding = new Padding(8, 6, 8, 6)
+            };
+            var toolsBody = toolbar2;
             var lblSegModel = Theme.Lbl("Seg model", 0, 0);
-            _tip.SetToolTip(_btnCloud, "Toggles vision point-cloud generation. Segments each frame (a *-seg.onnx model from models/), projects the mask outlines through the camera onto the ground, and accumulates a growing semantic 3D cloud. Falls back to box-edge sampling if no seg model is present.");
-            _tip.SetToolTip(_btnCloudView, "Opens the orbitable point-cloud viewer (drag=rotate, right-drag=pan, wheel=zoom). Colour by class or confidence, filter by class, prune weak points, export PLY/KML.");
+            _tip.SetToolTip(_btnCloud, "Cloud: OFF - toggles vision point-cloud generation. Segments each frame (a *-seg.onnx model from models/), projects the mask outlines through the camera onto the ground, and accumulates a growing semantic 3D cloud. Falls back to box-edge sampling if no seg model is present.");
+            _tip.SetToolTip(_btnCloudView, "Cloud View - opens the orbitable point-cloud viewer (drag=rotate, right-drag=pan, wheel=zoom). Colour by class or confidence, filter by class, prune weak points, export PLY/KML.");
             _tip.SetToolTip(_cboSegModel, "Which YOLO-segmentation model feeds the cloud. Any *-seg.onnx in the models/ folder is listed here - drop in v5/v8/v11/v12 exports and switch between them live to compare.");
             DiscoverSegModels();
             _cboSegModel.SelectedIndexChanged += (s, e) =>
@@ -1219,7 +1208,7 @@ namespace HS175D
                 _selectedSegModelPath = i >= 0 && i < _segModelPaths.Count ? _segModelPaths[i] : null;
                 _seg?.Dispose(); _seg = null; _segTriedLoad = false;   // reload the newly-picked model on next frame
             };
-            _tip.SetToolTip(_btnScene, "Opens the AirSim Scene Manager: list the running level's actors, destroy the deer/cars/people that wander into your captures, or spawn a controlled set. Needs AirSim running.");
+            _tip.SetToolTip(_btnScene, "Scene - opens the AirSim Scene Manager: list the running level's actors, destroy the deer/cars/people that wander into your captures, or spawn a controlled set. Needs AirSim running.");
             _btnScene.Click += (s, e) =>
             {
                 if (_sceneManager == null || _sceneManager.IsDisposed)
@@ -1227,27 +1216,27 @@ namespace HS175D
                 _sceneManager.Show();
                 _sceneManager.BringToFront();
             };
-            _tip.SetToolTip(_btnScan, "Automated single-object scan. Lock a target first (aim + Space, or fly over it with the bottom camera), then this ascends, backs off to a set radius, and flies one slow circle facing the object while the cloud captures ONLY it from every angle. Needs Armed + Sticks: ON + some altitude. Grab a stick to abort. Click again to stop.");
+            _tip.SetToolTip(_btnScan, "Orbit Scan - automated single-object scan. Lock a target first (aim + Space, or fly over it with the bottom camera), then this ascends, backs off to a set radius, and flies one slow circle facing the object while the cloud captures ONLY it from every angle. Needs Armed + Sticks: ON + some altitude. Grab a stick to abort. Click again to stop.");
             _btnScan.Click += (s, e) => StartOrbitScan();
-            _tip.SetToolTip(_btnSaveLoc, "Saves the drone's current position + heading to disk, so you can jump back to this exact spot now or in a future session (Go Loc).");
+            _tip.SetToolTip(_btnSaveLoc, "Save Loc - saves the drone's current position + heading to disk, so you can jump back to this exact spot now or in a future session (Go Loc).");
             _btnSaveLoc.Click += (s, e) => SaveCurrentLocation();
-            _tip.SetToolTip(_btnGoLoc, "Teleports the drone to the saved location (position + heading). Instant jump, not a flight. Persists across sessions.");
+            _tip.SetToolTip(_btnGoLoc, "Go Loc - teleports the drone to the saved location (position + heading). Instant jump, not a flight. Persists across sessions.");
             _btnGoLoc.Click += (s, e) => GoToSavedLocation();
-            _tip.SetToolTip(_btnSolidify, "Runs Shape-from-Silhouette voxel carving over every frame captured while a target was locked (Space), replacing the flat 'billboard' guess with a real carved 3D shell. Lock (Space), orbit the object (Orbit Scan works well), then click this.");
+            _tip.SetToolTip(_btnSolidify, "Solidify - runs Shape-from-Silhouette voxel carving over every frame captured while a target was locked (Space), replacing the flat 'billboard' guess with a real carved 3D shell. Lock (Space), orbit the object (Orbit Scan works well), then click this.");
             _btnSolidify.Click += (s, e) => Solidify();
-            _tip.SetToolTip(_btnOrbitWizard, "Opens the Orbit Scan wizard: pick a target (from Scene Manager's 'Use as target', or your current Space lock), set radius/altitude/speed/zoom, hit Go - it locks, orbits, solidifies, and exports on its own.");
+            _tip.SetToolTip(_btnOrbitWizard, "Auto Scan - opens the Orbit Scan wizard: pick a target (from Scene Manager's 'Use as target', or your current Space lock), set radius/altitude/speed/zoom, hit Go - it locks, orbits, solidifies, and exports on its own.");
             _btnOrbitWizard.Click += (s, e) => { var w = EnsureOrbitWizard(); w.Show(); w.BringToFront(); };
-            _tip.SetToolTip(_btnWorldMap, "Opens the live World Model view: a rough 3D map that drops a simple primitive (box/tree/capsule) for each object detected while flying, built passively as you go. Turn Detect or Cloud on and just fly - no locking or orbiting needed.");
+            _tip.SetToolTip(_btnWorldMap, "World Map - opens the live World Model view: a rough 3D map that drops a simple primitive (box/tree/capsule) for each object detected while flying, built passively as you go. Turn Detect or Cloud on and just fly - no locking or orbiting needed.");
             _btnWorldMap.Click += (s, e) => { var w = EnsureWorldMapForm(); w.Show(); w.BringToFront(); };
-            _tip.SetToolTip(_btnLinePass, "Flies a reproducible straight-line test pass: teleports to the Save Loc spot first, then flies the set Distance/Heading/Line speed, holding whatever camera tilt is currently set. Same result every run, for comparing changes fairly. Grab a stick to abort.");
+            _tip.SetToolTip(_btnLinePass, "Line Pass - flies a reproducible straight-line test pass: teleports to the Save Loc spot first, then flies the set Distance/Heading/Line speed, holding whatever camera tilt is currently set. Same result every run, for comparing changes fairly. Grab a stick to abort.");
             _btnLinePass.Click += (s, e) => StartLinePass();
-            _tip.SetToolTip(_btnAutoTune, "Opens Auto-Tune: measures altitude-hold and tilt-response gains from a real controlled flight test instead of hand-guessing them. Single-pass characterization - reviews results before applying, never auto-applies.");
+            _tip.SetToolTip(_btnAutoTune, "Auto-Tune - opens Auto-Tune: measures altitude-hold and tilt-response gains from a real controlled flight test instead of hand-guessing them. Single-pass characterization - reviews results before applying, never auto-applies.");
             _btnAutoTune.Click += (s, e) => { var w = EnsureAutoTuneForm(); w.Show(); w.BringToFront(); };
             toolsBody.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
-                _btnDetect.Text = _detectEnabled ? "🎯 Detect: ON" : "🎯 Detect: OFF";
+                _btnDetect.Caption = _detectEnabled ? "Detect: ON" : "Detect: OFF";
                 SetActive(_btnDetect, _detectEnabled);
                 _detectLog.Text = _detectEnabled ? "YOLO: starting..." : "YOLO: off";
                 if (!_detectEnabled) { _detections = new(); RecomposeVideo(); }
@@ -1257,7 +1246,9 @@ namespace HS175D
             _btnCloud.Click += (s, e) =>
             {
                 _cloudEnabled = !_cloudEnabled;
-                _btnCloud.Text = _cloudEnabled ? "☁ Cloud: ON" : "☁ Cloud: OFF";
+                _tip.SetToolTip(_btnCloud, _cloudEnabled
+                    ? "Cloud: ON - segmenting frames into the point cloud. Click to stop."
+                    : "Cloud: OFF - toggles vision point-cloud generation. Segments each frame (a *-seg.onnx model from models/), projects the mask outlines through the camera onto the ground, and accumulates a growing semantic 3D cloud. Falls back to box-edge sampling if no seg model is present.");
                 SetActive(_btnCloud, _cloudEnabled);
                 if (_cloudEnabled)
                     _detectLog.Text = _selectedSegModelPath != null
@@ -1361,16 +1352,16 @@ namespace HS175D
                 if (_activeTouches.Remove(id, out var stick)) { stick.MouseUp(); RecomposeVideo(); }
             };
 
-            // Lets the video area be made bigger/smaller on demand: collapsing the top/toolbar bars
-            // frees their 80px to the Dock=Fill video below (WinForms excludes hidden Docked
-            // controls from layout automatically), and this button itself lives on videoArea so it
-            // stays visible either way - the flight sticks are already on the video, not in the
-            // bars, so hiding them doesn't take away any in-flight control.
-            _tip.SetToolTip(_btnToggleControls, "Collapse the top bars to make the video area bigger, or show them again.");
+            // Lets the video area be made bigger/smaller on demand: collapsing the toolbar row frees
+            // its height to the Dock=Fill video below (WinForms excludes hidden Docked controls from
+            // layout automatically), and this button itself lives on videoArea so it stays visible
+            // either way - the flight sticks are already on the video, not in the bar, so hiding it
+            // doesn't take away any in-flight control.
+            _tip.SetToolTip(_btnToggleControls, "Collapse the top bar to make the video area bigger, or show it again.");
             _btnToggleControls.Click += (s, e) =>
             {
-                bool showing = !top.Visible;
-                top.Visible = showing; toolbar.Visible = showing; airSimBar.Visible = showing;
+                bool showing = !toolbar.Visible;
+                toolbar.Visible = showing;
                 _btnToggleControls.Text = showing ? "▲ Hide Controls" : "▼ Show Controls";
             };
 
@@ -1404,6 +1395,20 @@ namespace HS175D
             SecControl(_chkShowSticks, 22);
             SecControl(_btnResetSticks, 26);
             SecEnd(_stickSettingsPanel);
+
+            // Connection: AirSim exe path/Launch-Kill, then Host/Port/Connect - previously two bars
+            // above the video; now one sidebar section instead so the video/toolbars can shift up.
+            SecBegin();
+            var lblAirSimPath = SecRow("AirSim exe path", _airSimPath);
+            SecControl(_btnLaunchAirSim, 26);
+            SecControl(_airSimStatus, 18);
+            var lblHost = SecRow("Host", _host);
+            var lblPort = SecRow("Port", _port);
+            SecControl(_btnConnect, 26);
+            SecEnd(_connectionPanel);
+            _tip.SetToolTip(_airSimPath, "Path to AirSimNH.exe (or any AirSim binary) - only used by Launch/Kill below, unrelated to the Connect fields.");
+            _tip.SetToolTip(_btnLaunchAirSim, "Starts AirSimNH.exe windowed (moved off-screen automatically once it appears, so it won't clutter your desktop) with shadows/post-process/effects/view-distance/AA/foliage quality turned down. Click again once running to kill it.");
+            _connectionPanel.Controls.AddRange(new Control[] { lblAirSimPath, _airSimPath, _btnLaunchAirSim, _airSimStatus, lblHost, _host, lblPort, _port, _btnConnect });
 
             BindValueLabel(lblStickHeight, _sldStickHeight, "Height", "px");
             BindValueLabel(lblStickSpacing, _sldStickSpacing, "Spacing", "px");
@@ -1785,6 +1790,25 @@ namespace HS175D
                 sbY += h + 6;
             }
 
+            // Status readout, fixed at the very top of the sidebar (no heading, to match the reference
+            // layout) so it can't move around as the window is resized - it used to float in the
+            // flight-controls row, which wraps/reflows and bounced these labels around.
+            _status.Location = new Point(sbX, sbY);
+            sideControls.Add(_status);
+            sbY += 18 + 4;
+            _dotConnected.Location = new Point(sbX, sbY);
+            _dotArmed.Location = new Point(sbX + 100, sbY);
+            sideControls.Add(_dotConnected);
+            sideControls.Add(_dotArmed);
+            sbY += 18 + 4;
+            _dotSticks.Location = new Point(sbX, sbY);
+            _dotGamepad.Location = new Point(sbX + 100, sbY);
+            sideControls.Add(_dotSticks);
+            sideControls.Add(_dotGamepad);
+            sbY += 18 + 10;
+
+            SideSection("CONNECTION");
+            SideItem(_connectionPanel, _connectionPanel.Height);
             SideSection("CAMERA");
             SideItem(_cameraHud, _cameraHud.Height);
             SideSection("DETECTION");
@@ -1811,7 +1835,7 @@ namespace HS175D
             SideItem(_airSimOptionsPanel, _airSimOptionsPanel.Height);
 
             // The groups were built hidden as popups; they're permanent content now.
-            foreach (var p in new[] { _flightSettingsPanel, _stickSettingsPanel, _perfSettingsPanel, _airSimOptionsPanel })
+            foreach (var p in new[] { _flightSettingsPanel, _stickSettingsPanel, _perfSettingsPanel, _airSimOptionsPanel, _connectionPanel })
                 p.Visible = true;
 
             _sideBar.Content.Controls.AddRange(sideControls.ToArray());
@@ -1910,16 +1934,13 @@ namespace HS175D
             _btnResetAirSim.Click += (s, e) => _settings.ResetGroup("airsim");
 
             // Dock order is resolved from the LAST child backwards, so the Fill goes in first and the
-            // bars added after it claim their edges before it gets the remainder: the four top bars
-            // span the full width, then the sidebar takes the right of what's left, then videoArea
-            // fills the rest. toolbar2 is added before toolbar so it lands BELOW it (closer to the
-            // video), matching the airSimBar/top/toolbar stacking already established here.
+            // bars added after it claim their edges before it gets the remainder: the toolbar rows span
+            // the full width, then the sidebar takes the right of what's left, then videoArea fills
+            // the rest. toolbar2 is added before toolbar so it lands BELOW it (closer to the video).
             Controls.Add(videoArea);
             Controls.Add(_sideBar);
             Controls.Add(toolbar2);
             Controls.Add(toolbar);
-            Controls.Add(top);
-            Controls.Add(airSimBar);   // added last -> frontmost in z-order -> docks above "top"
 
             _btnLaunchAirSim.Click += (s, e) => ToggleAirSimProcess();
             _btnConnect.Click += (s, e) => Toggle();
@@ -1928,7 +1949,9 @@ namespace HS175D
                 bool target = !_apiControlEnabled;
                 Safe(() => { _client.EnableApiControl(target); _apiControlEnabled = target; }, "enableApiControl", onSuccess: () =>
                 {
-                    _btnApiControl.Text = _apiControlEnabled ? "API Control: ON" : "Enable API Control";
+                    _tip.SetToolTip(_btnApiControl, _apiControlEnabled
+                        ? "API Control: ON - click to disable."
+                        : "Enable API Control - enableApiControl(true), required before armDisarm/MoveByStick will do anything.");
                     SetActive(_btnApiControl, _apiControlEnabled);
                 });
             };
@@ -1937,7 +1960,9 @@ namespace HS175D
                 bool target = !_armed;
                 Safe(() => { _client.ArmDisarm(target); _armed = target; }, "armDisarm", onSuccess: () =>
                 {
-                    _btnArm.Text = _armed ? "Disarm" : "Arm";
+                    _tip.SetToolTip(_btnArm, _armed
+                        ? "Armed - click to disarm."
+                        : "Arm - armDisarm, AirSim has no stick arm-gesture like the real drone, this is the only arm lever.");
                     SetDot(_dotArmed, _armed);
                     SetActive(_btnArm, _armed);
                 });
@@ -1948,7 +1973,9 @@ namespace HS175D
             _btnSticksLive.Click += (s, e) =>
             {
                 _sticksLive = !_sticksLive;
-                _btnSticksLive.Text = _sticksLive ? "Sticks: ON" : "Sticks: OFF";
+                _tip.SetToolTip(_btnSticksLive, _sticksLive
+                    ? "Sticks: ON - gating the ~33Hz moveByRollPitchYawrateThrottle loop. Click to stop."
+                    : "Sticks: OFF - gates the ~33Hz moveByRollPitchYawrateThrottle loop, same safety-gate idea as Form1's \"Enable flight commands\".");
                 SetDot(_dotSticks, _sticksLive);
                 SetActive(_btnSticksLive, _sticksLive);
             };
@@ -2611,7 +2638,9 @@ namespace HS175D
                 _videoClient.Disconnect();
                 _status.Text = "Disconnected"; _status.ForeColor = Theme.Danger;
                 _btnConnect.Text = "Connect";
-                _btnApiControl.Text = "Enable API Control"; _btnArm.Text = "Arm"; _btnSticksLive.Text = "Sticks: OFF";
+                _tip.SetToolTip(_btnApiControl, "Enable API Control - enableApiControl(true), required before armDisarm/MoveByStick will do anything.");
+                _tip.SetToolTip(_btnArm, "Arm - armDisarm, AirSim has no stick arm-gesture like the real drone, this is the only arm lever.");
+                _tip.SetToolTip(_btnSticksLive, "Sticks: OFF - gates the ~33Hz moveByRollPitchYawrateThrottle loop, same safety-gate idea as Form1's \"Enable flight commands\".");
                 SetDot(_dotConnected, false); SetDot(_dotArmed, false); SetDot(_dotSticks, false);
                 SetActive(_btnApiControl, false); SetActive(_btnArm, false); SetActive(_btnSticksLive, false);
                 SetFlightButtonsEnabled(false);

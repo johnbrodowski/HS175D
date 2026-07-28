@@ -233,6 +233,33 @@ namespace HS175D
             return b;
         }
 
+        /// <summary>Square, icon-only toolbar button (label text belongs in a tooltip instead) drawing
+        /// a hand-coloured IconGlyphs pictogram - see IconButton/IconGlyphs.cs for why (real colour
+        /// emoji rendering has no working path in WinForms/GDI+, WPF's text stack, or RichEdit).</summary>
+        public static IconButton IconBtn(string glyph, int x, int y, int size = 44)
+        {
+            var b = new IconButton(glyph) { Location = new Point(x, y), Size = new Size(size, size), IconSize = (int)(size * 0.55) };
+            StyleFlatButton(b);
+            return b;
+        }
+
+        /// <summary>Icon + caption toolbar button (text to the right or underneath the icon), same
+        /// reusable IconButton control with a caption position set instead of None.</summary>
+        public static IconButton IconBtn(string glyph, string caption, IconCaptionPosition captionPosition, int x, int y, int w, int h, int iconSize = 22)
+        {
+            var b = new IconButton(glyph, caption, captionPosition) { Location = new Point(x, y), Size = new Size(w, h), IconSize = iconSize, Font = new Font("Segoe UI", 9F) };
+            StyleFlatButton(b);
+            return b;
+        }
+
+        static void StyleFlatButton(Button b)
+        {
+            b.FlatStyle = FlatStyle.Flat; b.BackColor = Bg2; b.ForeColor = Text; b.UseVisualStyleBackColor = false;
+            b.FlatAppearance.BorderColor = Border;
+            b.FlatAppearance.MouseOverBackColor = AccentDim;
+            if (b is IconButton ib) ib.HoverBorderColor = Accent;
+        }
+
         public static Label Lbl(string text, int x, int y, Color? fore = null) => new()
         {
             Text = text, Location = new Point(x, y), AutoSize = true,

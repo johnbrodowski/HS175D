@@ -58,6 +58,7 @@ namespace HS175D
             _tabEsp32.Controls.Add(new Esp32Panel());
             _tabNrf24.Controls.Add(new Nrf24Panel());
             _tabAirSim.Controls.Add(new AirSimPanel());
+            _tabStreetView.Controls.Add(new StreetView.StreetViewPanel());
 
             Theme.Apply(this);
             Theme.StyleTabs(_tabs);

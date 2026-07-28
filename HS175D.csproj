@@ -9,6 +9,10 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Needed to host StreetView/PanoramaViewer.cs (a WPF Viewport3D control, via ElementHost) -
+         WPF's proper 3D cylindrical-projection pipeline is a much better fit for a navigable 360
+         panorama than reimplementing that perspective math by hand in GDI+. -->
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Needed for the OnnxRuntime.DirectML package's native runtimes\win-x64\native\*.dll assets
          (onnxruntime.dll, DirectML.dll) to actually get copied to the output directory - a plain
@@ -16,6 +20,15 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Enabling UseWPF alongside UseWindowsForms (for StreetView's ElementHost) changes which
+         implicit global usings the SDK generates - System.IO silently drops out of the auto-generated
+         set, which broke every file across the codebase that relied on it being implicit (FileStream,
+         StreamWriter, etc.). Restoring it explicitly here fixes all of them at once instead of hunting
+         down each file. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="9.0.0" />
@@ -61,6 +74,7 @@
     <Compile Remove="aircard_dump\**" />
     <Compile Remove="RtspClientBinding\**" />
     <Compile Remove="HS175D_MAUI\**" />
+    <Compile Remove="GMap.NET_Newest\**" />
     <EmbeddedResource Remove="docs\**" />
     <EmbeddedResource Remove="drone_protocol\**" />
     <EmbeddedResource Remove="WiFiClientBasic\**" />
@@ -68,6 +82,7 @@
     <EmbeddedResource Remove="aircard_dump\**" />
     <EmbeddedResource Remove="RtspClientBinding\**" />
     <EmbeddedResource Remove="HS175D_MAUI\**" />
+    <EmbeddedResource Remove="GMap.NET_Newest\**" />
     <None Remove="docs\**" />
     <None Remove="drone_protocol\**" />
     <None Remove="WiFiClientBasic\**" />
@@ -75,6 +90,17 @@
     <None Remove="aircard_dump\**" />
     <None Remove="RtspClientBinding\**" />
     <None Remove="HS175D_MAUI\**" />
+    <None Remove="GMap.NET_Newest\**" />
+    <!-- UseWPF (added for StreetView/PanoramaViewer.cs) makes the SDK glob **/*.xaml as WPF Page/
+         ApplicationDefinition items project-wide - these two trees have their own unrelated .xaml
+         (MAUI pages, several old GMap.NET WPF/Avalonia/Silverlight demos) that were never meant to be
+         part of this build and fail the WPF markup compiler if left in. -->
+    <Page Remove="HS175D_MAUI\**" />
+    <Page Remove="GMap.NET_Newest\**" />
+    <ApplicationDefinition Remove="HS175D_MAUI\**" />
+    <ApplicationDefinition Remove="GMap.NET_Newest\**" />
+    <Resource Remove="HS175D_MAUI\**" />
+    <Resource Remove="GMap.NET_Newest\**" />
   </ItemGroup>
 
 </Project>
