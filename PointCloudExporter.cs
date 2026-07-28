@@ -16,6 +16,7 @@ namespace HS175D
         public static void Export(string path, PointCloudModel cloud, PointCloudModel.Snapshot snap)
         {
             if (path.EndsWith(".ply", StringComparison.OrdinalIgnoreCase)) File.WriteAllText(path, BuildPly(snap), Encoding.ASCII);
+            else if (path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) File.WriteAllText(path, BuildCsv(cloud, snap), Encoding.UTF8);
             else if (path.EndsWith(".kmz", StringComparison.OrdinalIgnoreCase))
             {
                 using var fs = new FileStream(path, FileMode.Create);
@@ -25,6 +26,31 @@ namespace HS175D
             }
             else File.WriteAllText(path, BuildKml(cloud, snap), Encoding.UTF8);
         }
+
+        // One row per CloudPointView - the tabular alternative to PLY/KML for spreadsheet/CSV-consuming
+        // tools. Lat/Lon blank when no GPS anchor has arrived yet (same condition PLY/KML don't hit since
+        // they don't carry lat/lon per row the way this does).
+        static string BuildCsv(PointCloudModel cloud, PointCloudModel.Snapshot snap)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("X,Y,Z,Lat,Lon,ClassId,Label,Observations,Confidence,ErrorM,FirstSeen,LastSeen");
+            foreach (var p in snap.Points)
+            {
+                var ll = cloud.ToLatLon(p.X, p.Y);
+                sb.Append(Inv(p.X)).Append(',').Append(Inv(p.Y)).Append(',').Append(Inv(p.Z)).Append(',')
+                  .Append(ll is { } l ? Inv(l.Lat) : "").Append(',').Append(ll is { } l2 ? Inv(l2.Lon) : "").Append(',')
+                  .Append(p.ClassId).Append(',').Append(CsvField(p.Label)).Append(',')
+                  .Append(p.Observations).Append(',').Append(Inv(p.Confidence)).Append(',')
+                  .Append(double.IsNaN(p.ErrorM) ? "" : Inv(p.ErrorM)).Append(',')
+                  .Append(p.FirstSeen.ToString("O")).Append(',').Append(p.LastSeen.ToString("O"))
+                  .Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        static string CsvField(string s) => s.Contains(',') || s.Contains('"')
+            ? "\"" + s.Replace("\"", "\"\"") + "\""
+            : s;
 
         // ASCII PLY. Cloud frame X=north, Y=east, Z=up maps to a right-handed PLY (x=east, y=north,
         // z=up) so it opens the intuitive way up in a viewer.

@@ -13,15 +13,39 @@ namespace HS175D
     {
         readonly AirSimMultirotorClient _client;
         readonly Func<(float X, float Y, float Z)> _getDroneNed;
+        readonly Action<string>? _onUseAsTarget;
 
-        public SceneManagerForm(AirSimMultirotorClient client, Func<(float X, float Y, float Z)> getDroneNed)
+        // Curated actor-name keyword groups, shared by the Category dropdown (client-side substring
+        // search - see RefreshScene) and the quick-cull buttons (see Cull), so both use the one list
+        // instead of the buttons carrying their own separate regexes. Best-guess actor-name fragments for
+        // the AirSimNH neighborhood; if a category/cull reports 0, Refresh with an empty filter to read
+        // the real names and search by hand.
+        // Best-guess, not verified against a real AirSimNH actor listing - genuinely undocumented
+        // upstream, and the game only confirms actual names when Refresh (with an empty filter) is run
+        // against a live level. Use "Copy list" below to grab the real names and extend these. Internal
+        // (not private) so AirSimPanel's detection-side "animals only"/"unify animal classes" filters
+        // reuse the SAME taxonomy instead of carrying their own separate, driftable copy.
+        internal static readonly Dictionary<string, string[]> Categories = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Animals"] = new[] { "deer", "dog", "cat", "bird", "horse", "cow", "sheep", "raccoon", "elk", "fox", "rabbit", "goat", "pig", "duck", "chicken", "squirrel" },
+            ["Vehicles"] = new[] { "car", "vehicle", "sedan", "truck", "suv", "hatchback", "van", "sport" },
+            ["People"] = new[] { "person", "pedestrian", "human", "citizen", "people" },
+        };
+
+        public SceneManagerForm(AirSimMultirotorClient client, Func<(float X, float Y, float Z)> getDroneNed,
+            Action<string>? onUseAsTarget = null)
         {
             _client = client;
             _getDroneNed = getDroneNed;
+            _onUseAsTarget = onUseAsTarget;
             InitializeComponent();
             Theme.Apply(this);
-            txtSceneFilter.Text = ".*";
+            cboCategory.Items.Add("(all)");
+            foreach (var name in Categories.Keys) cboCategory.Items.Add(name);
+            cboCategory.SelectedIndex = 0;
         }
+
+        void cboCategory_SelectedIndexChanged(object? sender, EventArgs e) => RefreshScene();
 
         void Ui(Action a) { if (IsHandleCreated && !IsDisposed) { try { BeginInvoke(a); } catch { } } }
         void SetStatus(string s) => Ui(() => lblStatus.Text = s);
@@ -30,27 +54,54 @@ namespace HS175D
 
         void btnRefreshScene_Click(object? sender, EventArgs e) => RefreshScene();
 
+        // Grabs every actor NAME currently shown (Refresh with an empty filter/category first to see
+        // everything) so it can be pasted elsewhere - the real list is otherwise only visible on screen,
+        // and the Categories/Cull keyword lists above are guesses until checked against it.
+        void btnCopyList_Click(object? sender, EventArgs e)
+        {
+            var names = lstScene.Items.Cast<object>().Select(o => o.ToString() ?? "").Where(s => s.Length > 0).ToList();
+            if (names.Count == 0) { SetStatus("nothing listed - Refresh first."); return; }
+            try { Clipboard.SetText(string.Join(Environment.NewLine, names)); } catch { }
+            SetStatus($"copied {names.Count} actor name(s) to clipboard.");
+        }
+
+        // Plain substring search instead of the raw regex simListSceneObjects itself takes: always list
+        // EVERYTHING from AirSim, then filter client-side the same way btnRefreshAssets_Click already
+        // does for the asset list - so typing "bench" matches "bench", "bench_2", "Brown_Bench",
+        // "green_bench3", etc. A selected Category takes priority over the free-text box (matches any of
+        // that category's keywords); clear the category ("(all)") to go back to typing your own search.
         void RefreshScene()
         {
-            string filter = txtSceneFilter.Text.Trim();
-            if (filter.Length == 0) filter = ".*";
-            SetStatus($"listing /{filter}/ ...");
+            string freeText = txtSceneFilter.Text.Trim();
+            string? category = cboCategory.SelectedItem as string;
+            if (category == "(all)") category = null;
+            string[]? keywords = category != null && Categories.TryGetValue(category, out var kw) ? kw : null;
+
+            string what = keywords != null ? $"category '{category}'" : freeText.Length == 0 ? "all actors" : $"\"{freeText}\"";
+            SetStatus($"listing {what} ...");
             Task.Run(() =>
             {
                 try
                 {
-                    var names = _client.SimListSceneObjects(filter);
+                    var all = _client.SimListSceneObjects(".*");
+                    var names = all.Where(n => Matches(n, freeText, keywords)).ToArray();
                     Ui(() =>
                     {
                         lstScene.BeginUpdate();
                         lstScene.Items.Clear();
                         foreach (var n in names.OrderBy(s => s)) lstScene.Items.Add(n);
                         lstScene.EndUpdate();
-                        lblStatus.Text = $"{names.Length} actor(s) match /{filter}/";
+                        lblStatus.Text = $"{names.Length}/{all.Length} actor(s) match {what}";
                     });
                 }
                 catch (Exception ex) { SetStatus("list failed: " + ex.Message); }
             });
+        }
+
+        static bool Matches(string name, string freeText, string[]? keywords)
+        {
+            if (keywords != null) return keywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase));
+            return freeText.Length == 0 || name.Contains(freeText, StringComparison.OrdinalIgnoreCase);
         }
 
         void btnDestroySel_Click(object? sender, EventArgs e)
@@ -81,15 +132,12 @@ namespace HS175D
             });
         }
 
-        // Quick-cull shortcuts. The regexes are best-guess actor-name patterns for the AirSimNH
-        // neighborhood; if a cull reports 0, Refresh with ".*" to read the real names and filter by hand.
-        void btnCullDeer_Click(object? sender, EventArgs e) => Cull("[Dd]eer.*", "deer");
-        void btnCullVehicles_Click(object? sender, EventArgs e) =>
-            Cull("[Cc]ar.*|[Vv]ehicle.*|[Ss]edan.*|[Tt]ruck.*|SUV.*|[Hh]atchback.*|[Vv]an.*|[Ss]port.*", "cars");
-        void btnCullPeople_Click(object? sender, EventArgs e) =>
-            Cull("[Pp]erson.*|[Pp]edestrian.*|[Hh]uman.*|[Cc]itizen.*|[Pp]eople.*", "people");
+        // Quick-cull shortcuts, sharing the same keyword groups as the Category dropdown above.
+        void btnCullDeer_Click(object? sender, EventArgs e) => Cull(Categories["Animals"], "animals");
+        void btnCullVehicles_Click(object? sender, EventArgs e) => Cull(Categories["Vehicles"], "vehicles");
+        void btnCullPeople_Click(object? sender, EventArgs e) => Cull(Categories["People"], "people");
 
-        void Cull(string regex, string what)
+        void Cull(string[] keywords, string what)
         {
             SetStatus($"culling {what} ...");
             Task.Run(() =>
@@ -97,16 +145,36 @@ namespace HS175D
                 int ok = 0, total = 0;
                 try
                 {
-                    var names = _client.SimListSceneObjects(regex);
+                    var names = _client.SimListSceneObjects(".*").Where(n => Matches(n, "", keywords)).ToArray();
                     total = names.Length;
                     foreach (var n in names) { try { if (_client.SimDestroyObject(n)) ok++; } catch { } }
                 }
                 catch (Exception ex) { SetStatus($"cull {what} failed: {ex.Message}"); return; }
                 SetStatus(total == 0
-                    ? $"no actors matched {what} - Refresh with .* to see the real names."
+                    ? $"no actors matched {what} - Refresh with an empty filter to see the real names."
                     : $"{what}: destroyed {ok}/{total}");
                 RefreshScene();
             });
+        }
+
+        // Hands the selected actor's name off to whoever asked for it (AirSimPanel, via the orbit
+        // wizard) - this form doesn't know or care what happens with it beyond that.
+        //
+        // SIM-ONLY GROUND TRUTH, not a real-world capability: AirSimPanel resolves the name to a
+        // position via SimGetObjectPose, which only exists because AirSim can be asked "where is this
+        // actor really." A physical drone has no such oracle - it only ever has the vision pipeline
+        // (segmentation + camera geometry + multi-view ray fusion). This button is for validating/tuning
+        // the Solidify carve algorithm against a known-correct position in the sim, the same role
+        // QueryGroundTruth already plays for the passive cloud - it is deliberately NOT part of the
+        // production, vision-only lock path (CaptureFocusedObject / RunSegFrame's self-correcting lock),
+        // which is what actually has to work on real hardware.
+        void btnUseAsTarget_Click(object? sender, EventArgs e)
+        {
+            string? name = lstScene.SelectedItems.Cast<object>().Select(o => o.ToString()).FirstOrDefault(s => !string.IsNullOrEmpty(s));
+            if (name is null) { SetStatus("select an actor in the list first."); return; }
+            if (_onUseAsTarget is null) { SetStatus("no orbit wizard listening - nothing to send the target to."); return; }
+            _onUseAsTarget(name);
+            SetStatus($"'{name}' sent as orbit target.");
         }
 
         // --- assets + spawn --------------------------------------------------------------------

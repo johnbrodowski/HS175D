@@ -15,12 +15,16 @@ namespace HS175D
             this.lblScene = new System.Windows.Forms.Label();
             this.txtSceneFilter = new System.Windows.Forms.TextBox();
             this.btnRefreshScene = new System.Windows.Forms.Button();
+            this.lblCategory = new System.Windows.Forms.Label();
+            this.cboCategory = new System.Windows.Forms.ComboBox();
+            this.btnCopyList = new System.Windows.Forms.Button();
             this.lstScene = new System.Windows.Forms.ListBox();
             this.btnDestroySel = new System.Windows.Forms.Button();
             this.btnDestroyAll = new System.Windows.Forms.Button();
             this.btnCullDeer = new System.Windows.Forms.Button();
             this.btnCullVehicles = new System.Windows.Forms.Button();
             this.btnCullPeople = new System.Windows.Forms.Button();
+            this.btnUseAsTarget = new System.Windows.Forms.Button();
             this.lblAssets = new System.Windows.Forms.Label();
             this.txtAssetFilter = new System.Windows.Forms.TextBox();
             this.btnRefreshAssets = new System.Windows.Forms.Button();
@@ -48,7 +52,7 @@ namespace HS175D
             this.lblScene.Location = new System.Drawing.Point(12, 10);
             this.lblScene.Name = "lblScene";
             this.lblScene.Size = new System.Drawing.Size(200, 15);
-            this.lblScene.Text = "Scene objects (filter = regex):";
+            this.lblScene.Text = "Scene objects (plain text search):";
             //
             // txtSceneFilter
             //
@@ -66,12 +70,39 @@ namespace HS175D
             this.btnRefreshScene.Text = "Refresh";
             this.btnRefreshScene.Click += new System.EventHandler(this.btnRefreshScene_Click);
             //
+            // lblCategory
+            //
+            this.lblCategory.AutoSize = true;
+            this.lblCategory.Location = new System.Drawing.Point(12, 61);
+            this.lblCategory.Name = "lblCategory";
+            this.lblCategory.Size = new System.Drawing.Size(58, 15);
+            this.lblCategory.Text = "Category:";
+            //
+            // cboCategory
+            //
+            this.cboCategory.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.cboCategory.FormattingEnabled = true;
+            this.cboCategory.Location = new System.Drawing.Point(76, 58);
+            this.cboCategory.Name = "cboCategory";
+            this.cboCategory.Size = new System.Drawing.Size(150, 23);
+            this.cboCategory.TabIndex = 20;
+            this.cboCategory.SelectedIndexChanged += new System.EventHandler(this.cboCategory_SelectedIndexChanged);
+            //
+            // btnCopyList
+            //
+            this.btnCopyList.Location = new System.Drawing.Point(236, 58);
+            this.btnCopyList.Name = "btnCopyList";
+            this.btnCopyList.Size = new System.Drawing.Size(102, 23);
+            this.btnCopyList.TabIndex = 22;
+            this.btnCopyList.Text = "📋 Copy list";
+            this.btnCopyList.Click += new System.EventHandler(this.btnCopyList_Click);
+            //
             // lstScene
             //
             this.lstScene.Font = new System.Drawing.Font("Consolas", 9F);
             this.lstScene.FormattingEnabled = true;
             this.lstScene.ItemHeight = 15;
-            this.lstScene.Location = new System.Drawing.Point(12, 62);
+            this.lstScene.Location = new System.Drawing.Point(12, 90);
             this.lstScene.Name = "lstScene";
             this.lstScene.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended;
             this.lstScene.Size = new System.Drawing.Size(326, 304);
@@ -79,7 +110,7 @@ namespace HS175D
             //
             // btnDestroySel
             //
-            this.btnDestroySel.Location = new System.Drawing.Point(12, 378);
+            this.btnDestroySel.Location = new System.Drawing.Point(12, 406);
             this.btnDestroySel.Name = "btnDestroySel";
             this.btnDestroySel.Size = new System.Drawing.Size(160, 28);
             this.btnDestroySel.TabIndex = 3;
@@ -88,7 +119,7 @@ namespace HS175D
             //
             // btnDestroyAll
             //
-            this.btnDestroyAll.Location = new System.Drawing.Point(178, 378);
+            this.btnDestroyAll.Location = new System.Drawing.Point(178, 406);
             this.btnDestroyAll.Name = "btnDestroyAll";
             this.btnDestroyAll.Size = new System.Drawing.Size(160, 28);
             this.btnDestroyAll.TabIndex = 4;
@@ -97,7 +128,7 @@ namespace HS175D
             //
             // btnCullDeer
             //
-            this.btnCullDeer.Location = new System.Drawing.Point(12, 410);
+            this.btnCullDeer.Location = new System.Drawing.Point(12, 438);
             this.btnCullDeer.Name = "btnCullDeer";
             this.btnCullDeer.Size = new System.Drawing.Size(104, 28);
             this.btnCullDeer.TabIndex = 5;
@@ -106,7 +137,7 @@ namespace HS175D
             //
             // btnCullVehicles
             //
-            this.btnCullVehicles.Location = new System.Drawing.Point(122, 410);
+            this.btnCullVehicles.Location = new System.Drawing.Point(122, 438);
             this.btnCullVehicles.Name = "btnCullVehicles";
             this.btnCullVehicles.Size = new System.Drawing.Size(104, 28);
             this.btnCullVehicles.TabIndex = 6;
@@ -115,12 +146,21 @@ namespace HS175D
             //
             // btnCullPeople
             //
-            this.btnCullPeople.Location = new System.Drawing.Point(232, 410);
+            this.btnCullPeople.Location = new System.Drawing.Point(232, 438);
             this.btnCullPeople.Name = "btnCullPeople";
             this.btnCullPeople.Size = new System.Drawing.Size(106, 28);
             this.btnCullPeople.TabIndex = 7;
             this.btnCullPeople.Text = "🚶 Cull people";
             this.btnCullPeople.Click += new System.EventHandler(this.btnCullPeople_Click);
+            //
+            // btnUseAsTarget
+            //
+            this.btnUseAsTarget.Location = new System.Drawing.Point(12, 470);
+            this.btnUseAsTarget.Name = "btnUseAsTarget";
+            this.btnUseAsTarget.Size = new System.Drawing.Size(326, 28);
+            this.btnUseAsTarget.TabIndex = 21;
+            this.btnUseAsTarget.Text = "🎯 Use as target (sim ground truth - testing only)";
+            this.btnUseAsTarget.Click += new System.EventHandler(this.btnUseAsTarget_Click);
             //
             // lblAssets
             //
@@ -269,7 +309,7 @@ namespace HS175D
             // lblStatus
             //
             this.lblStatus.AutoSize = true;
-            this.lblStatus.Location = new System.Drawing.Point(12, 452);
+            this.lblStatus.Location = new System.Drawing.Point(12, 508);
             this.lblStatus.Name = "lblStatus";
             this.lblStatus.Size = new System.Drawing.Size(300, 15);
             this.lblStatus.Text = "Ready. Refresh to list the running level's actors.";
@@ -278,16 +318,20 @@ namespace HS175D
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(726, 480);
+            this.ClientSize = new System.Drawing.Size(726, 536);
             this.Controls.Add(this.lblScene);
             this.Controls.Add(this.txtSceneFilter);
             this.Controls.Add(this.btnRefreshScene);
+            this.Controls.Add(this.lblCategory);
+            this.Controls.Add(this.cboCategory);
+            this.Controls.Add(this.btnCopyList);
             this.Controls.Add(this.lstScene);
             this.Controls.Add(this.btnDestroySel);
             this.Controls.Add(this.btnDestroyAll);
             this.Controls.Add(this.btnCullDeer);
             this.Controls.Add(this.btnCullVehicles);
             this.Controls.Add(this.btnCullPeople);
+            this.Controls.Add(this.btnUseAsTarget);
             this.Controls.Add(this.lblAssets);
             this.Controls.Add(this.txtAssetFilter);
             this.Controls.Add(this.btnRefreshAssets);
@@ -318,12 +362,16 @@ namespace HS175D
         private System.Windows.Forms.Label lblScene;
         private System.Windows.Forms.TextBox txtSceneFilter;
         private System.Windows.Forms.Button btnRefreshScene;
+        private System.Windows.Forms.Label lblCategory;
+        private System.Windows.Forms.ComboBox cboCategory;
+        private System.Windows.Forms.Button btnCopyList;
         private System.Windows.Forms.ListBox lstScene;
         private System.Windows.Forms.Button btnDestroySel;
         private System.Windows.Forms.Button btnDestroyAll;
         private System.Windows.Forms.Button btnCullDeer;
         private System.Windows.Forms.Button btnCullVehicles;
         private System.Windows.Forms.Button btnCullPeople;
+        private System.Windows.Forms.Button btnUseAsTarget;
         private System.Windows.Forms.Label lblAssets;
         private System.Windows.Forms.TextBox txtAssetFilter;
         private System.Windows.Forms.Button btnRefreshAssets;

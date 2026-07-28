@@ -453,6 +453,11 @@ namespace HS175D
         // writes _pitch/_roll/_yaw/_throttle and rides ControlLoop's smoothing; grabbing a stick aborts.
         volatile bool _orbiting;
         volatile float _orbitCenterX, _orbitCenterY;
+        int _tiltBeforeOrbit;   // _sldCameraTilt.Value saved by StartOrbitScan, restored by StopOrbit
+        // One-shot: set by a caller (e.g. the orbit wizard) right before StartOrbitScan, invoked-and-
+        // cleared by StopOrbit with its own "why" string so the caller knows exactly when an orbit ends
+        // and whether it was a clean completion or an abort, without polling _orbiting.
+        Action<string>? _onOrbitDone;
         volatile float _orbitRadiusM = 8f;       // distance from the object (live-tunable)
         volatile float _orbitAltM = 6f;          // altitude to hold, metres AGL
         volatile float _orbitSpeedMps = 2.5f;    // tangential speed (m/s), live from the Orbit speed slider
@@ -636,7 +641,10 @@ namespace HS175D
         readonly Button _btnScan = Theme.Btn("🛰 Orbit Scan", 0, 0, 120);
         readonly Button _btnSaveLoc = Theme.Btn("📌 Save Loc", 0, 0, 100);
         readonly Button _btnGoLoc = Theme.Btn("🚀 Go Loc", 0, 0, 96);
+        readonly Button _btnOrbitWizard = Theme.Btn("🧙 Auto Scan", 0, 0, 120);
+        readonly Button _btnWorldMap = Theme.Btn("🌍 World Map", 0, 0, 120);
         SceneManagerForm? _sceneManager;   // modeless singleton - reused across opens
+        OrbitWizardForm? _orbitWizard;     // modeless singleton - reused across opens
         readonly ComboBox _cboSegModel = new()
         {
             Width = 160, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
@@ -644,6 +652,10 @@ namespace HS175D
         };
         bool _cloudEnabled;
         readonly PointCloudModel _pointCloud = new();
+        // Live rough "world model" (WorldObjectRegistry.cs / WorldMapForm.cs): one primitive per detected
+        // real object, fed passively from the same ProjectDetectionToCloud path the point cloud uses.
+        readonly WorldObjectRegistry _worldObjects = new();
+        WorldMapForm? _worldMapForm;   // modeless singleton, reused across opens
         // Segmentation detector for the cloud (version-agnostic). Loaded lazily from the model the
         // _cboSegModel picker selects among models/*seg*.onnx; _segTriedLoad stops a missing/failed
         // model from being retried every frame. _segBoundaryPts = latest mask outline for the overlay.
@@ -658,6 +670,28 @@ namespace HS175D
         // like a blob" was exactly this. Boundary-only gives a real, recognisable silhouette that builds
         // up cleanly across multiple viewing angles instead of one indiscriminate mass.
         const int CloudBoundaryStride = 1, CloudInteriorStride = 0;
+
+        // --- Animal class-flicker handling (generalizes the old hardcoded "statue read as horse"
+        // diagnostic - see ClassifyDetection) -------------------------------------------------------
+        // On an ambiguous real object (the deer statue / "monument"), the detector flickers between
+        // several animal classes frame to frame - cow, sheep, pig, cat, dog, bird, elk, etc - instead of
+        // settling on one. Two independent, session-only toggles (deliberately NOT persisted via
+        // _settings.Register - off again every launch, opt in per test): _chkUnifyAnimals folds every
+        // Categories["Animals"] class into one shared "animal" identity so the flicker can't fragment one
+        // physical object into separate per-class ghosts; _chkAnimalsOnly drops every non-animal
+        // detection outright so an unrelated misdetection can't sneak into the cloud/triangulation while
+        // hunting animals specifically. Independent of each other - either, both, or neither can be on.
+        readonly CheckBox _chkUnifyAnimals = new() { Text = "Unify animal classes", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = false };
+        readonly CheckBox _chkAnimalsOnly = new() { Text = "Animals only", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = false };
+        // Extra, user-adjustable floor on TOP of YoloSegDetector's own fixed internal ConfThreshold
+        // (0.35) - raises the bar further so flickery low-confidence guesses get dropped before they
+        // ever reach triangulation/the cloud. Percent (0-95); separate from PointCloudForm's own
+        // confidence slider, which filters already-accumulated CloudPoints post-hoc rather than raw
+        // detections pre-hoc - both stay available, doing different jobs.
+        readonly TrackBar _sldMinDetectConf = new() { Minimum = 0, Maximum = 95, Value = 35, TickFrequency = 10, AutoSize = false };
+        float MinDetectConf => _sldMinDetectConf.Value / 100f;
+        readonly Panel _detectHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
+
         YoloOnnxDetector? _yolo;
         readonly object _fullFrameLock = new();
         Bitmap? _latestFullFrame;
@@ -681,7 +715,67 @@ namespace HS175D
         // folds ONLY the centred target into the cloud, force-labelled with this class, and ignores every
         // other object - the fix for one label-flickering object splitting into co-located per-class
         // ghosts (the statue's "two groups"), and the capture gate the orbit scan drives.
-        (double X, double Y, int ClassId, string Label)? _scanTarget;
+        // BaseZ is the target's own measured ground-contact NED Z from multi-view ray fusion (set once
+        // RunSegFrame's locked branch gets a converged AddRayObservation fix) - used directly as
+        // RunCarve's carve-box ground - this is the production, vision-only path (works on real
+        // hardware, no simulator required). CenterZ is a coarser, SIM-ONLY alternative from an external
+        // ground-truth pose (Scene Manager's "Use as target", via SimGetObjectPose - see
+        // OnUseAsOrbitTarget's own comment for why this can never be a real-world capability) where the
+        // actor's pivot convention (base vs. centre) isn't knowable generically, so RunCarve centres the
+        // fixed carve box on it instead of treating it as the exact ground. Both null falls back to the
+        // global _pointCloud.GroundZ. Carrying a per-target Z is what lets the carve box actually
+        // straddle the object when its real elevation differs from the takeoff pad, instead of assuming
+        // every target
+        // sits on the same flat plane.
+        readonly record struct ScanTarget(double X, double Y, int ClassId, string Label, double? BaseZ, double? CenterZ);
+        ScanTarget? _scanTarget;
+
+        // --- Voxel-carve capture (locked-target multi-view solidify) --------------------------------
+        // Buffered while _scanTarget is locked - each locked+centred RunSegFrame call's camera pose plus
+        // that frame's own decoded SegDetection (Box+Mask), capped so an indefinitely long orbit/hover
+        // can't grow this without bound. VoxelCarver.Carve turns the buffer into a shell point set on
+        // demand (Solidify button). Locking a target now means "capture this for Solidify" - see the
+        // locked branch of RunSegFrame, which buffers INSTEAD OF billboard-filling while locked, so a
+        // fresh pile of the old blobby fill can't accumulate underneath the shell during the same orbit.
+        const int CarveBufferCap = 300;
+        const int MinCarveFrames = 12;                 // too few viewpoints under-constrain the hull - guard, not science
+        // Box size + voxel resolution, now adjustable (were fixed consts). For a small object the fixed
+        // 3m box used to waste almost the whole voxel budget on empty space around it, so even a
+        // pixel-perfect per-frame mask still carved out as a blocky result once rasterised into 10cm
+        // cells - individual antler tines/thin legs are at or below that cell size and get lost. Shrink
+        // the box to just bound the object AND shrink the voxel size and the SAME compute budget resolves
+        // much finer detail. Voxel count is a CUBE of RadiusM/VoxelM (nx=ny~=2*Radius/Voxel, nz~=Height/
+        // Voxel), tested against every buffered frame, so pushing VoxelM down or Radius/Height up gets
+        // expensive fast - see the tooltip on _sldCarveVoxel for the actual math.
+        readonly TrackBar _sldCarveRadius = new() { Minimum = 50, Maximum = 500, Value = 300, TickFrequency = 50, AutoSize = false };   // cm
+        readonly TrackBar _sldCarveHeight = new() { Minimum = 50, Maximum = 500, Value = 300, TickFrequency = 50, AutoSize = false };   // cm
+        readonly TrackBar _sldCarveVoxel = new() { Minimum = 2, Maximum = 30, Value = 10, TickFrequency = 2, AutoSize = false };        // cm
+        double CarveRadiusM => _sldCarveRadius.Value / 100.0;
+        double CarveHeightM => _sldCarveHeight.Value / 100.0;
+        double CarveVoxelM => _sldCarveVoxel.Value / 100.0;
+        readonly Panel _carveHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
+        readonly object _carveBufferLock = new();
+        readonly List<VoxelCarver.CarveFrame> _carveBuffer = new();
+        // Live incremental re-carve while an orbit is actively locked onto a target - re-runs the same
+        // carve the Solidify button does, so Cloud View's shape visibly firms up DURING the pass as new
+        // segments arrive instead of only after one manual click at the end. Shares _solidifying with the
+        // button so the two can't run concurrently. See MaybeLiveCarve.
+        //
+        // Each cycle is a FULL recompute over every buffered frame so far, not an incremental add - space
+        // carving isn't additive like a LiDAR sweep, it's "which voxels survive against every view we
+        // have"; RunCarve replaces the previous injection (RemoveLabel) rather than piling a new shell on
+        // top of the old one, on purpose - keeping both around was the bug that made an old wrong guess
+        // sit right next to the correct shape. That means the shell SHOULD look different between cycles
+        // early on (few, noisy views) and settle down as more accumulate. Gating purely on elapsed time
+        // re-ran the carve on a barely-changed buffer, which read as "randomly reshuffling" instead of
+        // "refining" - LiveCarveMinNewFrames requires a real amount of new evidence (not just time) between
+        // cycles so each update is an actual step forward.
+        const double LiveCarveIntervalSec = 2.5;
+        const int LiveCarveMinNewFrames = 15;
+        DateTime _lastLiveCarve = DateTime.MinValue;
+        int _lastLiveCarveFrameCount;
+        readonly Button _btnSolidify = Theme.Btn("🧊 Solidify", 0, 0, 120);
+        volatile bool _solidifying;
 
         volatile bool _shuttingDown;            // set first in Disposed so late redraws bail before touching disposed frames
         volatile bool _showLookOverlays;        // L toggles the red-ahead reticle + green boresight laser
@@ -963,7 +1057,7 @@ namespace HS175D
             _btnScene.Click += (s, e) =>
             {
                 if (_sceneManager == null || _sceneManager.IsDisposed)
-                    _sceneManager = new SceneManagerForm(_client, () => (_droneX, _droneY, -_droneAltM));
+                    _sceneManager = new SceneManagerForm(_client, () => (_droneX, _droneY, -_droneAltM), OnUseAsOrbitTarget);
                 _sceneManager.Show();
                 _sceneManager.BringToFront();
             };
@@ -976,7 +1070,16 @@ namespace HS175D
             _btnGoLoc.Location = new Point(856, 6);
             _tip.SetToolTip(_btnGoLoc, "Teleports the drone to the saved location (position + heading). Instant jump, not a flight. Persists across sessions.");
             _btnGoLoc.Click += (s, e) => GoToSavedLocation();
-            toolbar2.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, lblSegModel, _cboSegModel });
+            _btnSolidify.Location = new Point(964, 6);
+            _tip.SetToolTip(_btnSolidify, "Runs Shape-from-Silhouette voxel carving over every frame captured while a target was locked (Space), replacing the flat 'billboard' guess with a real carved 3D shell. Lock (Space), orbit the object (Orbit Scan works well), then click this.");
+            _btnSolidify.Click += (s, e) => Solidify();
+            _btnOrbitWizard.Location = new Point(1092, 6);
+            _tip.SetToolTip(_btnOrbitWizard, "Opens the Orbit Scan wizard: pick a target (from Scene Manager's 'Use as target', or your current Space lock), set radius/altitude/speed/zoom, hit Go - it locks, orbits, solidifies, and exports on its own.");
+            _btnOrbitWizard.Click += (s, e) => { var w = EnsureOrbitWizard(); w.Show(); w.BringToFront(); };
+            _btnWorldMap.Location = new Point(1220, 6);
+            _tip.SetToolTip(_btnWorldMap, "Opens the live World Model view: a rough 3D map that drops a simple primitive (box/tree/capsule) for each object detected while flying, built passively as you go. Turn Detect or Cloud on and just fly - no locking or orbiting needed.");
+            _btnWorldMap.Click += (s, e) => { var w = EnsureWorldMapForm(); w.Show(); w.BringToFront(); };
+            toolbar2.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, lblSegModel, _cboSegModel });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
@@ -1208,6 +1311,34 @@ namespace HS175D
             SecEnd(_cameraHud);
             _tip.SetToolTip(_btnResetCamera, "Restores the camera tilt and zoom to their built-in defaults.");
             _cameraHud.Controls.AddRange(new Control[] { _btnBottomCam, lblCameraTilt, _sldCameraTilt, lblCameraZoom, _sldCameraZoom, _btnResetCamera });
+
+            // Animal class-flicker handling - see the fields' own doc comment for why these exist.
+            SecBegin();
+            SecControl(_chkUnifyAnimals, 22);
+            SecControl(_chkAnimalsOnly, 22);
+            var lblMinDetectConf = SecRow("Min detect confidence", _sldMinDetectConf);
+            BindValueLabel(lblMinDetectConf, _sldMinDetectConf, "Min detect confidence", "%");
+            SecEnd(_detectHud);
+            _detectHud.Controls.AddRange(new Control[] { _chkUnifyAnimals, _chkAnimalsOnly, lblMinDetectConf, _sldMinDetectConf });
+            _tip.SetToolTip(_chkUnifyAnimals, "Folds every detected animal class (deer/cow/sheep/pig/cat/dog/bird/elk/...) into one shared identity, so a flickering guess on the same real object doesn't fragment it into separate per-class ghosts in the cloud. Session-only, resets off on restart.");
+            _tip.SetToolTip(_chkAnimalsOnly, "Drops every non-animal detection outright, so hunting a specific animal isn't polluted by unrelated misdetections. Session-only, resets off on restart.");
+            _tip.SetToolTip(_sldMinDetectConf, "Extra floor on top of the detector's own built-in minimum (35%) - raise it to reject lower-confidence, flickery guesses. Separate from Cloud View's own confidence slider, which filters already-accumulated points rather than raw detections.");
+
+            // Solidify/carve box size + resolution - see the fields' own doc comment above for why
+            // shrinking BOTH the box and the voxel size together gets finer detail for a small object
+            // within the same compute budget.
+            SecBegin();
+            var lblCarveRadius = SecRow("Carve box radius", _sldCarveRadius);
+            var lblCarveHeight = SecRow("Carve box height", _sldCarveHeight);
+            var lblCarveVoxel = SecRow("Carve resolution", _sldCarveVoxel);
+            BindValueLabel(lblCarveRadius, _sldCarveRadius, "Carve box radius", " cm");
+            BindValueLabel(lblCarveHeight, _sldCarveHeight, "Carve box height", " cm");
+            BindValueLabel(lblCarveVoxel, _sldCarveVoxel, "Carve resolution", " cm");
+            SecEnd(_carveHud);
+            _carveHud.Controls.AddRange(new Control[] { lblCarveRadius, _sldCarveRadius, lblCarveHeight, _sldCarveHeight, lblCarveVoxel, _sldCarveVoxel });
+            _tip.SetToolTip(_sldCarveRadius, "Half-width of the box Solidify carves, centred on the locked target. Shrink this to roughly the object's real size (e.g. ~75cm for a ~1.2m/4ft statue) instead of the default 3m, which wastes most of the voxel budget on empty space around a small object.");
+            _tip.SetToolTip(_sldCarveHeight, "Total height of the carve box. Shrink toward the object's real height for the same reason as the radius.");
+            _tip.SetToolTip(_sldCarveVoxel, "Voxel cell size - the actual resolution limit on carved detail (a leg/antler thinner than this gets lost or blobs together), independent of how precise the per-frame mask outline is. Smaller = finer but MUCH slower: voxel count scales as (2*radius/this)^2 * (height/this), tested against every buffered frame, so going from 10cm to 5cm is roughly an 8x cost increase. Shrink the box above first, then this.");
             // Driving the slider (rather than _cameraTiltRad directly) keeps its label, its position and
             // the committed angle in agreement; the explicit assignment afterwards covers the case where
             // the value didn't actually change, which fires no ValueChanged.
@@ -1473,6 +1604,10 @@ namespace HS175D
 
             SideSection("CAMERA");
             SideItem(_cameraHud, _cameraHud.Height);
+            SideSection("DETECTION");
+            SideItem(_detectHud, _detectHud.Height);
+            SideSection("CARVE");
+            SideItem(_carveHud, _carveHud.Height);
             SideSection("TRIM");
             SideItem(_trimHud, _trimHud.Height);
             SideSection("CAPTURE");
@@ -2209,25 +2344,26 @@ namespace HS175D
             return h;
         }
 
-        // --- TEMPORARY diagnostic aid (2026-07-26) -------------------------------------------------
-        // This sim scene's detector flickers between animal classes on what's actually a static park
-        // bench, fragmenting one physical object into separate per-class ghost points in the cloud
-        // (same root cause as the earlier "statue read as horse" ghosting). Until real class-flicker
-        // robustness lands, canonicalize this configured label group to one identity and drop every
-        // other class from cloud/triangulation ingestion, so a test run isn't polluted by unrelated
-        // detections. Remove this block (and its two call sites) once no longer needed.
-        static readonly HashSet<string> DiagAllowedLabels = new(StringComparer.OrdinalIgnoreCase) { "deer", "dog", "horse" };
-        const string DiagCanonicalLabel = "animal";
-        static bool DiagCanonicalize(string label, out string canonLabel, out int canonClassId)
+        // --- Animal class-flicker canonicalization -------------------------------------------------
+        // Generalizes an earlier hardcoded diagnostic (a fixed 3-class allowlist that always force-
+        // canonicalized and always dropped everything else) into the two independent, optional toggles
+        // declared next to _chkUnifyAnimals above: on an ambiguous real object (a statue, a park bench)
+        // the detector flickers between several classes frame to frame, which otherwise fragments one
+        // physical object into separate per-class ghost points. Reuses SceneManagerForm's Animals
+        // taxonomy as the one source of truth for "what counts as an animal" rather than keeping a
+        // second, driftable copy. Returns false to mean "drop this detection" (only possible when
+        // Animals-only is checked and this isn't one); true otherwise, with outLabel/outClassId set to
+        // either the unified "animal" identity or the label as detected.
+        const string UnifiedAnimalLabel = "animal";
+        static bool IsAnimalLabel(string label) =>
+            SceneManagerForm.Categories["Animals"].Any(k => label.Contains(k, StringComparison.OrdinalIgnoreCase));
+        bool ClassifyDetection(string label, out string outLabel, out int outClassId)
         {
-            if (DiagAllowedLabels.Contains(label))
-            {
-                canonLabel = DiagCanonicalLabel;
-                canonClassId = StableClassId(DiagCanonicalLabel);
-                return true;
-            }
-            canonLabel = label; canonClassId = 0;
-            return false;
+            bool isAnimal = IsAnimalLabel(label);
+            if (_chkAnimalsOnly.Checked && !isAnimal) { outLabel = label; outClassId = 0; return false; }
+            if (_chkUnifyAnimals.Checked && isAnimal) { outLabel = UnifiedAnimalLabel; outClassId = StableClassId(UnifiedAnimalLabel); return true; }
+            outLabel = label; outClassId = StableClassId(label);
+            return true;
         }
 
         // Populate the seg-model picker from any *.onnx in models/ whose name contains "seg". Lets the
@@ -2472,6 +2608,12 @@ namespace HS175D
             catch (OperationCanceledException) { }
         }
 
+        // Down-tilt that keeps the camera framed on the orbit centre at the given radius/altitude - the
+        // one formula StartOrbitScan and the orbit wizard's live preview both use, so the preview never
+        // drifts from what a real orbit will actually set.
+        internal static int ComputeOrbitTiltDeg(float altM, float radiusM) =>
+            -(int)Math.Round(Math.Atan2(altM, radiusM) * 180.0 / Math.PI);
+
         // Automated orbit scan. Sets up the target lock + camera framing, then flies a circle around the
         // object while RunSegFrame captures it. Same cancellation contract as AlignLoop: touch a stick and
         // it aborts. Runs on the UI thread (button click) so the PerformClick/slider calls are safe.
@@ -2485,13 +2627,18 @@ namespace HS175D
             // Centre = the locked target if we have one, else the point directly below the drone now
             // (fly over the object with the bottom camera, then hit Scan - that nadir IS the object).
             (double X, double Y) centre = _scanTarget is { } t ? (t.X, t.Y) : (_droneX, _droneY);
-            if (_scanTarget is null) _scanTarget = (centre.X, centre.Y, 900, "target");
+            if (_scanTarget is null) { _scanTarget = new ScanTarget(centre.X, centre.Y, 900, "target", null, null); ClearCarveBuffer(); }
             _orbitCenterX = (float)centre.X; _orbitCenterY = (float)centre.Y;
             _orbitSwept = 0; _orbitLastAngle = double.NaN; _orbitReachedRadius = false;
             _orbitStartSec = _controlSw.Elapsed.TotalSeconds;
 
             if (_bottomCam) _btnBottomCam.PerformClick();                 // side-on view, not nadir
-            int tiltDeg = -(int)Math.Round(Math.Atan2(_orbitAltM, _orbitRadiusM) * 180.0 / Math.PI);
+            // Remember the tilt as it stood right before the orbit takes it over (StopOrbit puts it
+            // back) - captured AFTER the bottom-cam toggle-off above so this is the "normal" tilt, not a
+            // bottom-cam one. The auto-computed down-angle below is still calculated, not hardcoded -
+            // only the "restore it afterward" step was missing.
+            _tiltBeforeOrbit = _sldCameraTilt.Value;
+            int tiltDeg = ComputeOrbitTiltDeg(_orbitAltM, _orbitRadiusM);
             _sldCameraTilt.Value = Math.Clamp(tiltDeg, _sldCameraTilt.Minimum, _sldCameraTilt.Maximum);
             if (!_cloudEnabled) _btnCloud.PerformClick();                 // ensure RunSegFrame is capturing
             _aligning = false;                                           // don't let align fight the orbit
@@ -2529,7 +2676,13 @@ namespace HS175D
             _orbiting = false;
             _autopilotDirect = false;                                    // restore expo for the human sticks
             _pitch = 0f; _roll = 0f; _yaw = 0f; _throttle = 0f;          // hand back to position hold
-            UiInvoke(() => _lblSurvey.Text = why);
+            UiInvoke(() =>
+            {
+                _sldCameraTilt.Value = Math.Clamp(_tiltBeforeOrbit, _sldCameraTilt.Minimum, _sldCameraTilt.Maximum);
+                _lblSurvey.Text = why;
+            });
+            var done = _onOrbitDone; _onOrbitDone = null;
+            done?.Invoke(why);
         }
 
         async Task OrbitLoop(CancellationToken ct)
@@ -2541,7 +2694,7 @@ namespace HS175D
                     if (_orbiting && _client.Connected && _armed && _sticksLive)
                     {
                         if (_stickLeft.Dragging || _stickRight.Dragging) StopOrbit("Orbit aborted (manual stick input)");
-                        else DriveOrbit();
+                        else { DriveOrbit(); MaybeLiveCarve(); }
                     }
                     await Task.Delay(50, ct);
                 }
@@ -2865,7 +3018,7 @@ namespace HS175D
                             if (snapshot != null)
                             {
                                 var size = snapshot.Size;
-                                var dets = _yolo.Detect(snapshot);
+                                var dets = _yolo.Detect(snapshot).Where(d => d.Confidence >= MinDetectConf).ToList();
                                 snapshot.Dispose();
 
                                 // Stash for the Space hotkey (focused crosshair capture).
@@ -2885,7 +3038,7 @@ namespace HS175D
                                     float ox = _droneX, oy = _droneY;
                                     foreach (var (label, box, conf) in dets)
                                     {
-                                        if (!DiagCanonicalize(label, out var canonLabel, out var canonClassId)) continue;
+                                        if (!ClassifyDetection(label, out var canonLabel, out var canonClassId)) continue;
                                         float bx = box.Left + box.Width / 2f, by = box.Top + box.Height / 2f;
                                         double bearingDeg = cam.AzimuthDeg(bx, by);
                                         var fusedXY = _triangulation.AddAutoDetection(canonLabel, ox, oy, bearingDeg);
@@ -2987,6 +3140,17 @@ namespace HS175D
             else if (groundCast is { } gc) { basePt = gc; usedFused = false; }
             else return;
 
+            // Feed the live world-model registry (one primitive per real object), independent of the
+            // point-cloud fill below - runs for every passive detection, before any ContactOnly/other
+            // early return. Position is the ground-contact point converted to up-positive world Z;
+            // width/height are the rough box span at this object's depth (see CameraModel.EstimateSpanM).
+            double objDepth = (basePt - cam.Origin).Dot(cam.Forward);
+            if (objDepth > 0)
+            {
+                var (wM, hM) = cam.EstimateSpanM(box.Left, box.Top, box.Right, box.Bottom, objDepth);
+                _worldObjects.Observe(label, classId, new Vec3(basePt.X, basePt.Y, -basePt.Z), wM, hM, conf, when);
+            }
+
             try
             {
                 File.AppendAllText(DiagGroundCastLogPath, string.Join(",",
@@ -3017,9 +3181,8 @@ namespace HS175D
             // single point the way an untriangulated one still should be.
             if (!usedFused)
             {
-                var spanL = cam.ProjectAtDepth(cam.Ray(box.Left, box.Bottom), depth);
-                var spanR = cam.ProjectAtDepth(cam.Ray(box.Right, box.Bottom), depth);
-                if ((spanR - spanL).Length > _pointCloud.MaxObjectSpanM) return;
+                var (widthM, _) = cam.EstimateSpanM(box.Left, box.Top, box.Right, box.Bottom, depth);
+                if (widthM > _pointCloud.MaxObjectSpanM) return;
             }
 
             foreach (var (u, v, isBoundary) in samples)
@@ -3094,11 +3257,238 @@ namespace HS175D
             // Lock onto this object so the passive cloud now folds in ONLY it, force-labelled, ignoring
             // everything else and immune to YOLO label flicker (Esc to unlock). Prefer the triangulated
             // fix as the lock point; fall back to the single-frame ground-cast.
-            if (fused is { } lf) _scanTarget = (lf.X, lf.Y, obj.ClassId, obj.Label);
-            else if (groundCast is { } lg) _scanTarget = (lg.X, lg.Y, obj.ClassId, obj.Label);
+            if (fused is { } lf) { _scanTarget = new ScanTarget(lf.X, lf.Y, obj.ClassId, obj.Label, null, null); ClearCarveBuffer(); }
+            else if (groundCast is { } lg) { _scanTarget = new ScanTarget(lg.X, lg.Y, obj.ClassId, obj.Label, null, null); ClearCarveBuffer(); }
 
             string fix = fused is { } ff ? $"fix ~({ff.X:F0},{ff.Y:F0})" : "bearing only - capture another angle";
             UiInvoke(() => _lblSurvey.Text = $"Locked on '{obj.Label}' - {fix}, cloud {_pointCloud.Count} pts (Esc to unlock)");
+        }
+
+        // Runs VoxelCarver.Carve over whatever's been buffered while the current target was locked (see
+        // _carveBuffer's doc comment) and injects the resulting shell into the cloud - the real fix for
+        // the billboard fill's blobbiness, not another tuning pass on it. Task.Run + UiInvoke, same shape
+        // as Safe(...), but with richer status text than a plain ok/failed string since the carve's own
+        // counts (shell size, survived/total voxels, frame count, elapsed time) are the actual evidence
+        // of whether it worked.
+        void Solidify()
+        {
+            if (_solidifying) return;
+            if (_scanTarget is not { } tgt) { UiInvoke(() => _lblSurvey.Text = "Solidify: lock a target first (aim + Space)."); return; }
+
+            List<VoxelCarver.CarveFrame> frames;
+            lock (_carveBufferLock) frames = new List<VoxelCarver.CarveFrame>(_carveBuffer);
+            if (frames.Count < MinCarveFrames)
+            {
+                UiInvoke(() => _lblSurvey.Text = $"Solidify: only {frames.Count} buffered frame(s) - orbit the target more before solidifying.");
+                return;
+            }
+
+            _solidifying = true;
+            UiInvoke(() => { _btnSolidify.Enabled = false; _lblSurvey.Text = $"Solidifying '{tgt.Label}' from {frames.Count} views..."; });
+            RunCarve(tgt, frames, () => UiInvoke(() => _btnSolidify.Enabled = true));
+        }
+
+        // Shared by the manual Solidify button and MaybeLiveCarve's periodic re-carve during an active
+        // orbit. Anchors the carve box on the target's OWN measured ground point (tgt.BaseZ, from the
+        // multi-view ray fusion in RunSegFrame's locked branch) when one has converged, falling back to
+        // the global _pointCloud.GroundZ only for a target not yet self-corrected - see _scanTarget's own
+        // doc comment for why a global constant alone made the carve box silently miss any object not
+        // sitting at the takeoff pad's exact elevation (every voxel fails the silhouette test in every
+        // frame, producing a 0-point shell that used to read just like a healthy result).
+        void RunCarve(ScanTarget tgt, List<VoxelCarver.CarveFrame> frames, Action? onDone = null)
+        {
+            double groundZ = tgt.BaseZ ?? (tgt.CenterZ is { } cz ? cz + CarveHeightM / 2.0 : _pointCloud.GroundZ);
+            var region = new VoxelCarver.CarveRegion(tgt.X, tgt.Y, groundZ, CarveRadiusM, CarveHeightM, CarveVoxelM);
+            int classId = tgt.ClassId; string label = tgt.Label;
+            float avgConf = frames.Average(f => f.Mask.Confidence);
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    var result = VoxelCarver.Carve(region, frames);
+                    string msg;
+                    if (result.ShellPoints.Count < 5)
+                    {
+                        // Leave the cloud untouched on a bad carve - injecting a handful of likely-noise
+                        // points (or wiping whatever WAS there for this label) on a "probably missed the
+                        // object" result would just make things worse, not better.
+                        msg = $"Solidify '{label}': only {result.ShellPoints.Count} shell pt(s) ({result.VoxelsSurvived}/{result.VoxelsTotal} survived) - carve box likely missed the object. Re-lock (Space) closer/centred and orbit more before retrying.";
+                    }
+                    else
+                    {
+                        // Replace, don't pile onto, whatever this label already had - both the coarse
+                        // "billboard fill" folded in while the object was only passively watched (before
+                        // it got locked), and any shell this same RunCarve injected on a previous
+                        // MaybeLiveCarve cycle. Without this, a correct carved shell just accumulates
+                        // next to stale points forever instead of superseding them, which is exactly the
+                        // "recognizable shape buried under an unrelated blob" a real export showed.
+                        _pointCloud.RemoveLabel(label);
+
+                        // Tighten the point cloud's own merge tolerance to match the carve's grid
+                        // resolution while injecting - otherwise the existing nearest-neighbour merge
+                        // (still at whatever coarser VoxelSizeM the Detail slider was left at) would
+                        // immediately weld the shell's closely-spaced points back into a handful of
+                        // points, reintroducing blobbiness through the insertion path even though the
+                        // carve itself worked. Restored right after (not left tightened for the rest of
+                        // the session, which used to spray near-duplicate points for every ordinary
+                        // object scanned afterward).
+                        double prevVoxelSize = _pointCloud.VoxelSizeM, prevMergeDist = _pointCloud.MergeDistanceM;
+                        _pointCloud.VoxelSizeM = CarveVoxelM;
+                        _pointCloud.MergeDistanceM = CarveVoxelM * 1.2;
+                        var when = DateTime.UtcNow;
+                        foreach (var p in result.ShellPoints)
+                            _pointCloud.AddGroundObservation(p, classId, label, avgConf, when);
+                        _pointCloud.VoxelSizeM = prevVoxelSize;
+                        _pointCloud.MergeDistanceM = prevMergeDist;
+
+                        msg = $"Solidified '{label}': {result.ShellPoints.Count} shell pts ({result.VoxelsSurvived}/{result.VoxelsTotal} survived), " +
+                              $"{result.FramesUsed} views, {result.Elapsed.TotalSeconds:F1}s. Open Cloud View to inspect.";
+                    }
+                    UiInvoke(() => _lblSurvey.Text = msg);
+                }
+                catch (Exception ex) { UiInvoke(() => _lblSurvey.Text = $"Solidify failed: {ex.Message}"); }
+                finally { _solidifying = false; onDone?.Invoke(); }
+            });
+        }
+
+        // Every lock/re-lock site clears _carveBuffer for a fresh capture window - also reset the live-
+        // carve frame-count watermark here, in one place, so it can't be left stale at a high number from
+        // a previous target and starve MaybeLiveCarve on the new one (frames.Count would have to climb
+        // back past the old target's watermark before the "enough new evidence" gate ever opens again).
+        void ClearCarveBuffer()
+        {
+            lock (_carveBufferLock) _carveBuffer.Clear();
+            _lastLiveCarveFrameCount = 0;
+        }
+
+        // Called every OrbitLoop tick while orbiting: throttled to LiveCarveIntervalSec, and skipped
+        // entirely while a carve (this or the manual button) is already running via _solidifying - see
+        // RunCarve's own doc comment for what this actually does.
+        void MaybeLiveCarve()
+        {
+            if (_solidifying || _scanTarget is not { } tgt) return;
+            if ((DateTime.UtcNow - _lastLiveCarve).TotalSeconds < LiveCarveIntervalSec) return;
+            List<VoxelCarver.CarveFrame> frames;
+            lock (_carveBufferLock) frames = new List<VoxelCarver.CarveFrame>(_carveBuffer);
+            if (frames.Count < MinCarveFrames) return;
+            if (frames.Count - _lastLiveCarveFrameCount < LiveCarveMinNewFrames) return;
+            _lastLiveCarve = DateTime.UtcNow;
+            _lastLiveCarveFrameCount = frames.Count;
+            _solidifying = true;
+            RunCarve(tgt, frames);
+        }
+
+        // Modeless singleton, same pattern as _sceneManager - created on first use, reused/refocused
+        // after that.
+        OrbitWizardForm EnsureOrbitWizard()
+        {
+            if (_orbitWizard == null || _orbitWizard.IsDisposed)
+                _orbitWizard = new OrbitWizardForm(
+                    () => _sldOrbitRadius.Value, v => _sldOrbitRadius.Value = v,
+                    () => _sldOrbitHeight.Value, v => _sldOrbitHeight.Value = v,
+                    () => _sldOrbitSpeed.Value, v => _sldOrbitSpeed.Value = v,
+                    () => _sldCameraZoom.Value, v => _sldCameraZoom.Value = v,
+                    () => _scanTarget is { } t ? new OrbitWizardForm.TargetInfo(t.Label, t.X, t.Y, t.CenterZ) : null,
+                    RunAutoScan,
+                    CancelAutoScan);
+            return _orbitWizard;
+        }
+
+        // Modeless singleton, same pattern as the wizard/scene manager - created on first use, reused
+        // after. Fed live by _worldObjects.Observe from the passive detection path.
+        WorldMapForm EnsureWorldMapForm()
+        {
+            if (_worldMapForm == null || _worldMapForm.IsDisposed)
+                _worldMapForm = new WorldMapForm(_worldObjects);
+            return _worldMapForm;
+        }
+
+        // Scene Manager's "Use as target" callback: ground-truth the picked actor's position via the
+        // same SimGetObjectPose QueryGroundTruth already uses, and open the wizard pre-filled with it.
+        // SIM-ONLY TESTING CONVENIENCE, not a production path: a real drone has no oracle to ask "where
+        // is this object" - it only has the vision pipeline (CaptureFocusedObject's lock, refined by
+        // RunSegFrame's self-correcting multi-view ray fusion). This exists to validate/tune the
+        // Solidify carve algorithm against a known-correct position while developing in AirSim; the
+        // deployable algorithm is the vision-only lock, which is what has to work on real hardware.
+        void OnUseAsOrbitTarget(string name)
+        {
+            if (_client.SimGetObjectPose(name) is not { } pose)
+            {
+                _lblSurvey.Text = $"Use as target: couldn't get '{name}''s pose from AirSim.";
+                return;
+            }
+            EnsureOrbitWizard().SetTarget(new OrbitWizardForm.TargetInfo(name, pose.X, pose.Y, pose.Z));
+        }
+
+        // --- Orbit wizard orchestration --------------------------------------------------------
+        // Drives the full "pick a target, set params, Go" sequence OrbitWizardForm exposes: lock the
+        // target, start the orbit via the existing StartOrbitScan, and - only once StopOrbit reports a
+        // CLEAN completion, not an abort - run the same RunCarve pass Solidify uses, then write the
+        // requested export formats. setStatus reports progress back to the wizard's own status label;
+        // every call site here may run on a background thread (StopOrbit's callers include OrbitLoop),
+        // so setStatus is always routed through UiInvoke.
+        public void RunAutoScan(OrbitWizardForm.TargetInfo target, OrbitWizardForm.ExportOptions export, Action<string> setStatus)
+        {
+            if (_orbiting) { setStatus("An orbit is already running - stop it first."); return; }
+            _scanTarget = new ScanTarget(target.X, target.Y, 900, target.Name, null, target.CenterZ);
+            ClearCarveBuffer();
+            setStatus($"Locked on '{target.Name}' - starting orbit...");
+
+            _onOrbitDone = why =>
+            {
+                // StopOrbit's message text is the only signal available (no structured event data in
+                // this codebase's status-line idiom) - "complete" only appears in the natural full-loop
+                // completion message, never in an abort one. If StopOrbit's wording changes, update this.
+                bool completed = why.Contains("complete", StringComparison.OrdinalIgnoreCase);
+                if (!completed) { UiInvoke(() => setStatus($"Orbit stopped: {why}")); return; }
+
+                UiInvoke(() => setStatus("Orbit complete - solidifying..."));
+                List<VoxelCarver.CarveFrame> frames;
+                lock (_carveBufferLock) frames = new List<VoxelCarver.CarveFrame>(_carveBuffer);
+                if (_scanTarget is not { } tgt || frames.Count < MinCarveFrames)
+                {
+                    UiInvoke(() => setStatus($"Only {frames.Count} buffered frame(s) - not enough to solidify or export."));
+                    return;
+                }
+                _solidifying = true;
+                RunCarve(tgt, frames, () => ExportAutoScan(target.Name, export, setStatus));
+            };
+            StartOrbitScan();
+            // StartOrbitScan can bail early (not connected/armed/airborne) without ever calling
+            // StopOrbit, which would otherwise leave _onOrbitDone dangling to fire on some later,
+            // unrelated orbit's completion instead of this attempt's.
+            if (!_orbiting) { _onOrbitDone = null; setStatus(_lblSurvey.Text); }
+        }
+
+        // Cancels an in-progress auto-scan; routes through the normal StopOrbit path so RunAutoScan's
+        // _onOrbitDone continuation sees a non-"complete" reason and skips solidify/export, same as any
+        // other abort.
+        public void CancelAutoScan()
+        {
+            if (_orbiting) StopOrbit("Orbit wizard: cancelled by operator.");
+        }
+
+        // Writes whichever formats ExportOptions asked for to exports/<label>_<timestamp>/ under the
+        // app base directory (same base-path convention DiagGroundCastLogPath already uses).
+        void ExportAutoScan(string label, OrbitWizardForm.ExportOptions export, Action<string> setStatus)
+        {
+            try
+            {
+                string safeLabel = new string(label.Select(c => char.IsLetterOrDigit(c) || c is '_' or '-' ? c : '_').ToArray());
+                string dir = Path.Combine(AppContext.BaseDirectory, "exports", $"{safeLabel}_{DateTime.Now:yyyyMMdd_HHmmss}");
+                Directory.CreateDirectory(dir);
+                var written = new List<string>();
+                var snap = _pointCloud.GetSnapshot();
+                if (export.Ply) { PointCloudExporter.Export(Path.Combine(dir, "cloud.ply"), _pointCloud, snap); written.Add("cloud.ply"); }
+                if (export.Kml) { PointCloudExporter.Export(Path.Combine(dir, "cloud.kml"), _pointCloud, snap); written.Add("cloud.kml"); }
+                if (export.Csv) { PointCloudExporter.Export(Path.Combine(dir, "cloud.csv"), _pointCloud, snap); written.Add("cloud.csv"); }
+                if (export.MapKml) { KmlExporter.Export(Path.Combine(dir, "map.kml"), _triangulation, _triangulation.GetSnapshot()); written.Add("map.kml"); }
+                UiInvoke(() => setStatus(written.Count == 0
+                    ? $"Done - no export format selected. Folder: {dir}"
+                    : $"Done - wrote {string.Join(", ", written)} to {dir}"));
+            }
+            catch (Exception ex) { UiInvoke(() => setStatus($"Export failed: {ex.Message}")); }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -3114,6 +3504,7 @@ namespace HS175D
             if (keyData == Keys.Escape && _scanTarget is not null)
             {
                 _scanTarget = null;
+                ClearCarveBuffer();
                 UiInvoke(() => _lblSurvey.Text = "Scan target unlocked - passive cloud captures all classes again.");
                 return true;
             }
@@ -3153,7 +3544,7 @@ namespace HS175D
             if (snapshot == null) { UiInvoke(() => { if (_cloudEnabled) _detectLog.Text = "SEG: waiting for a video frame..."; }); return Task.CompletedTask; }
 
             var size = snapshot.Size;
-            var segDets = _seg!.Detect(snapshot);
+            var segDets = _seg!.Detect(snapshot).Where(d => d.Confidence >= MinDetectConf).ToList();
             snapshot.Dispose();
 
             var cam = CameraModel.Build(pose.X, pose.Y, pose.AltM, pose.YawDeg, pose.PitchDeg, pose.RollDeg,
@@ -3194,13 +3585,37 @@ namespace HS175D
                 {
                     if (i != targetIdx) continue;              // locked: ignore all but the centred target
                     // Force the locked identity onto whatever the detector called it this frame.
-                    var fusedT = _triangulation.AddAutoDetection(tgt.Label, _droneX, _droneY, bearingDeg);
-                    ProjectDetectionToCloud(cam, d.Box, tgt.ClassId, tgt.Label, d.Confidence, pose.When, samples, fusedT);
+                    _triangulation.AddAutoDetection(tgt.Label, _droneX, _droneY, bearingDeg);   // 2D map still updates
+
+                    // Self-correcting lock: feed this frame's ground-contact ray into the same 3D
+                    // multi-view fusion the elevated-lift path uses (RayGeometry3D.FuseRays3D), bucketed
+                    // by the lock's OWN current position (stable anchor) rather than this frame's noisy
+                    // single-ray ground-cast. Once >=MinLiftRays well-separated views agree, this returns
+                    // a real triangulated (X,Y,Z) - re-anchor the lock (and, mid-orbit, the orbit centre
+                    // DriveOrbit slaves yaw to) on it instead of the rough guess CaptureFocusedObject made
+                    // from a single ray. This is what lets the lock become accurate from the orbit itself
+                    // rather than requiring the operator to hover directly over the target first.
+                    var groundRay = cam.Ray(bcx, d.Box.Bottom);
+                    var liftFix = _pointCloud.AddRayObservation(groundRay, tgt.ClassId, tgt.Label, d.Confidence, pose.When, (tgt.X, tgt.Y));
+                    if (liftFix is { } lf)
+                    {
+                        _scanTarget = new ScanTarget(lf.X, lf.Y, tgt.ClassId, tgt.Label, lf.Z, null);
+                        if (_orbiting) { _orbitCenterX = (float)lf.X; _orbitCenterY = (float)lf.Y; }
+                    }
+
+                    // Buffer for Solidify INSTEAD OF the old billboard fill - locking a target now means
+                    // "capture this for Solidify", not "keep billboard-filling this one object too" (see
+                    // _carveBuffer's own doc comment for why running both would defeat the point).
+                    lock (_carveBufferLock)
+                    {
+                        _carveBuffer.Add(new VoxelCarver.CarveFrame(cam, d, size.Width, size.Height));
+                        if (_carveBuffer.Count > CarveBufferCap) _carveBuffer.RemoveRange(0, _carveBuffer.Count - CarveBufferCap);
+                    }
                     continue;
                 }
 
                 // Unlocked passive path: 2D map bearing + cloud projection with the class as detected.
-                if (!DiagCanonicalize(d.Label, out var canonLabel, out var canonClassId)) continue;
+                if (!ClassifyDetection(d.Label, out var canonLabel, out var canonClassId)) continue;
                 var fusedXY = _triangulation.AddAutoDetection(canonLabel, _droneX, _droneY, bearingDeg);
                 ProjectDetectionToCloud(cam, d.Box, canonClassId, canonLabel, d.Confidence, pose.When, samples, fusedXY);
             }

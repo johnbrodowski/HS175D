@@ -134,12 +134,15 @@ namespace HS175D
         /// SAME real object's rays into different buckets before convergence gets a chance to run).
         /// Falls back to the ray's own ground-cast only for a first, not-yet-triangulated sighting.
         /// Once enough well-separated viewpoints in a bucket agree (residual gate), that fused point is
-        /// folded in - for any point, not just tall ones; convergence quality is the trust signal.</summary>
-        public void AddRayObservation(Ray3D ray, int classId, string label, float detConf, DateTime when, (double X, double Y)? anchorXY = null)
+        /// folded in - for any point, not just tall ones; convergence quality is the trust signal.
+        /// Returns the fused NED point when this call caused a converged fuse to land (so a caller like
+        /// the orbit-scan lock can re-anchor itself on it instead of a single noisy ground-cast), else
+        /// null.</summary>
+        public Vec3? AddRayObservation(Ray3D ray, int classId, string label, float detConf, DateTime when, (double X, double Y)? anchorXY = null)
         {
-            if (!EnableElevatedLift) return;
+            if (!EnableElevatedLift) return null;
             (double X, double Y)? bucketXY = anchorXY ?? ToXY(RayGeometry3D.IntersectGround(ray, GroundZ, MaxGroundRangeM));
-            if (bucketXY is not { } xy) return;   // no stable anchor and the ray doesn't reach the ground either
+            if (bucketXY is not { } xy) return null;   // no stable anchor and the ray doesn't reach the ground either
             lock (_gate)
             {
                 if (!_labels.ContainsKey(classId)) _labels[classId] = label;
@@ -147,27 +150,28 @@ namespace HS175D
                 if (!_rayBuckets.TryGetValue(key, out var bucket)) _rayBuckets[key] = bucket = new();
                 bucket.Add((ray, when));
                 if (bucket.Count > LiftBucketCap) bucket.RemoveRange(0, bucket.Count - LiftBucketCap);
-                TryLift(bucket, classId, label, detConf, when);
+                return TryLift(bucket, classId, label, detConf, when);
             }
         }
 
         static (double X, double Y)? ToXY(Vec3? v) => v is { } p ? (p.X, p.Y) : null;
 
         // Fuse a bucket's rays; if they converge tightly from a real baseline, fold the result in as a
-        // refined observation (regardless of its height - see the tunables' comment above).
-        void TryLift(List<(Ray3D Ray, DateTime When)> bucket, int classId, string label, float detConf, DateTime when)
+        // refined observation (regardless of its height - see the tunables' comment above). Returns the
+        // fused point when one was folded in, else null.
+        Vec3? TryLift(List<(Ray3D Ray, DateTime When)> bucket, int classId, string label, float detConf, DateTime when)
         {
-            if (bucket.Count < MinLiftRays) return;
+            if (bucket.Count < MinLiftRays) return null;
             var rays = bucket.Select(b => b.Ray).ToList();
             // Require real baseline: max pairwise origin separation.
             double maxBase = 0;
             for (int i = 0; i < rays.Count; i++)
                 for (int j = i + 1; j < rays.Count; j++)
                     maxBase = Math.Max(maxBase, (rays[i].Origin - rays[j].Origin).Length);
-            if (maxBase < MinBaselineM) return;
+            if (maxBase < MinBaselineM) return null;
 
             var fused = RayGeometry3D.FuseRays3D(rays);
-            if (fused is not { } p) return;
+            if (fused is not { } p) return null;
             // A near-degenerate bundle (rays close to parallel, even if MinBaselineM technically passes)
             // can fuse to an implausibly distant point while still reporting a deceptively LOW residual -
             // nearly-parallel lines stay close together over long distances, so the residual check alone
@@ -175,10 +179,11 @@ namespace HS175D
             // export showed one object's fused fix land 100+ metres off); cap it here too rather than
             // inject a stray point into the cloud.
             double distFromRays = rays.Average(r => (p - r.Origin).Length);
-            if (distFromRays > MaxGroundRangeM) return;
+            if (distFromRays > MaxGroundRangeM) return null;
             double resid = rays.Average(r => PointRayDistance(p, r));
-            if (resid > MaxLiftResidualM) return;                 // rays don't actually agree - don't trust it
+            if (resid > MaxLiftResidualM) return null;            // rays don't actually agree - don't trust it
             AddObservation(p.X, p.Y, -p.Z, classId, label, detConf, when, elevated: true);
+            return p;
         }
 
         static double PointRayDistance(Vec3 p, Ray3D r)
@@ -255,6 +260,26 @@ namespace HS175D
                 var dead = new List<VoxelKey>();
                 foreach (var (k, p) in _points)
                     if (p.Confidence < minConfidence && (now - p.LastSeen) > maxUnseenAge) dead.Add(k);
+                foreach (var k in dead) _points.Remove(k);
+                return dead.Count;
+            }
+        }
+
+        /// <summary>Drops every point currently stored under <paramref name="label"/>. Used by
+        /// AirSimPanel.RunCarve right before injecting a fresh Solidify shell: without this, the
+        /// pre-existing "billboard fill" points folded in for that object while it was only being
+        /// passively watched (before it got locked, or a bad early single-view ground-cast) stay in the
+        /// cloud right alongside the new carved shell - a correct, tightly-shaped deer sitting inside/
+        /// next to a stale, coarse blob of the same label. The carve is meant to REPLACE the billboard
+        /// guess for that object, not sit next to it, and repeated live re-carves (MaybeLiveCarve) would
+        /// otherwise also keep piling up a fresh shell on top of the previous cycle's shell every pass.</summary>
+        public int RemoveLabel(string label)
+        {
+            lock (_gate)
+            {
+                var dead = new List<VoxelKey>();
+                foreach (var (k, p) in _points)
+                    if (string.Equals(p.Label, label, StringComparison.OrdinalIgnoreCase)) dead.Add(k);
                 foreach (var k in dead) _points.Remove(k);
                 return dead.Count;
             }

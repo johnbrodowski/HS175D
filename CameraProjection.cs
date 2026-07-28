@@ -144,6 +144,24 @@ namespace HS175D
             return ray.Origin + ray.Dir * t;
         }
 
+        /// <summary>Rough real-world width and height of a detection box, in metres, at a known depth
+        /// along the boresight. Casts rays through the box's left/right edges (width) and top/bottom
+        /// edges (height) and projects each to <paramref name="depthAlongBoresight"/> - the same
+        /// angular-size × depth trick <see cref="ProjectAtDepth"/> uses - then measures the two spans.
+        /// Rough because it assumes the whole box sits at one depth (a flat billboard), which is exactly
+        /// the fidelity the world-model view wants: enough to size a placeholder box/cylinder, not a
+        /// precise measurement. Left/Right and Top/Bottom are pixel coordinates in the same convention
+        /// as <see cref="Ray"/> (u right, v down, origin top-left).</summary>
+        public (double WidthM, double HeightM) EstimateSpanM(int left, int top, int right, int bottom, double depthAlongBoresight)
+        {
+            double midU = (left + right) / 2.0, midV = (top + bottom) / 2.0;
+            var wL = ProjectAtDepth(Ray(left, midV), depthAlongBoresight);
+            var wR = ProjectAtDepth(Ray(right, midV), depthAlongBoresight);
+            var hT = ProjectAtDepth(Ray(midU, top), depthAlongBoresight);
+            var hB = ProjectAtDepth(Ray(midU, bottom), depthAlongBoresight);
+            return ((wR - wL).Length, (hB - hT).Length);
+        }
+
         /// <summary>The inverse of <see cref="Ray"/>: a world-space NED point -> the image pixel (u,v) it
         /// projects to, or null if it sits behind the camera. Rotates the point into camera axes with
         /// Mᵀ (M is orthonormal so its transpose is its inverse), then does the perspective divide.
