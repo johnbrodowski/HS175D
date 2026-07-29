@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http;
 using System.Text.RegularExpressions;
@@ -8,6 +9,34 @@ namespace HS175D.StreetView
 {
     /// <summary>How much a fetch is allowed to touch the network vs. the on-disk tile/metadata cache.</summary>
     public enum StreetViewAccessMode { ServerAndCache, ServerOnly, CacheOnly }
+
+    /// <summary>
+    /// Minimal step-by-step tracing for StreetViewClient/StreetViewPanel - the metadata/tile fetch
+    /// path has several silent "catch { return null; }" fallbacks by design (a bad tile or a flaky
+    /// request shouldn't kill the whole load), which also means nothing was ever visible about
+    /// *why* a load stalled or came back empty. Writes to a plain text file (readable without
+    /// attaching a debugger) plus Debug.WriteLine (visible under VS).
+    /// </summary>
+    public static class StreetViewLog
+    {
+        static readonly object Gate = new();
+        public static string LogFile => Path.Combine(StreetViewClient.CacheRoot, "log.txt");
+
+        public static void Log(string message)
+        {
+            string line = $"{DateTime.Now:HH:mm:ss.fff} {message}";
+            Debug.WriteLine("[StreetView] " + line);
+            try
+            {
+                lock (Gate)
+                {
+                    Directory.CreateDirectory(StreetViewClient.CacheRoot);
+                    File.AppendAllText(LogFile, line + Environment.NewLine);
+                }
+            }
+            catch { /* best effort - logging must never be why a load fails */ }
+        }
+    }
 
     public sealed class PanoLink
     {
@@ -74,18 +103,35 @@ namespace HS175D.StreetView
 
             if (allowCacheRead && File.Exists(file))
             {
-                ImageSource? cached;
-                using (Stream s = File.OpenRead(file)) cached = DecodeImage(s);
+                ImageSource? cached = null;
+                try
+                {
+                    using (Stream s = File.OpenRead(file)) cached = DecodeImage(s);
+                }
+                catch (Exception ex)
+                {
+                    StreetViewLog.Log($"Tile {x},{y}: cache read failed ({ex.GetType().Name}: {ex.Message})");
+                }
+
                 if (cached != null) return cached;
                 TryDeleteFile(file);   // truncated/corrupt cache entry from an interrupted write
+                StreetViewLog.Log($"Tile {x},{y}: discarded corrupt cache entry");
             }
 
-            if (!allowServer) return null;
+            if (!allowServer)
+            {
+                StreetViewLog.Log($"Tile {x},{y}: not cached and server access disallowed (CacheOnly mode)");
+                return null;
+            }
 
             string url = $"https://cbk{(x + 2 * y) % 3}.google.com/cbk?output=tile&panoid={panoId}&zoom={zoom}&x={x}&y={y}&cb_client=maps_sv";
 
             ImageSource? src = await GetImageAsync(url, ct).ConfigureAwait(false);
-            src ??= await GetImageAsync(url, ct).ConfigureAwait(false);   // one retry, occasional flaky tile
+            if (src == null)
+            {
+                StreetViewLog.Log($"Tile {x},{y}: first attempt failed, retrying");
+                src = await GetImageAsync(url, ct).ConfigureAwait(false);   // one retry, occasional flaky tile
+            }
 
             if (src != null)
             {
@@ -94,7 +140,15 @@ namespace HS175D.StreetView
                     Directory.CreateDirectory(dir);
                     SaveJpeg(src, file);
                 }
-                catch { /* failing to persist to disk shouldn't lose a tile we already have in memory */ }
+                catch (Exception ex)
+                {
+                    // failing to persist to disk shouldn't lose a tile we already have in memory
+                    StreetViewLog.Log($"Tile {x},{y}: downloaded ok but cache write failed ({ex.GetType().Name}: {ex.Message})");
+                }
+            }
+            else
+            {
+                StreetViewLog.Log($"Tile {x},{y}: download FAILED after retry ({url})");
             }
 
             return src;
@@ -133,13 +187,23 @@ namespace HS175D.StreetView
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(12));
                 using HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode) return null;
+                if (!response.IsSuccessStatusCode)
+                {
+                    StreetViewLog.Log($"GET {url}: HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+                    return null;
+                }
 
                 byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
                 using var ms = new MemoryStream(bytes);
-                return DecodeImage(ms);
+                ImageSource? decoded = DecodeImage(ms);
+                if (decoded == null) StreetViewLog.Log($"GET {url}: {bytes.Length} bytes received but failed to decode as JPEG/PNG");
+                return decoded;
             }
-            catch { return null; }
+            catch (Exception ex)
+            {
+                StreetViewLog.Log($"GET {url}: {ex.GetType().Name}: {ex.Message}");
+                return null;
+            }
         }
 
         static ImageSource? DecodeImage(Stream stream)
@@ -250,12 +314,19 @@ namespace HS175D.StreetView
             if (knownPanoId != null && mode != StreetViewAccessMode.ServerOnly)
             {
                 meta = TryLoadMetadataCache(knownPanoId);
+                StreetViewLog.Log(meta != null
+                    ? $"Metadata cache HIT for {knownPanoId}"
+                    : $"Metadata cache MISS for {knownPanoId}");
             }
 
             if (meta == null && mode != StreetViewAccessMode.CacheOnly)
             {
                 meta = await FetchMetadataFromServerAsync(lat, lng, radiusMeters, ct).ConfigureAwait(false);
                 if (meta != null) SaveMetadataCache(meta);
+            }
+            else if (meta == null)
+            {
+                StreetViewLog.Log("Metadata fetch: CacheOnly mode and no cache entry - giving up");
             }
 
             return meta;
@@ -280,12 +351,20 @@ namespace HS175D.StreetView
                     "https://maps.googleapis.com/maps/api/js/GeoPhotoService.SingleImageSearch?pb=!1m5!1sapiv3!5sUS!11m2!1m1!1b0!2m4!1m2!3d{0}!4d{1}!2d{2}!3m10!2m2!1sen!2sUS!9m1!1e2!11m4!1m3!1e2!2b1!3e2!4m10!1e1!1e2!1e3!1e4!1e8!1e6!5m1!1e2!6m1!1e2&callback=_xdc_",
                     lat, lng, radiusMeters);
 
+                StreetViewLog.Log($"Metadata request: lat={lat}, lng={lng}, radius={radiusMeters}");
+
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(10));
                 string body = await Http.GetStringAsync(url, cts.Token).ConfigureAwait(false);
+                StreetViewLog.Log($"Metadata response: {body.Length} chars");
 
                 MatchCollection matches = PanoEntryRegex.Matches(body);
-                if (matches.Count == 0) return null;
+                if (matches.Count == 0)
+                {
+                    StreetViewLog.Log("Metadata response: no pano entries matched - response head: " +
+                        body.Substring(0, Math.Min(200, body.Length)));
+                    return null;
+                }
 
                 static double ParseCoord(Match m, string name) => double.Parse(m.Groups[name].Value, CultureInfo.InvariantCulture);
 
@@ -326,10 +405,21 @@ namespace HS175D.StreetView
                     meta.Cols = cols;
                     meta.Rows = rows;
                 }
+                else
+                {
+                    StreetViewLog.Log("Metadata response: tile pyramid not found, falling back to default 13x6 grid");
+                }
+
+                StreetViewLog.Log($"Metadata parsed: panoId={meta.PanoId}, {meta.Links.Count} link(s), " +
+                    $"grid={meta.Cols}x{meta.Rows} @ zoom {meta.Zoom}, heading={meta.Heading}");
 
                 return meta;
             }
-            catch { return null; }
+            catch (Exception ex)
+            {
+                StreetViewLog.Log($"Metadata request FAILED: {ex.GetType().Name}: {ex.Message}");
+                return null;
+            }
         }
 
         static readonly Regex PyramidAnchorRegex = new(@"\[2,2,\[\d+,\d+\],", RegexOptions.Compiled);
@@ -438,7 +528,12 @@ namespace HS175D.StreetView
 
                 return meta;
             }
-            catch { return null; }   // corrupt/truncated cache file - treat like a cache miss
+            catch (Exception ex)
+            {
+                // corrupt/truncated cache file - treat like a cache miss
+                StreetViewLog.Log($"Metadata cache read FAILED for {panoId}: {ex.GetType().Name}: {ex.Message}");
+                return null;
+            }
         }
     }
 }

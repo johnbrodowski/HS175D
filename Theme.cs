@@ -129,6 +129,13 @@ namespace HS175D
                     ls.BackColor = Bg2; ls.ForeColor = Text; ls.BorderStyle = BorderStyle.FixedSingle;
                     break;
 
+                case ListView lv:
+                    // row area only - column headers are native Win32 comctl32 chrome and only
+                    // themeable via OwnerDraw, which isn't worth it for the handful of places this
+                    // is used
+                    lv.BackColor = Bg2; lv.ForeColor = Text; lv.BorderStyle = BorderStyle.FixedSingle;
+                    break;
+
                 case TrackBar tb:
                     tb.BackColor = tb.Parent?.BackColor ?? Bg1;
                     tb.TickStyle = TickStyle.None;        // flat slider, no VB6 tick marks
