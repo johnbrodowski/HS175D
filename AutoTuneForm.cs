@@ -64,6 +64,14 @@ namespace HS175D
             numTestAlt.Value = Math.Clamp((decimal)_getTestAlt(), numTestAlt.Minimum, numTestAlt.Maximum);
             numMaxTilt.Value = Math.Clamp((decimal)_getMaxTiltDeg(), numMaxTilt.Minimum, numMaxTilt.Maximum);
 
+            // A result from an earlier tune run this session (before this form was last closed) should
+            // show up as soon as the form reopens, not just after a fresh Go/Apply - otherwise it looks
+            // like settings "didn't load" even though AirSimPanel still has them in memory.
+            if (_getAltResult() is { } ar) ShowAltResult(ar);
+            if (_getTiltResult() is { } tr) ShowTiltResult(tr);
+            if (_getHorizResult() is { } hr) ShowHorizResult(hr);
+            if (_getYawResult() is { } yr) ShowYawResult(yr);
+
             // The designer's fixed Y positions assumed each wrapping label was ~1-2 lines tall;
             // several actually wrap to 3-4 lines at their MaximumSize width (info labels always,
             // status labels once real progress text lands in them), so the label overlaps the
@@ -77,19 +85,16 @@ namespace HS175D
             // Status labels change at runtime (Go click / tune-finished callbacks) to text far
             // longer than the "Ready." placeholder they start with, so a one-time layout pass isn't
             // enough - pin the result label/Apply button to the status label's live bottom edge.
+            // Plain always-expanded GroupBoxes (as laid out in the Designer) rather than the collapsible
+            // runtime-built "card" chrome this used to reparent everything into - every control here is
+            // a real Designer field, editable/movable in the VS Designer like a normal form. flowMain's
+            // own AutoScroll (see Designer) handles the case where all four don't fit the window at once.
             int altBodyH = grpAlt.Height, tiltBodyH = grpTilt.Height, horizBodyH = grpHoriz.Height, yawBodyH = grpYaw.Height;
 
-            // Collapsible cards instead of always-expanded GroupBoxes - only one section is usually
-            // in use at a time, so keep the rest collapsed to a header strip to save vertical space.
-            var cardAlt = ReplaceWithCard(grpAlt, startCollapsed: false);
-            var cardTilt = ReplaceWithCard(grpTilt, startCollapsed: true);
-            var cardHoriz = ReplaceWithCard(grpHoriz, startCollapsed: true);
-            var cardYaw = ReplaceWithCard(grpYaw, startCollapsed: true);
-
-            PinBelowStatus(lblAltStatus, cardAlt, altBodyH, lblAltResult, btnAltApply);
-            PinBelowStatus(lblTiltStatus, cardTilt, tiltBodyH, lblTiltResult, btnTiltApply);
-            PinBelowStatus(lblHorizStatus, cardHoriz, horizBodyH, lblHorizResult, btnHorizApply);
-            PinBelowStatus(lblYawStatus, cardYaw, yawBodyH, lblYawResult, btnYawApply);
+            PinBelowStatus(lblAltStatus, grpAlt, altBodyH, lblAltResult, btnAltApply);
+            PinBelowStatus(lblTiltStatus, grpTilt, tiltBodyH, lblTiltResult, btnTiltApply);
+            PinBelowStatus(lblHorizStatus, grpHoriz, horizBodyH, lblHorizResult, btnHorizApply);
+            PinBelowStatus(lblYawStatus, grpYaw, yawBodyH, lblYawResult, btnYawApply);
 
             // AutoScroll on flowMain occasionally decides it needs a horizontal bar too (its own
             // vertical-scrollbar reservation nibbles into the width it measures against) - the form
@@ -108,8 +113,8 @@ namespace HS175D
         }
 
         /// <summary>Keeps `following` pinned just below `status` even as its AutoSize height changes
-        /// at runtime, and grows the card to match (only while its body is actually expanded).</summary>
-        static void PinBelowStatus(Label status, Panel card, int baseBodyHeight, params Control[] following)
+        /// at runtime, growing `container` (the section's own GroupBox) to match.</summary>
+        static void PinBelowStatus(Label status, Control container, int baseBodyHeight, params Control[] following)
         {
             var gap = new int[following.Length];
             for (int i = 0; i < following.Length; i++) gap[i] = following[i].Top - status.Bottom;
@@ -119,19 +124,8 @@ namespace HS175D
             {
                 int y = status.Bottom;
                 for (int i = 0; i < following.Length; i++) { following[i].Top = y + gap[i]; y = following[i].Bottom; }
-                if (card.Controls.Count > 1 && card.Controls[1].Visible)
-                    card.Height = Theme.CardHeaderH + baseBodyHeight + (y - baseBottom);
+                container.Height = baseBodyHeight + (y - baseBottom);
             };
-        }
-
-        Panel ReplaceWithCard(GroupBox g, bool startCollapsed)
-        {
-            var card = Theme.CardFromGroup(g, startCollapsed);
-            int idx = flowMain.Controls.GetChildIndex(g);
-            flowMain.Controls.Remove(g);
-            flowMain.Controls.Add(card);
-            flowMain.Controls.SetChildIndex(card, idx);
-            return card;
         }
 
         void numTestAlt_ValueChanged(object? sender, EventArgs e) => _setTestAlt((float)numTestAlt.Value);
@@ -152,13 +146,17 @@ namespace HS175D
         public void OnAltTuneFinished(string why)
         {
             lblAltStatus.Text = why;
-            if (_getAltResult() is { } r)
-            {
-                lblAltResult.Text = $"Kp={r.Kp:F3}  Ki={r.Ki:F3}  Kd={r.Kd:F3}\r\n" +
-                                     $"measured: {r.VelocityGain:F3} m/s per unit throttle, dead time {r.DeadTimeSec:F2}s" +
-                                     (r.Note.Length > 0 ? $"\r\n{r.Note}" : "");
-                btnAltApply.Enabled = true;
-            }
+            if (_getAltResult() is { } r) ShowAltResult(r);
+        }
+
+        // Also called from the constructor - a previously-measured result (from an earlier tune run
+        // this session) should show up the moment the form opens, not just after a fresh Go/Apply.
+        void ShowAltResult(AltResult r)
+        {
+            lblAltResult.Text = $"Kp={r.Kp:F3}  Ki={r.Ki:F3}  Kd={r.Kd:F3}\r\n" +
+                                 $"measured: {r.VelocityGain:F3} m/s per unit throttle, dead time {r.DeadTimeSec:F2}s" +
+                                 (r.Note.Length > 0 ? $"\r\n{r.Note}" : "");
+            btnAltApply.Enabled = true;
         }
 
         void btnAltApply_Click(object? sender, EventArgs e)
@@ -181,12 +179,14 @@ namespace HS175D
         public void OnTiltTuneFinished(string why)
         {
             lblTiltStatus.Text = why;
-            if (_getTiltResult() is { } r)
-            {
-                lblTiltResult.Text = $"Peak accel {r.PeakAccelDeg:F1}°  Peak decel {r.PeakDecelDeg:F1}°  settled in {r.SettleSec:F1}s\r\n" +
-                                     $"Recommended Tilt aggressiveness: {r.RecommendedAggressiveness * 100:F0}%\r\n{r.Note}";
-                btnTiltApply.Enabled = true;
-            }
+            if (_getTiltResult() is { } r) ShowTiltResult(r);
+        }
+
+        void ShowTiltResult(TiltResult r)
+        {
+            lblTiltResult.Text = $"Peak accel {r.PeakAccelDeg:F1}°  Peak decel {r.PeakDecelDeg:F1}°  settled in {r.SettleSec:F1}s\r\n" +
+                                 $"Recommended Tilt aggressiveness: {r.RecommendedAggressiveness * 100:F0}%\r\n{r.Note}";
+            btnTiltApply.Enabled = true;
         }
 
         void btnTiltApply_Click(object? sender, EventArgs e)
@@ -209,13 +209,15 @@ namespace HS175D
         public void OnHorizTuneFinished(string why)
         {
             lblHorizStatus.Text = why;
-            if (_getHorizResult() is { } r)
-            {
-                lblHorizResult.Text = $"Kp={r.Kp:F3}  Ki={r.Ki:F3}  Kd={r.Kd:F3}\r\n" +
-                                       $"measured: {r.VelocityGain:F3} m/s per unit stick, dead time {r.DeadTimeSec:F2}s" +
-                                       (r.Note.Length > 0 ? $"\r\n{r.Note}" : "");
-                btnHorizApply.Enabled = true;
-            }
+            if (_getHorizResult() is { } r) ShowHorizResult(r);
+        }
+
+        void ShowHorizResult(HorizResult r)
+        {
+            lblHorizResult.Text = $"Kp={r.Kp:F3}  Ki={r.Ki:F3}  Kd={r.Kd:F3}\r\n" +
+                                   $"measured: {r.VelocityGain:F3} m/s per unit stick, dead time {r.DeadTimeSec:F2}s" +
+                                   (r.Note.Length > 0 ? $"\r\n{r.Note}" : "");
+            btnHorizApply.Enabled = true;
         }
 
         void btnHorizApply_Click(object? sender, EventArgs e)
@@ -238,13 +240,15 @@ namespace HS175D
         public void OnYawTuneFinished(string why)
         {
             lblYawStatus.Text = why;
-            if (_getYawResult() is { } r)
-            {
-                lblYawResult.Text = $"Kp={r.Kp:F3}  Ki={r.Ki:F3}  Kd={r.Kd:F3}\r\n" +
-                                     $"measured: {r.VelocityGain:F3} deg/s per unit stick, dead time {r.DeadTimeSec:F2}s" +
-                                     (r.Note.Length > 0 ? $"\r\n{r.Note}" : "");
-                btnYawApply.Enabled = true;
-            }
+            if (_getYawResult() is { } r) ShowYawResult(r);
+        }
+
+        void ShowYawResult(YawResult r)
+        {
+            lblYawResult.Text = $"Kp={r.Kp:F3}  Ki={r.Ki:F3}  Kd={r.Kd:F3}\r\n" +
+                                 $"measured: {r.VelocityGain:F3} deg/s per unit stick, dead time {r.DeadTimeSec:F2}s" +
+                                 (r.Note.Length > 0 ? $"\r\n{r.Note}" : "");
+            btnYawApply.Enabled = true;
         }
 
         void btnYawApply_Click(object? sender, EventArgs e)

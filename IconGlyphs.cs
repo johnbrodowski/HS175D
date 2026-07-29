@@ -38,6 +38,7 @@ namespace HS175D
                 case "map": Map(g, r); break;
                 case "axes3d": Axes3D(g, r); break;
                 case "route": Route(g, r); break;
+                case "wireframe": Wireframe(g, r); break;
             }
             g.SmoothingMode = old;
         }
@@ -322,6 +323,15 @@ namespace HS175D
                 new(r.X + w * 0.98f, r.Y + h * 0.32f),
             };
             g.FillPolygon(pin, tear);
+        }
+
+        static void Wireframe(Graphics g, RectangleF r)
+        {
+            float w = r.Width, h = r.Height;
+            using var pen = new Pen(Color.Orange, Math.Max(1.5f, w * 0.07f));
+            g.DrawLine(pen, r.X + w * 0.08f, r.Y + h * 0.85f, r.X + w * 0.55f, r.Y + h * 0.15f);
+            g.DrawLine(pen, r.X + w * 0.55f, r.Y + h * 0.15f, r.X + w * 0.92f, r.Y + h * 0.60f);
+            g.DrawLine(pen, r.X + w * 0.15f, r.Y + h * 0.35f, r.X + w * 0.85f, r.Y + h * 0.25f);
         }
     }
 

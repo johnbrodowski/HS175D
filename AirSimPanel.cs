@@ -774,6 +774,16 @@ namespace HS175D
         readonly Button _btnOrbitWizard = Theme.IconBtn("wand", 0, 0);
         readonly Button _btnWorldMap = Theme.IconBtn("world", 0, 0);
         readonly Button _btnAutoTune = Theme.IconBtn("target", 0, 0);
+        // Experimental: classical line-segment detection (CvLineDetector.cs, OpenCvSharp LSD) - the
+        // Tier-2 building-wireframe roadmap step. Independent of Detect/Cloud - can run alongside either.
+        readonly Button _btnLines = Theme.IconBtn("wireframe", 0, 0);
+        bool _linesEnabled;
+        List<CvLineDetector.LineSeg> _lineSegs = new();
+        Size _lineSourceSize;
+        // LSD is real per-frame CPU work (Bitmap clone + native OpenCV call), unlike a cheap toggle -
+        // structural edges don't change tick to tick anyway, so this runs at ~4Hz instead of riding
+        // DetectionLoop's full 30ms cadence alongside YOLO/segmentation.
+        DateTime _lastLineRunUtc = DateTime.MinValue;
         SceneManagerForm? _sceneManager;   // modeless singleton - reused across opens
         OrbitWizardForm? _orbitWizard;     // modeless singleton - reused across opens
         AutoTuneForm? _autoTuneForm;       // modeless singleton - reused across opens
@@ -1232,7 +1242,17 @@ namespace HS175D
             _btnLinePass.Click += (s, e) => StartLinePass();
             _tip.SetToolTip(_btnAutoTune, "Auto-Tune - opens Auto-Tune: measures altitude-hold and tilt-response gains from a real controlled flight test instead of hand-guessing them. Single-pass characterization - reviews results before applying, never auto-applies.");
             _btnAutoTune.Click += (s, e) => { var w = EnsureAutoTuneForm(); w.Show(); w.BringToFront(); };
-            toolsBody.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune });
+            _tip.SetToolTip(_btnLines, "Lines: OFF - experimental. Runs OpenCV's classical line-segment detector (LSD) against the live frame and overlays straight edges (rooflines, wall corners) - the first step toward Tier-2 building wireframes. Independent of Detect/Cloud.");
+            _btnLines.Click += (s, e) =>
+            {
+                _linesEnabled = !_linesEnabled;
+                _tip.SetToolTip(_btnLines, _linesEnabled
+                    ? "Lines: ON - LSD running against the live frame. Click to stop."
+                    : "Lines: OFF - experimental. Runs OpenCV's classical line-segment detector (LSD) against the live frame and overlays straight edges (rooflines, wall corners) - the first step toward Tier-2 building wireframes. Independent of Detect/Cloud.");
+                SetActive(_btnLines, _linesEnabled);
+                if (!_linesEnabled) { _lineSegs = new(); RecomposeVideo(); }
+            };
+            toolsBody.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune, _btnLines });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
@@ -2064,6 +2084,10 @@ namespace HS175D
                         if (_detections.Count > 0 && _detectionSourceSize.Width > 0)
                             DrawDetections(g, x, y);
 
+                        // Experimental line-segment overlay (CvLineDetector) - independent of detect/cloud.
+                        if (_linesEnabled && _lineSegs.Count > 0 && _lineSourceSize.Width > 0)
+                            DrawLines(g, x, y);
+
                         // Manual-survey aiming reference (underwater-drone-laser idea, adapted to a
                         // camera): always-on crosshair at frame centre; the inner ring only lights up
                         // when the drone's body is level AND the camera is at the exact reference tilt
@@ -2151,6 +2175,25 @@ namespace HS175D
                     g.FillEllipse(mb, sx - 1.2f, sy - 1.2f, 2.4f, 2.4f);
                 }
             }
+        }
+
+        // Experimental CvLineDetector overlay - same source-size-to-baseFrame scale/pad mapping
+        // DrawDetections uses, since _lineSourceSize is the same full-res capture _detectionSourceSize is.
+        void DrawLines(Graphics g, int baseFrameOffsetX, int baseFrameOffsetY)
+        {
+            var src = _lineSourceSize;
+            var dst = _baseFrame!.Size;
+            float srcAspect = (float)src.Width / src.Height;
+            float dstAspect = (float)dst.Width / dst.Height;
+            float scale; float padX = 0, padY = 0;
+            if (srcAspect > dstAspect) { scale = dst.Width / (float)src.Width; padY = (dst.Height - src.Height * scale) / 2f; }
+            else { scale = dst.Height / (float)src.Height; padX = (dst.Width - src.Width * scale) / 2f; }
+
+            using var pen = new Pen(Color.Orange, 2f);
+            foreach (var seg in _lineSegs)
+                g.DrawLine(pen,
+                    baseFrameOffsetX + padX + seg.X1 * scale, baseFrameOffsetY + padY + seg.Y1 * scale,
+                    baseFrameOffsetX + padX + seg.X2 * scale, baseFrameOffsetY + padY + seg.Y2 * scale);
         }
 
         // Static cross + outer ring always visible; a bright inner ring only appears when "locked"
@@ -4179,7 +4222,7 @@ namespace HS175D
                                 // scaling below - so turning the "Video display size" slider down
                                 // doesn't also degrade what YOLO sees. Only bother cloning when
                                 // detection is actually on (skips a copy every tick otherwise).
-                                if (_detectEnabled || _cloudEnabled)
+                                if (_detectEnabled || _cloudEnabled || _linesEnabled)
                                 {
                                     lock (_fullFrameLock)
                                     {
@@ -4393,6 +4436,34 @@ namespace HS175D
                             {
                                 UiInvoke(() => { if (_detectEnabled) _detectLog.Text = "YOLO: waiting for a video frame..."; });
                             }
+                        }
+                    }
+
+                    // Independent of the Cloud/Detect branch above - lines are their own experimental
+                    // overlay, not exclusive with either. Throttled to ~4Hz (see _lastLineRunUtc) so it
+                    // doesn't stack a third full-resolution inference pass onto every 30ms tick.
+                    if (_linesEnabled && (DateTime.UtcNow - _lastLineRunUtc).TotalMilliseconds >= 250)
+                    {
+                        _lastLineRunUtc = DateTime.UtcNow;
+                        Bitmap? lineSnapshot;
+                        lock (_fullFrameLock) lineSnapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null;
+                        if (lineSnapshot != null)
+                        {
+                            var size = lineSnapshot.Size;
+                            var segs = CvLineDetector.Detect(lineSnapshot);
+                            lineSnapshot.Dispose();
+                            string status = CvLineDetector.LastError != null
+                                ? $"Lines: error - {CvLineDetector.LastError}"
+                                : $"Lines: {segs.Count} shown / {CvLineDetector.LastRawCount} raw ({CvLineDetector.LastRunMs}ms)";
+                            UiInvoke(() =>
+                            {
+                                if (!_linesEnabled) return;
+                                _lineSegs = segs; _lineSourceSize = size; _detectLog.Text = status; RecomposeVideo();
+                            });
+                        }
+                        else
+                        {
+                            UiInvoke(() => { if (_linesEnabled) _detectLog.Text = "Lines: waiting for a video frame..."; });
                         }
                     }
                     await Task.Delay(30, ct);

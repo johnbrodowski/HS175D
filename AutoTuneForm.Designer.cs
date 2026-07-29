@@ -386,7 +386,14 @@ namespace HS175D
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(480, 460);
             this.MinimumSize = new System.Drawing.Size(480, 300);
-            this.MaximumSize = new System.Drawing.Size(480, 0);
+            // (480, 0) here was meant as "no height cap" but WinForms doesn't special-case a 0
+            // component within an otherwise non-empty Size - it's read literally as max height = 0,
+            // which is the actual bug that made this form render as nothing but its title bar (39px,
+            // just the caption chrome) both at runtime and in the Designer. Only Size.Empty (0,0) -
+            // the WHOLE Size, not one axis - means "no maximum" at all; confirmed empirically. This
+            // does mean width is no longer hard-capped at 480 (only floored via MinimumSize), which is
+            // an acceptable trade for "the form actually renders."
+            this.MaximumSize = new System.Drawing.Size(0, 0);
             this.Controls.Add(this.flowMain);
             this.MinimizeBox = false;
             this.MaximizeBox = false;

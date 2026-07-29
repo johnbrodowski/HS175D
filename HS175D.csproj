@@ -45,6 +45,13 @@
     <!-- Local YOLOv5s inference (YoloOnnxDetector.cs) against AirSim frames - DirectML backend since
          this machine only has an integrated GPU (Intel Iris Plus), not an NVIDIA/CUDA one. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.20.1" />
+    <!-- Classical CV toolbox (CvLineDetector.cs, experimental) - line-segment detection for the Tier-2
+         building-wireframe roadmap item, plus a runway for feature matching/pose estimation later.
+         Extensions package supplies Bitmap<->Mat conversion so it plugs into the existing GDI+ frame
+         pipeline without a parallel image type. -->
+    <PackageReference Include="OpenCvSharp4" Version="4.10.0.20241108" />
+    <PackageReference Include="OpenCvSharp4.Extensions" Version="4.10.0.20241108" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20241108" />
   </ItemGroup>
 
   <ItemGroup>
