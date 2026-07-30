@@ -208,14 +208,20 @@ namespace HS175D
         readonly Stopwatch _controlSw = Stopwatch.StartNew();
         double _lastControlTick;
         volatile bool _cameraPosed;   // gates the one-time initial SimSetCameraPose call on connect
-        // Camera offset (behind/above the vehicle) stays fixed; tilt/FOV are user-adjustable and
-        // re-sent live whenever their sliders move, independent of _cameraPosed/VideoLoop's cadence.
-        // True FPV pose, not a chase pose. AirSim is NED relative to the vehicle: +X forward, +Z DOWN
-        // (so the old -4/-1.5 meant 4m behind and 1.5m above - a third-person view with the airframe
-        // squarely in shot). Sitting the camera slightly FORWARD of centre at body height puts it
-        // ahead of the prop disc, so the drone is behind the lens and simply never rendered - the
-        // nose-cam view a real FPV rig gives, without having to hide the mesh.
-        const float CameraOffsetX = 0.5f, CameraOffsetZ = 0f;
+        // Camera offset (behind/above the vehicle) - these are the values CameraModel.Build uses for
+        // EVERY ground-cast/lift/grid/crosshair calculation, so they matter a lot. Zero: the camera
+        // sits exactly at the body/GPS origin. A prior 0.5m forward "nose cam" offset (to keep the
+        // airframe out of frame) turned out to silently break every ground-truth comparison in this
+        // file - the World Grid's "0,0" is anchored to _droneX/_droneY (the vehicle's own telemetry
+        // position), while the crosshair/aimHit ray starts at the CAMERA origin, so any nonzero offset
+        // makes "under the camera" and "under the drone" two different ground points even when the
+        // boresight math is perfectly correct - exactly the mismatch the user's diagram showed at
+        // tilt -90. Zero keeps both readouts anchored to the same point.
+        // NOTE: we also tried auto-calibrating this from simGetCameraInfo's reported PositionBody (see
+        // /c/airsim.camerainfo) but that reported ~1.55m of extra height that made things worse -
+        // simGetCameraInfo's pose isn't in the frame we assumed (likely not body-origin-relative), so
+        // it's not safe to feed straight into CameraModel.
+        const float CameraOffsetX = 0f, CameraOffsetZ = 0f;
         volatile float _cameraTiltRad = 0f;     // straight ahead, matching _sldCameraTilt's default
         volatile float _cameraFovDeg = 120f;    // fully zoomed out, matching _sldCameraZoom's default
 
@@ -834,7 +840,11 @@ namespace HS175D
         readonly Button _btnWorldGrid = Theme.IconBtn("grid", 0, 0);
         bool _worldGridEnabled;
         readonly TrackBar _sldWorldGridSpacingM = new() { Minimum = 1, Maximum = 10, Value = 2, TickFrequency = 1, AutoSize = false };   // m
-        readonly TrackBar _sldWorldGridRadiusM = new() { Minimum = 5, Maximum = 50, Value = 20, TickFrequency = 5, AutoSize = false };   // m
+        // A CAP, not a fixed size - DrawWorldGrid sizes itself to the actual visible ground footprint
+        // every frame; this only bounds how far a corner ray is allowed to extend when it points above
+        // the horizon (shallow tilt), so the grid never walks into the same near-horizon numerical
+        // instability the Lines starburst fix exists for.
+        readonly TrackBar _sldWorldGridRadiusM = new() { Minimum = 5, Maximum = 100, Value = 30, TickFrequency = 5, AutoSize = false };   // m
         readonly Panel _worldGridHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
 
         SceneManagerForm? _sceneManager;   // modeless singleton - reused across opens
@@ -1677,13 +1687,13 @@ namespace HS175D
             // World Grid overlay settings (DrawWorldGrid) - live, redraws on the next video frame.
             SecBegin();
             var lblWorldGridSpacing = SecRow("Grid spacing", _sldWorldGridSpacingM);
-            var lblWorldGridRadius = SecRow("Grid radius", _sldWorldGridRadiusM);
+            var lblWorldGridRadius = SecRow("Grid max distance", _sldWorldGridRadiusM);
             BindValueLabel(lblWorldGridSpacing, _sldWorldGridSpacingM, "Grid spacing", " m");
-            BindValueLabel(lblWorldGridRadius, _sldWorldGridRadiusM, "Grid radius", " m");
+            BindValueLabel(lblWorldGridRadius, _sldWorldGridRadiusM, "Grid max distance", " m");
             SecEnd(_worldGridHud);
             _worldGridHud.Controls.AddRange(new Control[] { lblWorldGridSpacing, _sldWorldGridSpacingM, lblWorldGridRadius, _sldWorldGridRadiusM });
             _tip.SetToolTip(_sldWorldGridSpacingM, "Distance between grid lines, in metres - use this for a visual sense of scale (e.g. set to a known building's typical wall length) or to check calibration at a specific distance.");
-            _tip.SetToolTip(_sldWorldGridRadiusM, "How far the grid extends from the drone's own ground position, in metres. Larger draws more lines (more GPU/CPU cost per frame) for a bigger visible reference area.");
+            _tip.SetToolTip(_sldWorldGridRadiusM, "The grid now sizes itself to whatever ground is actually visible each frame (not a fixed square) - this only caps how far that can extend when the camera's shallow enough that part of the view points above the horizon. Raise it to see further at shallow tilts; lower it if far corners look unstable/jittery (that's the same near-horizon math the Lines starburst fix guards against).");
             if (AppSettings.WorldGridSpacingM is { } wg1) _sldWorldGridSpacingM.Value = Math.Clamp(wg1, _sldWorldGridSpacingM.Minimum, _sldWorldGridSpacingM.Maximum);
             if (AppSettings.WorldGridRadiusM is { } wg2) _sldWorldGridRadiusM.Value = Math.Clamp(wg2, _sldWorldGridRadiusM.Minimum, _sldWorldGridRadiusM.Maximum);
             _sldWorldGridSpacingM.ValueChanged += (s, e) => { AppSettings.WorldGridSpacingM = _sldWorldGridSpacingM.Value; AppSettings.Save(); RecomposeVideo(); };
@@ -2169,6 +2179,40 @@ namespace HS175D
                 SetActive(_btnSticksLive, _sticksLive);
             };
 
+            // Diagnostic for the "camera pivot vs what's considered the drone's centre" question -
+            // we've only ever WRITTEN CameraOffsetX/CameraOffsetZ/tilt to AirSim via SimSetCameraPose,
+            // never read back what it's actually applying. Compares AirSim's own simGetCameraInfo
+            // against our assumed constants so a real mismatch (wrong offset, sign flip, unit mix-up)
+            // shows up directly instead of being chased through more grid/crosshair tuning.
+            DebugBus.Register("airsim.camerainfo",
+                "compare AirSim's actual camera pose/FOV against our assumed CameraOffsetX/CameraOffsetZ/tilt/FOV",
+                this, _ =>
+                {
+                    if (!_videoClient.Connected) return new { error = "not connected" };
+                    var info = _videoClient.SimGetCameraInfo("0", external: false);
+                    double assumedTiltDeg = _cameraTiltRad * 180.0 / Math.PI;
+                    return new
+                    {
+                        airsimReports = new
+                        {
+                            positionBody = new { x = info.PositionBody.X, y = info.PositionBody.Y, z = info.PositionBody.Z },
+                            rollDeg = info.RollDeg,
+                            pitchDeg = info.PitchDeg,
+                            yawDeg = info.YawDeg,
+                            fovDeg = info.FovDeg
+                        },
+                        ourAssumptions = new { forwardOffsetM = CameraOffsetX, downOffsetM = CameraOffsetZ, tiltDeg = assumedTiltDeg, fovDeg = _cameraFovDeg },
+                        deltas = new
+                        {
+                            forwardOffsetM = info.PositionBody.X - CameraOffsetX,
+                            downOffsetM = info.PositionBody.Z - CameraOffsetZ,
+                            lateralOffsetM_shouldBeZero = info.PositionBody.Y,
+                            tiltDeg = info.PitchDeg - assumedTiltDeg,
+                            fovDeg = info.FovDeg - _cameraFovDeg
+                        }
+                    };
+                });
+
             SetFlightButtonsEnabled(false);
             // Task.Run, not a bare call: these are started from the constructor, which runs on the
             // UI thread. WinForms installs a SynchronizationContext, so a bare `_ = ControlLoop(...)`
@@ -2251,7 +2295,7 @@ namespace HS175D
                         {
                             var gridCam = CameraModel.Build(_droneX, _droneY, _droneAltM, _yawDeg, _pitchDeg, _rollDeg,
                                 _cameraTiltRad, CameraOffsetX, CameraOffsetZ, _cameraFovDeg, frame.Width, frame.Height);
-                            DrawWorldGrid(g, gridCam, x, y, _sldWorldGridSpacingM.Value, _sldWorldGridRadiusM.Value);
+                            DrawWorldGrid(g, gridCam, x, y, frame.Width, frame.Height, _sldWorldGridSpacingM.Value, _sldWorldGridRadiusM.Value);
                         }
 
                         // Detections were computed against the FULL-resolution capture (see
@@ -2281,8 +2325,15 @@ namespace HS175D
                             _cameraTiltRad, CameraOffsetX, CameraOffsetZ, _cameraFovDeg, frame.Width, frame.Height);
                         var aimHit = RayGeometry3D.IntersectGround(new Ray3D(crossCam.Origin, crossCam.Forward), _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM);
                         double? aimRange = aimHit is { } ah ? (ah - crossCam.Origin).Length : null;
+                        // Horizontal-only companion to the slant range above - the number that's directly
+                        // comparable to World Grid's own labels (which are pure ground-plane distances,
+                        // no altitude component), so the two can be checked against each other at a
+                        // glance instead of doing slant/horizontal trig by hand.
+                        double? aimHorizRange = aimHit is { } ah2
+                            ? Math.Sqrt(Math.Pow(ah2.X - crossCam.Origin.X, 2) + Math.Pow(ah2.Y - crossCam.Origin.Y, 2)) : null;
                         DrawCrosshair(g, x + frame.Width / 2f, y + frame.Height / 2f, locked,
-                            aimRange is { } ar ? FmtDist(ar) : null);
+                            aimRange is { } ar ? FmtDist(ar) : null,
+                            aimHorizRange is { } ahr ? FmtDist(ahr) : null);
                         // Vertical stake rising from the ground at the boresight's ground point, so you can
                         // see WHERE on the ground the crosshair lands even when it's sitting on an object.
                         if (aimHit is { } gpt) DrawGroundStake(g, crossCam, gpt, x, y);
@@ -2386,40 +2437,74 @@ namespace HS175D
             }
         }
 
-        // World-space AR floor grid - a ground-plane (Z=groundZ) lattice, centred on and snapped to the
-        // drone's own ground track (so lines don't visually "swim" as it moves within one cell, same
-        // idea as PointCloudForm's grid snapping), projected onto the live frame via CameraModel.Project
-        // every call. Two colours, red + a vivid blue (NOT green - green all but disappears against
-        // grass) so the two orientations read apart from each other and from typical outdoor scenery.
-        // Each line is labeled with its actual (unsnapped) distance from the drone via the same FmtDist
-        // used by the crosshair rangefinder - lets you eyeball-verify the projection against a real
-        // scene feature of known size instead of trusting the geometry blind. Properly near-plane
-        // clipped (see DrawGridLine) rather than dropping a whole line when one end is behind the
-        // camera - without that, every line running away from the drone (which typically has ITS
-        // "behind the drone" half actually behind the camera) would vanish entirely, leaving only the
-        // across-view lines visible - the "only seeing lines in one direction" symptom.
-        void DrawWorldGrid(Graphics g, CameraModel cam, int ox, int oy, double spacingM, double radiusM)
+        // World-space AR floor grid - draws the ACTUAL visible ground footprint this frame, not a
+        // fixed-size square around the drone. A fixed square (the original design) runs out of
+        // coverage once tilt gets shallow enough that the camera looks well beyond it, and because
+        // heading is rarely perfectly aligned with the grid's N/S axis, one side runs out a hair
+        // before the other - the "left vanishes at -64, the other at -63" bug. Growing the square to
+        // match what's visible doesn't work either: it walks straight into the SAME near-horizon
+        // numerical instability the Lines starburst fix exists for.
+        //
+        // The actual fix: cast a ray through each of the frame's four CORNERS, ground-cast it (or, if
+        // it points above the horizon - the horizon sits inside the frame at shallow tilts - project
+        // it out to maxDistM along its own azimuth instead), and take the bounding box of those four
+        // points. That box is bounded by construction (nothing ever exceeds maxDistM) and always
+        // matches what's actually in frame, whatever the tilt/altitude/FOV combination. Grid lines sit
+        // at fixed, absolute NED multiples of spacingM - a grid painted on the ground doesn't move
+        // when the camera does; only which part of it is visible changes.
+        //
+        // Two colours, red + a vivid blue (NOT green - green all but disappears against grass) so the
+        // two orientations read apart from each other and from typical outdoor scenery. Each line is
+        // labeled with its actual distance from the drone via the same FmtDist the crosshair
+        // rangefinder uses, so the overlay doubles as a measurable check against real scene features.
+        void DrawWorldGrid(Graphics g, CameraModel cam, int ox, int oy, int frameW, int frameH, double spacingM, double maxDistM)
         {
             double groundZ = _pointCloud.GroundZ;
-            double gx0 = Math.Round(_droneX / spacingM) * spacingM;
-            double gy0 = Math.Round(_droneY / spacingM) * spacingM;
-            int steps = Math.Max(1, (int)(radiusM / spacingM));
+
+            Vec3 Corner(double u, double v)
+            {
+                if (cam.GroundPoint(u, v, groundZ, maxDistM) is { } hit) return hit;
+                var ray = cam.Ray(u, v);
+                double horizLen = Math.Sqrt(ray.Dir.X * ray.Dir.X + ray.Dir.Y * ray.Dir.Y);
+                if (horizLen < 1e-6) return new Vec3(ray.Origin.X, ray.Origin.Y, groundZ);
+                double scale = maxDistM / horizLen;
+                return new Vec3(ray.Origin.X + ray.Dir.X * scale, ray.Origin.Y + ray.Dir.Y * scale, groundZ);
+            }
+
+            var c00 = Corner(0, 0); var c10 = Corner(frameW, 0);
+            var c01 = Corner(0, frameH); var c11 = Corner(frameW, frameH);
+            double minX = Math.Min(Math.Min(c00.X, c10.X), Math.Min(c01.X, c11.X));
+            double maxX = Math.Max(Math.Max(c00.X, c10.X), Math.Max(c01.X, c11.X));
+            double minY = Math.Min(Math.Min(c00.Y, c10.Y), Math.Min(c01.Y, c11.Y));
+            double maxY = Math.Max(Math.Max(c00.Y, c10.Y), Math.Max(c01.Y, c11.Y));
+            minX = Math.Min(minX, _droneX); maxX = Math.Max(maxX, _droneX);
+            minY = Math.Min(minY, _droneY); maxY = Math.Max(maxY, _droneY);
 
             using var northPen = new Pen(Color.FromArgb(235, 235, 60, 60), 1.4f);    // lines of constant east, running north/south
             using var eastPen = new Pen(Color.FromArgb(235, 40, 120, 255), 1.4f);    // lines of constant north, running east/west - vivid blue, not green
+            using var originPen = new Pen(Color.FromArgb(245, 255, 210, 70), 2.2f);  // same yellow as the crosshair readout, so "this is 0,0" is obvious
             using var font = new Font("Consolas", 8f, FontStyle.Bold);
             using var northTextBrush = new SolidBrush(Color.FromArgb(240, 255, 150, 150));
             using var eastTextBrush = new SolidBrush(Color.FromArgb(240, 150, 195, 255));
             using var textBg = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
 
-            for (int i = -steps; i <= steps; i++)
-            {
-                double gx = gx0 + i * spacingM;
-                DrawGridLine(g, cam, eastPen, ox, oy, new Vec3(gx, gy0 - radiusM, groundZ), new Vec3(gx, gy0 + radiusM, groundZ));
-                DrawGridLabel(g, cam, font, eastTextBrush, textBg, ox, oy, new Vec3(gx, _droneY, groundZ), FmtDist(Math.Abs(gx - _droneX)));
+            // Phase-lock the lattice to the drone's OWN current position rather than absolute NED
+            // (0,0) - guarantees one line always passes exactly through the drone's X and one through
+            // its Y, drawn in the crosshair's own yellow, so lining the nadir crosshair up on that
+            // yellow intersection is a direct, at-a-glance camera-offset/pose sanity check.
+            double gx0 = _droneX + Math.Ceiling((minX - _droneX) / spacingM) * spacingM;
+            double gy0 = _droneY + Math.Ceiling((minY - _droneY) / spacingM) * spacingM;
 
-                double gy = gy0 + i * spacingM;
-                DrawGridLine(g, cam, northPen, ox, oy, new Vec3(gx0 - radiusM, gy, groundZ), new Vec3(gx0 + radiusM, gy, groundZ));
+            for (double gx = gx0; gx <= maxX; gx += spacingM)
+            {
+                bool isOrigin = Math.Abs(gx - _droneX) < spacingM * 1e-6;
+                DrawGridLine(g, cam, isOrigin ? originPen : eastPen, ox, oy, new Vec3(gx, minY, groundZ), new Vec3(gx, maxY, groundZ));
+                DrawGridLabel(g, cam, font, eastTextBrush, textBg, ox, oy, new Vec3(gx, _droneY, groundZ), FmtDist(Math.Abs(gx - _droneX)));
+            }
+            for (double gy = gy0; gy <= maxY; gy += spacingM)
+            {
+                bool isOrigin = Math.Abs(gy - _droneY) < spacingM * 1e-6;
+                DrawGridLine(g, cam, isOrigin ? originPen : northPen, ox, oy, new Vec3(minX, gy, groundZ), new Vec3(maxX, gy, groundZ));
                 DrawGridLabel(g, cam, font, northTextBrush, textBg, ox, oy, new Vec3(_droneX, gy, groundZ), FmtDist(Math.Abs(gy - _droneY)));
             }
         }
@@ -2458,7 +2543,7 @@ namespace HS175D
         // Static cross + outer ring always visible; a bright inner ring only appears when "locked"
         // (see the call site) - the closest a plain 2D camera gets to the underwater-ROV twin-laser
         // trick of visually confirming exactly what you're lined up on before you commit a reading.
-        static void DrawCrosshair(Graphics g, float cx, float cy, bool locked, string? rangeLabel = null)
+        static void DrawCrosshair(Graphics g, float cx, float cy, bool locked, string? rangeLabel = null, string? horizLabel = null)
         {
             using var armPen = new Pen(Color.FromArgb(200, Color.White), 1.5f);
             const float armLen = 12f, gap = 5f, outerR = 20f;
@@ -2476,14 +2561,25 @@ namespace HS175D
             }
             // Laser-rangefinder distance to the ground hit, just below the reticle. Only present when the
             // boresight actually reaches the ground (angled down) - at/above the horizon there's no hit.
+            // horizLabel (when given) is the horizontal-only companion - the number that's directly
+            // comparable to World Grid's own labels, which carry no altitude component.
             if (rangeLabel is { } s)
             {
                 using var f = new Font("Consolas", 9f, FontStyle.Bold);
-                var sz = g.MeasureString(s, f);
+                string? line2 = horizLabel is { } h ? $"{h} horiz" : null;
+                var sz1 = g.MeasureString(s, f);
+                var sz2 = line2 != null ? g.MeasureString(line2, f) : SizeF.Empty;
+                float boxW = MathF.Max(sz1.Width, sz2.Width) + 6;
+                float boxH = sz1.Height + (line2 != null ? sz2.Height : 0) + 2;
                 using var bg = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
-                g.FillRectangle(bg, cx - sz.Width / 2f - 3, cy + outerR + 4, sz.Width + 6, sz.Height + 2);
+                g.FillRectangle(bg, cx - boxW / 2f, cy + outerR + 4, boxW, boxH);
                 using var fb = new SolidBrush(Color.FromArgb(255, 210, 70));
-                g.DrawString(s, f, fb, cx - sz.Width / 2f, cy + outerR + 5);
+                g.DrawString(s, f, fb, cx - sz1.Width / 2f, cy + outerR + 5);
+                if (line2 != null)
+                {
+                    using var fb2 = new SolidBrush(Color.FromArgb(230, 190, 220, 255));
+                    g.DrawString(line2, f, fb2, cx - sz2.Width / 2f, cy + outerR + 5 + sz1.Height);
+                }
             }
         }
 

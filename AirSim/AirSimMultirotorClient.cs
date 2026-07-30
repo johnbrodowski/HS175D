@@ -227,6 +227,32 @@ namespace HS175D.AirSim
                 w.Write(external);
             });
 
+        /// <summary>simGetCameraInfo - reads back AirSim's own idea of the camera's pose (position +
+        /// orientation, relative to the vehicle body for a non-external camera, same "relative_pose"
+        /// convention SimSetCameraPose's own doc comment already notes) and its current FOV. Used to
+        /// check the CameraOffsetX/CameraOffsetZ constants CameraModel.Build assumes against what
+        /// AirSim is actually applying, rather than trusting a guessed mount offset blind - a real
+        /// mismatch here (or between this and what SimSetCameraPose was told to set) is direct
+        /// evidence the "camera pivot vs vehicle origin" assumption is off, not just a display quirk.</summary>
+        public (Vec3 PositionBody, double RollDeg, double PitchDeg, double YawDeg, double FovDeg) SimGetCameraInfo(string cameraName = "0", bool external = false)
+        {
+            var result = _rpc.Call("simGetCameraInfo", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(3);
+                w.Write(cameraName);
+                w.Write(VehicleName);
+                w.Write(external);
+            });
+            var map = AsMap(result);
+            var pose = AsMap(map["pose"]);
+            var pos = AsMap(pose["position"]);
+            var ori = AsMap(pose["orientation"]);
+            var (roll, pitch, yaw) = QuatToEulerDeg(
+                ToDouble(ori["w_val"]), ToDouble(ori["x_val"]), ToDouble(ori["y_val"]), ToDouble(ori["z_val"]));
+            double fov = map.TryGetValue("fov", out var fv) ? ToDouble(fv) : 0;
+            return (new Vec3(ToDouble(pos["x_val"]), ToDouble(pos["y_val"]), ToDouble(pos["z_val"])), roll, pitch, yaw, fov);
+        }
+
         /// <summary>True optical zoom (narrower FOV = more zoomed in), not a physical dolly move -
         /// AirSim's own simSetCameraFov RPC, confirmed 4-arg shape (camera_name, fov_degrees,
         /// vehicle_name, external) via RpcLibClientBase.hpp. AirSim's own CameraDefaults default is
