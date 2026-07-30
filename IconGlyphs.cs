@@ -39,6 +39,7 @@ namespace HS175D
                 case "axes3d": Axes3D(g, r); break;
                 case "route": Route(g, r); break;
                 case "wireframe": Wireframe(g, r); break;
+                case "grid": GridIcon(g, r); break;
             }
             g.SmoothingMode = old;
         }
@@ -332,6 +333,27 @@ namespace HS175D
             g.DrawLine(pen, r.X + w * 0.08f, r.Y + h * 0.85f, r.X + w * 0.55f, r.Y + h * 0.15f);
             g.DrawLine(pen, r.X + w * 0.55f, r.Y + h * 0.15f, r.X + w * 0.92f, r.Y + h * 0.60f);
             g.DrawLine(pen, r.X + w * 0.15f, r.Y + h * 0.35f, r.X + w * 0.85f, r.Y + h * 0.25f);
+        }
+
+        // A simple perspective floor-grid glyph (converging lines, like a horizon-ward ground plane) -
+        // distinct from Wireframe's freeform roofline shape, reads as "grid on the ground."
+        static void GridIcon(Graphics g, RectangleF r)
+        {
+            float w = r.Width, h = r.Height;
+            using var pen = new Pen(Color.DeepSkyBlue, Math.Max(1.2f, w * 0.05f));
+            float vanishX = r.X + w * 0.5f, vanishY = r.Y + h * 0.15f;
+            for (int i = 0; i <= 3; i++)
+            {
+                float bx = r.X + w * (0.05f + i * 0.3f);
+                g.DrawLine(pen, bx, r.Y + h * 0.95f, vanishX + (bx - vanishX) * 0.25f, vanishY + h * 0.5f);
+            }
+            for (int i = 1; i <= 3; i++)
+            {
+                float t = i / 3.5f;
+                float y = vanishY + h * 0.5f + (r.Y + h * 0.95f - (vanishY + h * 0.5f)) * t;
+                float spread = 0.05f + (0.95f - 0.05f - 0.1f) * t;
+                g.DrawLine(pen, r.X + w * 0.5f - w * spread, y, r.X + w * 0.5f + w * spread, y);
+            }
         }
     }
 

@@ -179,5 +179,14 @@ namespace HS175D
             double yn = (cd / cf) / _tanV;                     // -1 (top)  .. +1 (bottom)
             return new PointF((float)(_halfW * (1 + xn)), (float)(_halfH * (1 + yn)));
         }
+
+        /// <summary>The camera-frame forward component (Project's own "cf") for a world point - positive
+        /// means in front of the image plane, non-positive means behind. Exposed so a caller drawing a
+        /// LINE (not just a point) can clip it to the visible half at the exact near-plane crossing
+        /// instead of just dropping the whole segment when one endpoint fails Project - depth is linear
+        /// in world position, so the crossing point is a simple linear interpolation between two
+        /// ForwardDepth values.</summary>
+        public double ForwardDepth(Vec3 worldPoint) =>
+            _m00 * (worldPoint.X - _origin.X) + _m10 * (worldPoint.Y - _origin.Y) + _m20 * (worldPoint.Z - _origin.Z);
     }
 }

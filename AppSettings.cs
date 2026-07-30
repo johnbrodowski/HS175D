@@ -22,6 +22,23 @@ namespace HS175D
         public static double? SavedYawDeg { get; set; }
         public static bool HasSavedLocation => SavedX.HasValue && SavedY.HasValue && SavedZ.HasValue;
 
+        // AirSim tab's LINE GRAPH tunables (LineGraph.cs/LineGraphLift.cs) - null means "use the
+        // slider's own built-in default", so a fresh install behaves exactly as before this existed.
+        public static int? LineMergeRadiusPx { get; set; }
+        public static int? LineMinLengthPx { get; set; }
+        public static int? LineCollinearTolDeg { get; set; }
+        public static int? LineParallelAngleTolDeg { get; set; }
+        public static int? LineParallelOffsetTolPx { get; set; }
+        public static int? LineParallelMaxGapPx { get; set; }
+        public static int? LineMaxLiftLenM { get; set; }
+        public static int? LineMinLiftLenM { get; set; }
+        public static int? LineVerticalTolDeg { get; set; }
+        public static int? LineMaxWallHeightM { get; set; }
+
+        // AirSim tab's WORLD GRID overlay (DrawWorldGrid in AirSimPanel.cs).
+        public static int? WorldGridSpacingM { get; set; }
+        public static int? WorldGridRadiusM { get; set; }
+
         public static void Load()
         {
             try
@@ -31,6 +48,18 @@ namespace HS175D
                 if (s is null) return;
                 DroneIp = s.DroneIp;
                 SavedX = s.SavedX; SavedY = s.SavedY; SavedZ = s.SavedZ; SavedYawDeg = s.SavedYawDeg;
+                LineMergeRadiusPx = s.LineMergeRadiusPx;
+                LineMinLengthPx = s.LineMinLengthPx;
+                LineCollinearTolDeg = s.LineCollinearTolDeg;
+                LineParallelAngleTolDeg = s.LineParallelAngleTolDeg;
+                LineParallelOffsetTolPx = s.LineParallelOffsetTolPx;
+                LineParallelMaxGapPx = s.LineParallelMaxGapPx;
+                LineMaxLiftLenM = s.LineMaxLiftLenM;
+                LineMinLiftLenM = s.LineMinLiftLenM;
+                LineVerticalTolDeg = s.LineVerticalTolDeg;
+                LineMaxWallHeightM = s.LineMaxWallHeightM;
+                WorldGridSpacingM = s.WorldGridSpacingM;
+                WorldGridRadiusM = s.WorldGridRadiusM;
             }
             catch { /* best-effort */ }
         }
@@ -43,7 +72,19 @@ namespace HS175D
                     JsonSerializer.Serialize(new Data
                     {
                         DroneIp = DroneIp,
-                        SavedX = SavedX, SavedY = SavedY, SavedZ = SavedZ, SavedYawDeg = SavedYawDeg
+                        SavedX = SavedX, SavedY = SavedY, SavedZ = SavedZ, SavedYawDeg = SavedYawDeg,
+                        LineMergeRadiusPx = LineMergeRadiusPx,
+                        LineMinLengthPx = LineMinLengthPx,
+                        LineCollinearTolDeg = LineCollinearTolDeg,
+                        LineParallelAngleTolDeg = LineParallelAngleTolDeg,
+                        LineParallelOffsetTolPx = LineParallelOffsetTolPx,
+                        LineParallelMaxGapPx = LineParallelMaxGapPx,
+                        LineMaxLiftLenM = LineMaxLiftLenM,
+                        LineMinLiftLenM = LineMinLiftLenM,
+                        LineVerticalTolDeg = LineVerticalTolDeg,
+                        LineMaxWallHeightM = LineMaxWallHeightM,
+                        WorldGridSpacingM = WorldGridSpacingM,
+                        WorldGridRadiusM = WorldGridRadiusM
                     }, new JsonSerializerOptions { WriteIndented = true }));
             }
             catch { /* best-effort */ }
@@ -56,6 +97,18 @@ namespace HS175D
             public double? SavedY { get; set; }
             public double? SavedZ { get; set; }
             public double? SavedYawDeg { get; set; }
+            public int? LineMergeRadiusPx { get; set; }
+            public int? LineMinLengthPx { get; set; }
+            public int? LineCollinearTolDeg { get; set; }
+            public int? LineParallelAngleTolDeg { get; set; }
+            public int? LineParallelOffsetTolPx { get; set; }
+            public int? LineParallelMaxGapPx { get; set; }
+            public int? LineMaxLiftLenM { get; set; }
+            public int? LineMinLiftLenM { get; set; }
+            public int? LineVerticalTolDeg { get; set; }
+            public int? LineMaxWallHeightM { get; set; }
+            public int? WorldGridSpacingM { get; set; }
+            public int? WorldGridRadiusM { get; set; }
         }
     }
 }

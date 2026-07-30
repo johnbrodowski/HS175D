@@ -16,6 +16,7 @@ namespace HS175D
     public partial class PointCloudForm : UserControl
     {
         readonly PointCloudModel _cloud;
+        readonly LineCloud3D _lineCloud;
 
         double _yawDeg = 45, _pitchDeg = 28;
         double _scale = 8;    // pixels per metre (a cloud spans further than a survey, so start wider)
@@ -27,9 +28,10 @@ namespace HS175D
         double _anchorYaw, _anchorPitch;
         (double X, double Y, double Z) _panAnchorTarget;
 
-        public PointCloudForm(PointCloudModel cloud)
+        public PointCloudForm(PointCloudModel cloud, LineCloud3D lineCloud)
         {
             _cloud = cloud;
+            _lineCloud = lineCloud;
             InitializeComponent();
             Theme.Apply(this);
             canvas.BackColor = Color.White;
@@ -183,7 +185,7 @@ namespace HS175D
         void btnViewFront_Click(object? sender, EventArgs e) { _yawDeg = 0; _pitchDeg = 0; canvas.Invalidate(); }
         void btnViewSide_Click(object? sender, EventArgs e) { _yawDeg = 90; _pitchDeg = 0; canvas.Invalidate(); }
         void clbClasses_ItemCheck(object? sender, ItemCheckEventArgs e) { if (!_suppressItemCheck) canvas.Invalidate(); }
-        void btnClear_Click(object? sender, EventArgs e) { _cloud.Clear(); canvas.Invalidate(); }
+        void btnClear_Click(object? sender, EventArgs e) { _cloud.Clear(); _lineCloud.Clear(); canvas.Invalidate(); }
         void chkLift_CheckedChanged(object? sender, EventArgs e) => _cloud.EnableElevatedLift = chkLift.Checked;
         void chkContactOnly_CheckedChanged(object? sender, EventArgs e) => _cloud.ContactOnly = chkContactOnly.Checked;
 
@@ -260,6 +262,19 @@ namespace HS175D
             // ground ref + axis gizmo (same cue as Survey3DForm so orbiting stays legible)
             DrawGroundAndAxes(g, cam);
 
+            // Lifted line-graph wireframe (LineCloud3D) - ground-cast edges from the AirSim tab's
+            // Lines overlay, accumulated across the flight the same way the point cloud accumulates
+            // points. Drawn under the points/path so denser point clusters still read on top.
+            using (var linePen = new Pen(Color.FromArgb(200, 255, 165, 0), 1.5f))
+            {
+                foreach (var (a, b) in _lineCloud.GetSnapshot())
+                {
+                    var (sa, _) = Project(cam, (a.X, a.Y, a.Z));
+                    var (sb, _) = Project(cam, (b.X, b.Y, b.Z));
+                    g.DrawLine(linePen, sa, sb);
+                }
+            }
+
             // drone path, faint
             if (snap.DronePath.Count > 1)
             {
@@ -289,9 +304,11 @@ namespace HS175D
                 g.FillEllipse(b, screen.X - r, screen.Y - r, r * 2, r * 2);
             }
 
-            lblStatus.Text = snap.HasGps
+            int lineCount = _lineCloud.Count;
+            string lineSuffix = lineCount > 0 ? $"   +{lineCount} lifted line(s)" : "";
+            lblStatus.Text = (snap.HasGps
                 ? $"{pts.Count} shown / {snap.Points.Count} total   (drag=rotate, right-drag=pan, wheel=zoom)"
-                : $"{pts.Count} shown / {snap.Points.Count} total   (no GPS fix yet - export disabled)";
+                : $"{pts.Count} shown / {snap.Points.Count} total   (no GPS fix yet - export disabled)") + lineSuffix;
         }
 
         // Metres between grid lines, snapped to a 1-2-5 sequence so cells stay ~55 px wide at any zoom.

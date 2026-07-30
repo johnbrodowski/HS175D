@@ -14,13 +14,13 @@ namespace HS175D
         int _maximized = -1;   // -1 = tiled 2x2; 0=Map, 1=3D, 2=Cloud, 3=Waypoints
 
         public AnalysisWorkspaceForm(TriangulationStore triangulation, PointCloudModel pointCloud,
-            WaypointList waypoints, Action<Waypoint> onFlyTo)
+            LineCloud3D lineCloud, WaypointList waypoints, Action<Waypoint> onFlyTo)
         {
             InitializeComponent();
 
             var map = new TriangulationMapForm(triangulation) { Dock = DockStyle.Fill };
             var survey3D = new Survey3DForm(triangulation) { Dock = DockStyle.Fill };
-            var cloud = new PointCloudForm(pointCloud) { Dock = DockStyle.Fill };
+            var cloud = new PointCloudForm(pointCloud, lineCloud) { Dock = DockStyle.Fill };
             var wpts = new WaypointListForm(waypoints, onFlyTo) { Dock = DockStyle.Fill };
 
             paneMapHost.Controls.Add(map);

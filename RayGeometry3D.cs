@@ -44,6 +44,26 @@ namespace HS175D
             return ray.Origin + ray.Dir * t;
         }
 
+        /// <summary>Where a ray comes horizontally CLOSEST to the vertical line passing through
+        /// (baseX, baseY) at any Z - the single-view-metrology "known vertical = ruler" trick: a wall's
+        /// corner edge is vertical in the real world (constant X,Y, varying Z), so once one point on it
+        /// has a trusted (X,Y) - typically from ground-casting its base - a ray through any OTHER pixel
+        /// along that same edge tells you its height. Least-squares closest approach rather than an
+        /// exact intersection, since a real ray and a real "vertical" edge almost never meet the ruler
+        /// line exactly (pixel noise, lens distortion, imperfect edge extraction) - same spirit as
+        /// FuseRays3D's least-squares ray bundle, just against a fixed line instead of other rays.
+        /// Null if the ray is itself near-vertical (its XY direction is ~0), which leaves the horizontal
+        /// closest-point undefined, or if the closest approach falls behind the camera.</summary>
+        public static Vec3? IntersectVerticalLine(Ray3D ray, double baseX, double baseY)
+        {
+            double dx = ray.Dir.X, dy = ray.Dir.Y;
+            double denom = dx * dx + dy * dy;
+            if (denom < 1e-9) return null;
+            double t = (dx * (baseX - ray.Origin.X) + dy * (baseY - ray.Origin.Y)) / denom;
+            if (t <= 0) return null;
+            return ray.Origin + ray.Dir * t;
+        }
+
         /// <summary>Least-squares closest point to N&gt;=2 rays - the point minimizing total squared
         /// perpendicular distance to every line of sight. Each ray contributes its perpendicular
         /// projector (I - d·dᵀ) to a symmetric 3x3 normal-equations system, solved by cofactor inverse.

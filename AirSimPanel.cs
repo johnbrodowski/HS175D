@@ -778,12 +778,65 @@ namespace HS175D
         // Tier-2 building-wireframe roadmap step. Independent of Detect/Cloud - can run alongside either.
         readonly Button _btnLines = Theme.IconBtn("wireframe", 0, 0);
         bool _linesEnabled;
-        List<CvLineDetector.LineSeg> _lineSegs = new();
+        LineGraph _lineGraph = new();
         Size _lineSourceSize;
         // LSD is real per-frame CPU work (Bitmap clone + native OpenCV call), unlike a cheap toggle -
         // structural edges don't change tick to tick anyway, so this runs at ~4Hz instead of riding
         // DetectionLoop's full 30ms cadence alongside YOLO/segmentation.
         DateTime _lastLineRunUtc = DateTime.MinValue;
+        // Skip-if-unchanged bookkeeping (see DetectionLoop's Lines branch) - the pose/settings that
+        // produced the CURRENTLY-shown result, so a stationary drone with untouched sliders doesn't
+        // pay for a fresh LSD/graph/lift pass every ~250ms tick just to reproduce the same thing.
+        FramePose? _lastLineProcessedPose;
+        (int, int, int, int, int, int, int, int, int, int)? _lastLineSliderSnapshot;
+        string _lastLineStatus = "";
+        // Live tunables for LineGraph.Build (see its own doc comment for what each one does) - read
+        // directly off these sliders every DetectionLoop pass, so the effect of a change shows up on
+        // the very next ~4Hz tick instead of needing a reconnect/restart.
+        readonly TrackBar _sldLineMergeRadius = new() { Minimum = 1, Maximum = 30, Value = 10, TickFrequency = 5, AutoSize = false };       // px
+        readonly TrackBar _sldLineMinLength = new() { Minimum = 1, Maximum = 60, Value = 15, TickFrequency = 5, AutoSize = false };         // px
+        readonly TrackBar _sldLineCollinearTol = new() { Minimum = 1, Maximum = 45, Value = 15, TickFrequency = 5, AutoSize = false };      // deg
+        readonly TrackBar _sldLineParallelAngleTol = new() { Minimum = 1, Maximum = 30, Value = 8, TickFrequency = 5, AutoSize = false };   // deg
+        readonly TrackBar _sldLineParallelOffsetTol = new() { Minimum = 1, Maximum = 60, Value = 12, TickFrequency = 5, AutoSize = false }; // px
+        readonly TrackBar _sldLineParallelMaxGap = new() { Minimum = 1, Maximum = 300, Value = 40, TickFrequency = 20, AutoSize = false };  // px
+        // Ground-cast is numerically unstable for near-horizontal rays (rooflines, anything above the
+        // horizon) - a tiny angle difference swings the ground hit by tens of metres, fanning elevated
+        // edges out into a starburst instead of a coherent shape. A real ground-level edge (a curb, a
+        // foundation line) a few pixels long in frame lifts to a few metres in 3D; a near-horizon
+        // roofline pixel-pair lifts to tens/hundreds of metres for the same tiny pixel distance - reject
+        // the lift outright past this cap rather than accumulate noise while there's no real height model.
+        readonly TrackBar _sldLineMaxLiftLenM = new() { Minimum = 1, Maximum = 100, Value = 20, TickFrequency = 10, AutoSize = false };     // m
+        // The complementary floor: a real house/street/walkway edge is multiple metres long once
+        // lifted; shingle rows, texture fragments, and other small clutter are typically well under a
+        // metre even after 2D pixel-length/merge filtering, since 2D pixel length alone doesn't know
+        // real-world scale (a short pixel run can be a big, distant wall OR a small, close twig).
+        // Reject anything under this regardless of ground-trusted vs vertical-derived - "too small to
+        // be a structure" applies either way.
+        readonly TrackBar _sldLineMinLiftLenM = new() { Minimum = 0, Maximum = 20, Value = 2, TickFrequency = 1, AutoSize = false };        // m
+        // LineGraphLift's pass-2 "vertical wall" lift - how close to dead-vertical (in 2D image space)
+        // an edge must be to count as a wall corner an elevated vertex can borrow height from.
+        readonly TrackBar _sldLineVerticalTol = new() { Minimum = 1, Maximum = 45, Value = 25, TickFrequency = 5, AutoSize = false };       // deg
+        // Sanity ceiling on a vertical-wall-lifted altitude - a "vertical" edge that isn't really a
+        // building's wall corner (noise, a shadow) produces an arbitrary height through the same math,
+        // including physically impossible negative altitudes; anything outside (0, this] is rejected.
+        readonly TrackBar _sldLineMaxWallHeightM = new() { Minimum = 1, Maximum = 100, Value = 30, TickFrequency = 10, AutoSize = false };  // m
+        readonly Panel _linesHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
+        // 3D-lifted line graph (LineCloud3D.cs) - ground-cast over LineGraph.Build's 2D edges, accumulated
+        // across the flight like _pointCloud, rendered as a wireframe layer in Cloud View.
+        readonly LineCloud3D _lineCloud3D = new();
+
+        // World-space AR floor grid (DrawWorldGrid) - a ground-plane (Z=groundZ) lattice projected onto
+        // the LIVE video every frame via CameraModel.Project, recomputed from the current pose so it
+        // stays "pinned" to the world as the drone moves - the same world->pixel inverse the look-vector
+        // overlays already use. Doubles as a calibration sanity check: if the grid visually tracks the
+        // real ground as you fly, the pose/camera math is trustworthy; if it swims or drifts, that's
+        // direct visual proof something in the projection is off, independent of anything Lines does.
+        readonly Button _btnWorldGrid = Theme.IconBtn("grid", 0, 0);
+        bool _worldGridEnabled;
+        readonly TrackBar _sldWorldGridSpacingM = new() { Minimum = 1, Maximum = 10, Value = 2, TickFrequency = 1, AutoSize = false };   // m
+        readonly TrackBar _sldWorldGridRadiusM = new() { Minimum = 5, Maximum = 50, Value = 20, TickFrequency = 5, AutoSize = false };   // m
+        readonly Panel _worldGridHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
+
         SceneManagerForm? _sceneManager;   // modeless singleton - reused across opens
         OrbitWizardForm? _orbitWizard;     // modeless singleton - reused across opens
         AutoTuneForm? _autoTuneForm;       // modeless singleton - reused across opens
@@ -842,6 +895,15 @@ namespace HS175D
         FramePose _latestFramePose;
         readonly record struct FramePose(float X, float Y, float AltM, float YawDeg, float PitchDeg,
             float RollDeg, float TiltRad, float FovDeg, DateTime When);
+
+        // "Effectively the same pose" for the Lines skip-if-unchanged check - deliberately excludes
+        // When (always different) and uses tolerances loose enough to absorb GPS/attitude jitter while
+        // truly hovering, tight enough that any real movement/rotation/zoom falls through to reprocess.
+        static bool PoseRoughlyEqual(FramePose a, FramePose b) =>
+            MathF.Abs(a.X - b.X) < 0.05f && MathF.Abs(a.Y - b.Y) < 0.05f && MathF.Abs(a.AltM - b.AltM) < 0.05f &&
+            MathF.Abs(a.YawDeg - b.YawDeg) < 0.5f && MathF.Abs(a.PitchDeg - b.PitchDeg) < 0.5f && MathF.Abs(a.RollDeg - b.RollDeg) < 0.5f &&
+            MathF.Abs(a.TiltRad - b.TiltRad) < 0.01f && MathF.Abs(a.FovDeg - b.FovDeg) < 0.5f;
+
         List<(string Label, Rectangle Box, float Confidence)> _detections = new();
         Size _detectionSourceSize;   // pixel size _detections was computed against - for mapping onto _baseFrame's (possibly smaller) size
 
@@ -1250,9 +1312,24 @@ namespace HS175D
                     ? "Lines: ON - LSD running against the live frame. Click to stop."
                     : "Lines: OFF - experimental. Runs OpenCV's classical line-segment detector (LSD) against the live frame and overlays straight edges (rooflines, wall corners) - the first step toward Tier-2 building wireframes. Independent of Detect/Cloud.");
                 SetActive(_btnLines, _linesEnabled);
-                if (!_linesEnabled) { _lineSegs = new(); RecomposeVideo(); }
+                // Force a real pass on the next tick regardless of the skip-if-unchanged check - without
+                // this, re-enabling with an unchanged pose would show a stale "idle" status over the
+                // now-empty graph instead of actually reprocessing.
+                _lastLineProcessedPose = null;
+                _lastLineSliderSnapshot = null;
+                if (!_linesEnabled) { _lineGraph = new(); RecomposeVideo(); }
             };
-            toolsBody.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune, _btnLines });
+            _tip.SetToolTip(_btnWorldGrid, "World Grid: OFF - draws a ground-plane grid onto the live video, projected fresh every frame from the current pose so it stays pinned to the world as you fly. Also a calibration check: if the grid tracks the real ground, the pose/camera math is trustworthy - if it drifts, something's off.");
+            _btnWorldGrid.Click += (s, e) =>
+            {
+                _worldGridEnabled = !_worldGridEnabled;
+                _tip.SetToolTip(_btnWorldGrid, _worldGridEnabled
+                    ? "World Grid: ON - ground-plane grid tracking the live pose. Click to stop."
+                    : "World Grid: OFF - draws a ground-plane grid onto the live video, projected fresh every frame from the current pose so it stays pinned to the world as you fly. Also a calibration check: if the grid tracks the real ground, the pose/camera math is trustworthy - if it drifts, something's off.");
+                SetActive(_btnWorldGrid, _worldGridEnabled);
+                RecomposeVideo();
+            };
+            toolsBody.Controls.AddRange(new Control[] { _btnCloud, _btnCloudView, lblSegModel, _cboSegModel, _btnScene, _btnScan, _btnSaveLoc, _btnGoLoc, _btnSolidify, _btnOrbitWizard, _btnWorldMap, _btnLinePass, _btnAutoTune, _btnLines, _btnWorldGrid });
             _btnDetect.Click += (s, e) =>
             {
                 _detectEnabled = !_detectEnabled;
@@ -1528,6 +1605,90 @@ namespace HS175D
             _tip.SetToolTip(_sldCarveRadius, "Half-width of the box Solidify carves, centred on the locked target. Shrink this to roughly the object's real size (e.g. ~75cm for a ~1.2m/4ft statue) instead of the default 3m, which wastes most of the voxel budget on empty space around a small object.");
             _tip.SetToolTip(_sldCarveHeight, "Total height of the carve box. Shrink toward the object's real height for the same reason as the radius.");
             _tip.SetToolTip(_sldCarveVoxel, "Voxel cell size - the actual resolution limit on carved detail (a leg/antler thinner than this gets lost or blobs together), independent of how precise the per-frame mask outline is. Smaller = finer but MUCH slower: voxel count scales as (2*radius/this)^2 * (height/this), tested against every buffered frame, so going from 10cm to 5cm is roughly an 8x cost increase. Shrink the box above first, then this.");
+
+            // Line-graph cleanup tunables (LineGraph.cs) - live, take effect on the Lines overlay's
+            // next ~4Hz pass. See that class's own doc comment for the full reasoning behind each one.
+            SecBegin();
+            var lblLineMergeRadius = SecRow("Endpoint merge radius", _sldLineMergeRadius);
+            var lblLineMinLength = SecRow("Min edge length", _sldLineMinLength);
+            var lblLineCollinearTol = SecRow("Collinear tolerance", _sldLineCollinearTol);
+            var lblLineParallelAngleTol = SecRow("Parallel angle tolerance", _sldLineParallelAngleTol);
+            var lblLineParallelOffsetTol = SecRow("Parallel offset tolerance", _sldLineParallelOffsetTol);
+            var lblLineParallelMaxGap = SecRow("Parallel max gap", _sldLineParallelMaxGap);
+            var lblLineMaxLiftLen = SecRow("Max 3D lift length", _sldLineMaxLiftLenM);
+            var lblLineMinLiftLen = SecRow("Min 3D lift length", _sldLineMinLiftLenM);
+            var lblLineVerticalTol = SecRow("Vertical wall tolerance", _sldLineVerticalTol);
+            var lblLineMaxWallHeight = SecRow("Max wall height", _sldLineMaxWallHeightM);
+            BindValueLabel(lblLineMergeRadius, _sldLineMergeRadius, "Endpoint merge radius", " px");
+            BindValueLabel(lblLineMinLength, _sldLineMinLength, "Min edge length", " px");
+            BindValueLabel(lblLineCollinearTol, _sldLineCollinearTol, "Collinear tolerance", "°");
+            BindValueLabel(lblLineParallelAngleTol, _sldLineParallelAngleTol, "Parallel angle tolerance", "°");
+            BindValueLabel(lblLineParallelOffsetTol, _sldLineParallelOffsetTol, "Parallel offset tolerance", " px");
+            BindValueLabel(lblLineParallelMaxGap, _sldLineParallelMaxGap, "Parallel max gap", " px");
+            BindValueLabel(lblLineMaxLiftLen, _sldLineMaxLiftLenM, "Max 3D lift length", " m");
+            BindValueLabel(lblLineMinLiftLen, _sldLineMinLiftLenM, "Min 3D lift length", " m");
+            BindValueLabel(lblLineVerticalTol, _sldLineVerticalTol, "Vertical wall tolerance", "°");
+            BindValueLabel(lblLineMaxWallHeight, _sldLineMaxWallHeightM, "Max wall height", " m");
+            SecEnd(_linesHud);
+            _linesHud.Controls.AddRange(new Control[]
+            {
+                lblLineMergeRadius, _sldLineMergeRadius, lblLineMinLength, _sldLineMinLength,
+                lblLineCollinearTol, _sldLineCollinearTol, lblLineParallelAngleTol, _sldLineParallelAngleTol,
+                lblLineParallelOffsetTol, _sldLineParallelOffsetTol, lblLineParallelMaxGap, _sldLineParallelMaxGap,
+                lblLineMaxLiftLen, _sldLineMaxLiftLenM, lblLineMinLiftLen, _sldLineMinLiftLenM,
+                lblLineVerticalTol, _sldLineVerticalTol, lblLineMaxWallHeight, _sldLineMaxWallHeightM
+            });
+            _tip.SetToolTip(_sldLineMergeRadius, "How close two LSD segment endpoints need to be (in pixels) to count as the same real point. Too small and nothing joins up into a graph; too large and distinct nearby corners collapse into one.");
+            _tip.SetToolTip(_sldLineMinLength, "Edges shorter than this (after endpoint merging) are dropped as noise - grass/texture fragments, not structural edges.");
+            _tip.SetToolTip(_sldLineCollinearTol, "A straight run LSD broke into several short pieces gets fused back into one edge when the joint between them is within this many degrees of dead straight. A real corner (e.g. 90°) is always left alone regardless of this setting.");
+            _tip.SetToolTip(_sldLineParallelAngleTol, "How close two edges' orientation needs to be (in degrees) to be considered 'the same line' for the parallel-merge pass - catches roof-shingle texture rows and double-stroke duplicates.");
+            _tip.SetToolTip(_sldLineParallelOffsetTol, "How close two same-orientation edges' perpendicular distance apart needs to be (in pixels) to merge - the 'how wide a band of parallel lines counts as one' knob.");
+            _tip.SetToolTip(_sldLineParallelMaxGap, "Guards against bridging unrelated edges that coincidentally share a slope/intercept (e.g. two different rooflines) - even a perfect angle+offset match won't merge unless the two edges are within this many pixels of each other ALONG the line. Raise this if genuinely-connected texture (like a long shingled roof) is still showing as separate pieces; lower it if distant unrelated edges are bridging into long fake lines.");
+            _tip.SetToolTip(_sldLineMaxWallHeightM, "Sanity ceiling on a vertical-wall-lifted altitude - a 'vertical' edge that isn't really a building's wall corner (noise, a shadow) can produce an arbitrary height through the same math, including physically impossible negative altitudes. Anything outside (0, this] is rejected outright rather than accumulated as a stray floating/underground line. Raise it if real tall structures are getting rejected; lower it if implausible spikes are still getting through.");
+            _tip.SetToolTip(_sldLineMaxLiftLenM, "Cloud View's 3D lift rejects a GROUND-level edge outright if ground-casting its two endpoints puts them further apart than this, in metres. Ground-casting elevated edges (rooflines, anything above the horizon) is numerically unstable - a tiny angle difference swings the ground hit by tens of metres - so an implausibly long lifted edge is a reliable sign it's noise, not a real ground-level line. Doesn't apply to roofline edges lifted via the vertical-wall trick below. Lower this if the 3D view still shows a 'starburst' of long lines; raise it if real ground-level lines (a long driveway, a road) are being rejected.");
+            _tip.SetToolTip(_sldLineMinLiftLenM, "Rejects a lifted 3D edge outright if it's shorter than this, in metres - regardless of whether it's ground-cast or vertical-wall-lifted. The point is scale: a real house wall, roofline, curb, or street is multiple metres long once lifted; shingle rows, texture fragments, and other small clutter are typically well under a metre even after the 2D pixel-length filter (which can't tell a big distant thing from a small close one). Raise this to keep only bigger structures (houses/streets/walkways); lower it if real small features are being dropped.");
+            _tip.SetToolTip(_sldLineVerticalTol, "How close to dead-vertical (in the 2D image, degrees from straight up/down) an edge must be to count as a building's wall corner. A roofline vertex connected to a trusted wall-base vertex by an edge within this tolerance borrows that wall's height instead of being pinned to the ground. Loosen if real roof corners aren't getting lifted; tighten if it's borrowing height off edges that aren't really vertical walls.");
+
+            // Restore any previously-saved LINE GRAPH values (AppSettings persists these across
+            // sessions, same convention as the saved AirSim location) - null means "never saved, keep
+            // the slider's own built-in default". Persist back on every change so the next launch
+            // picks up wherever this one left off, instead of resetting every time.
+            if (AppSettings.LineMergeRadiusPx is { } v1) _sldLineMergeRadius.Value = Math.Clamp(v1, _sldLineMergeRadius.Minimum, _sldLineMergeRadius.Maximum);
+            if (AppSettings.LineMinLengthPx is { } v2) _sldLineMinLength.Value = Math.Clamp(v2, _sldLineMinLength.Minimum, _sldLineMinLength.Maximum);
+            if (AppSettings.LineCollinearTolDeg is { } v3) _sldLineCollinearTol.Value = Math.Clamp(v3, _sldLineCollinearTol.Minimum, _sldLineCollinearTol.Maximum);
+            if (AppSettings.LineParallelAngleTolDeg is { } v4) _sldLineParallelAngleTol.Value = Math.Clamp(v4, _sldLineParallelAngleTol.Minimum, _sldLineParallelAngleTol.Maximum);
+            if (AppSettings.LineParallelOffsetTolPx is { } v5) _sldLineParallelOffsetTol.Value = Math.Clamp(v5, _sldLineParallelOffsetTol.Minimum, _sldLineParallelOffsetTol.Maximum);
+            if (AppSettings.LineParallelMaxGapPx is { } v6) _sldLineParallelMaxGap.Value = Math.Clamp(v6, _sldLineParallelMaxGap.Minimum, _sldLineParallelMaxGap.Maximum);
+            if (AppSettings.LineMaxLiftLenM is { } v7) _sldLineMaxLiftLenM.Value = Math.Clamp(v7, _sldLineMaxLiftLenM.Minimum, _sldLineMaxLiftLenM.Maximum);
+            if (AppSettings.LineMinLiftLenM is { } v7b) _sldLineMinLiftLenM.Value = Math.Clamp(v7b, _sldLineMinLiftLenM.Minimum, _sldLineMinLiftLenM.Maximum);
+            if (AppSettings.LineVerticalTolDeg is { } v8) _sldLineVerticalTol.Value = Math.Clamp(v8, _sldLineVerticalTol.Minimum, _sldLineVerticalTol.Maximum);
+            if (AppSettings.LineMaxWallHeightM is { } v9) _sldLineMaxWallHeightM.Value = Math.Clamp(v9, _sldLineMaxWallHeightM.Minimum, _sldLineMaxWallHeightM.Maximum);
+            _sldLineMergeRadius.ValueChanged += (s, e) => { AppSettings.LineMergeRadiusPx = _sldLineMergeRadius.Value; AppSettings.Save(); };
+            _sldLineMinLength.ValueChanged += (s, e) => { AppSettings.LineMinLengthPx = _sldLineMinLength.Value; AppSettings.Save(); };
+            _sldLineCollinearTol.ValueChanged += (s, e) => { AppSettings.LineCollinearTolDeg = _sldLineCollinearTol.Value; AppSettings.Save(); };
+            _sldLineParallelAngleTol.ValueChanged += (s, e) => { AppSettings.LineParallelAngleTolDeg = _sldLineParallelAngleTol.Value; AppSettings.Save(); };
+            _sldLineParallelOffsetTol.ValueChanged += (s, e) => { AppSettings.LineParallelOffsetTolPx = _sldLineParallelOffsetTol.Value; AppSettings.Save(); };
+            _sldLineParallelMaxGap.ValueChanged += (s, e) => { AppSettings.LineParallelMaxGapPx = _sldLineParallelMaxGap.Value; AppSettings.Save(); };
+            _sldLineMaxLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMaxLiftLenM = _sldLineMaxLiftLenM.Value; AppSettings.Save(); };
+            _sldLineMinLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMinLiftLenM = _sldLineMinLiftLenM.Value; AppSettings.Save(); };
+            _sldLineVerticalTol.ValueChanged += (s, e) => { AppSettings.LineVerticalTolDeg = _sldLineVerticalTol.Value; AppSettings.Save(); };
+            _sldLineMaxWallHeightM.ValueChanged += (s, e) => { AppSettings.LineMaxWallHeightM = _sldLineMaxWallHeightM.Value; AppSettings.Save(); };
+
+            // World Grid overlay settings (DrawWorldGrid) - live, redraws on the next video frame.
+            SecBegin();
+            var lblWorldGridSpacing = SecRow("Grid spacing", _sldWorldGridSpacingM);
+            var lblWorldGridRadius = SecRow("Grid radius", _sldWorldGridRadiusM);
+            BindValueLabel(lblWorldGridSpacing, _sldWorldGridSpacingM, "Grid spacing", " m");
+            BindValueLabel(lblWorldGridRadius, _sldWorldGridRadiusM, "Grid radius", " m");
+            SecEnd(_worldGridHud);
+            _worldGridHud.Controls.AddRange(new Control[] { lblWorldGridSpacing, _sldWorldGridSpacingM, lblWorldGridRadius, _sldWorldGridRadiusM });
+            _tip.SetToolTip(_sldWorldGridSpacingM, "Distance between grid lines, in metres - use this for a visual sense of scale (e.g. set to a known building's typical wall length) or to check calibration at a specific distance.");
+            _tip.SetToolTip(_sldWorldGridRadiusM, "How far the grid extends from the drone's own ground position, in metres. Larger draws more lines (more GPU/CPU cost per frame) for a bigger visible reference area.");
+            if (AppSettings.WorldGridSpacingM is { } wg1) _sldWorldGridSpacingM.Value = Math.Clamp(wg1, _sldWorldGridSpacingM.Minimum, _sldWorldGridSpacingM.Maximum);
+            if (AppSettings.WorldGridRadiusM is { } wg2) _sldWorldGridRadiusM.Value = Math.Clamp(wg2, _sldWorldGridRadiusM.Minimum, _sldWorldGridRadiusM.Maximum);
+            _sldWorldGridSpacingM.ValueChanged += (s, e) => { AppSettings.WorldGridSpacingM = _sldWorldGridSpacingM.Value; AppSettings.Save(); RecomposeVideo(); };
+            _sldWorldGridRadiusM.ValueChanged += (s, e) => { AppSettings.WorldGridRadiusM = _sldWorldGridRadiusM.Value; AppSettings.Save(); RecomposeVideo(); };
+
             // Driving the slider (rather than _cameraTiltRad directly) keeps its label, its position and
             // the committed angle in agreement; the explicit assignment afterwards covers the case where
             // the value didn't actually change, which fires no ValueChanged.
@@ -1835,6 +1996,10 @@ namespace HS175D
             SideItem(_detectHud, _detectHud.Height);
             SideSection("CARVE");
             SideItem(_carveHud, _carveHud.Height);
+            SideSection("LINE GRAPH");
+            SideItem(_linesHud, _linesHud.Height);
+            SideSection("WORLD GRID");
+            SideItem(_worldGridHud, _worldGridHud.Height);
             SideSection("TRIM");
             SideItem(_trimHud, _trimHud.Height);
             SideSection("CAPTURE");
@@ -1985,6 +2150,10 @@ namespace HS175D
                         : "Arm - armDisarm, AirSim has no stick arm-gesture like the real drone, this is the only arm lever.");
                     SetDot(_dotArmed, _armed);
                     SetActive(_btnArm, _armed);
+                    // Takeoff/Sticks shouldn't be reachable before the drone is actually armed - and
+                    // disarming again should re-lock them, not leave them clickable on a dead vehicle.
+                    _btnTakeoff.Enabled = _armed;
+                    _btnSticksLive.Enabled = _armed;
                 });
             };
             _btnTakeoff.Click += (s, e) => Safe(() => _client.Takeoff(), "takeoff");
@@ -2076,6 +2245,15 @@ namespace HS175D
                         int y = (target.Height - frame.Height) / 2;
                         g.DrawImage(frame, x, y, frame.Width, frame.Height);
 
+                        // World-space AR grid - drawn first so everything else (detections, crosshair,
+                        // lines) layers on top of it, not the other way round.
+                        if (_worldGridEnabled)
+                        {
+                            var gridCam = CameraModel.Build(_droneX, _droneY, _droneAltM, _yawDeg, _pitchDeg, _rollDeg,
+                                _cameraTiltRad, CameraOffsetX, CameraOffsetZ, _cameraFovDeg, frame.Width, frame.Height);
+                            DrawWorldGrid(g, gridCam, x, y, _sldWorldGridSpacingM.Value, _sldWorldGridRadiusM.Value);
+                        }
+
                         // Detections were computed against the FULL-resolution capture (see
                         // VideoLoop's _latestFullFrame), which may be a different size than the
                         // current (possibly shrunk) _baseFrame - map each box through the same
@@ -2085,7 +2263,7 @@ namespace HS175D
                             DrawDetections(g, x, y);
 
                         // Experimental line-segment overlay (CvLineDetector) - independent of detect/cloud.
-                        if (_linesEnabled && _lineSegs.Count > 0 && _lineSourceSize.Width > 0)
+                        if (_linesEnabled && _lineGraph.Edges.Count > 0 && _lineSourceSize.Width > 0)
                             DrawLines(g, x, y);
 
                         // Manual-survey aiming reference (underwater-drone-laser idea, adapted to a
@@ -2177,8 +2355,10 @@ namespace HS175D
             }
         }
 
-        // Experimental CvLineDetector overlay - same source-size-to-baseFrame scale/pad mapping
-        // DrawDetections uses, since _lineSourceSize is the same full-res capture _detectionSourceSize is.
+        // Experimental line-graph overlay (CvLineDetector -> LineGraph) - same source-size-to-baseFrame
+        // scale/pad mapping DrawDetections uses, since _lineSourceSize is the same full-res capture
+        // _detectionSourceSize is. Draws the CLEANED graph (post endpoint-merge/prune), not raw LSD
+        // output - vertex dots make it visually obvious when nearby segment ends actually joined up.
         void DrawLines(Graphics g, int baseFrameOffsetX, int baseFrameOffsetY)
         {
             var src = _lineSourceSize;
@@ -2189,11 +2369,90 @@ namespace HS175D
             if (srcAspect > dstAspect) { scale = dst.Width / (float)src.Width; padY = (dst.Height - src.Height * scale) / 2f; }
             else { scale = dst.Height / (float)src.Height; padX = (dst.Width - src.Width * scale) / 2f; }
 
+            PointF ToScreen(PointF p) => new(baseFrameOffsetX + padX + p.X * scale, baseFrameOffsetY + padY + p.Y * scale);
+
             using var pen = new Pen(Color.Orange, 2f);
-            foreach (var seg in _lineSegs)
-                g.DrawLine(pen,
-                    baseFrameOffsetX + padX + seg.X1 * scale, baseFrameOffsetY + padY + seg.Y1 * scale,
-                    baseFrameOffsetX + padX + seg.X2 * scale, baseFrameOffsetY + padY + seg.Y2 * scale);
+            foreach (var (a, b) in _lineGraph.Edges)
+            {
+                var p1 = ToScreen(_lineGraph.Vertices[a]);
+                var p2 = ToScreen(_lineGraph.Vertices[b]);
+                g.DrawLine(pen, p1, p2);
+            }
+            using var vertexBrush = new SolidBrush(Color.Cyan);
+            foreach (var v in _lineGraph.Vertices)
+            {
+                var sp = ToScreen(v);
+                g.FillEllipse(vertexBrush, sp.X - 3f, sp.Y - 3f, 6f, 6f);
+            }
+        }
+
+        // World-space AR floor grid - a ground-plane (Z=groundZ) lattice, centred on and snapped to the
+        // drone's own ground track (so lines don't visually "swim" as it moves within one cell, same
+        // idea as PointCloudForm's grid snapping), projected onto the live frame via CameraModel.Project
+        // every call. Two colours, red + a vivid blue (NOT green - green all but disappears against
+        // grass) so the two orientations read apart from each other and from typical outdoor scenery.
+        // Each line is labeled with its actual (unsnapped) distance from the drone via the same FmtDist
+        // used by the crosshair rangefinder - lets you eyeball-verify the projection against a real
+        // scene feature of known size instead of trusting the geometry blind. Properly near-plane
+        // clipped (see DrawGridLine) rather than dropping a whole line when one end is behind the
+        // camera - without that, every line running away from the drone (which typically has ITS
+        // "behind the drone" half actually behind the camera) would vanish entirely, leaving only the
+        // across-view lines visible - the "only seeing lines in one direction" symptom.
+        void DrawWorldGrid(Graphics g, CameraModel cam, int ox, int oy, double spacingM, double radiusM)
+        {
+            double groundZ = _pointCloud.GroundZ;
+            double gx0 = Math.Round(_droneX / spacingM) * spacingM;
+            double gy0 = Math.Round(_droneY / spacingM) * spacingM;
+            int steps = Math.Max(1, (int)(radiusM / spacingM));
+
+            using var northPen = new Pen(Color.FromArgb(235, 235, 60, 60), 1.4f);    // lines of constant east, running north/south
+            using var eastPen = new Pen(Color.FromArgb(235, 40, 120, 255), 1.4f);    // lines of constant north, running east/west - vivid blue, not green
+            using var font = new Font("Consolas", 8f, FontStyle.Bold);
+            using var northTextBrush = new SolidBrush(Color.FromArgb(240, 255, 150, 150));
+            using var eastTextBrush = new SolidBrush(Color.FromArgb(240, 150, 195, 255));
+            using var textBg = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
+
+            for (int i = -steps; i <= steps; i++)
+            {
+                double gx = gx0 + i * spacingM;
+                DrawGridLine(g, cam, eastPen, ox, oy, new Vec3(gx, gy0 - radiusM, groundZ), new Vec3(gx, gy0 + radiusM, groundZ));
+                DrawGridLabel(g, cam, font, eastTextBrush, textBg, ox, oy, new Vec3(gx, _droneY, groundZ), FmtDist(Math.Abs(gx - _droneX)));
+
+                double gy = gy0 + i * spacingM;
+                DrawGridLine(g, cam, northPen, ox, oy, new Vec3(gx0 - radiusM, gy, groundZ), new Vec3(gx0 + radiusM, gy, groundZ));
+                DrawGridLabel(g, cam, font, northTextBrush, textBg, ox, oy, new Vec3(_droneX, gy, groundZ), FmtDist(Math.Abs(gy - _droneY)));
+            }
+        }
+
+        // Clips (a,b) to the visible (in-front-of-camera) portion before projecting, instead of
+        // rejecting the whole segment when only one end is behind - ForwardDepth is linear in world
+        // position, so the near-plane crossing is a plain linear interpolation between the two depths.
+        static void DrawGridLine(Graphics g, CameraModel cam, Pen pen, int ox, int oy, Vec3 a, Vec3 b)
+        {
+            const double nearEps = 0.05;   // a little past Project's own 1e-6 cf cutoff, for numerical headroom
+            double depthA = cam.ForwardDepth(a), depthB = cam.ForwardDepth(b);
+            if (depthA <= nearEps && depthB <= nearEps) return;   // whole segment behind the camera
+            if (depthA <= nearEps) a = a + (b - a) * ((nearEps - depthA) / (depthB - depthA));
+            else if (depthB <= nearEps) b = a + (b - a) * ((nearEps - depthA) / (depthB - depthA));
+
+            if (cam.Project(a) is not { } pa || cam.Project(b) is not { } pb) return;
+            // Defensive clamp - an extreme projected coordinate (a line nearly edge-on to the camera)
+            // can occasionally produce values GDI+ doesn't handle gracefully.
+            if (MathF.Abs(pa.X) > 20000 || MathF.Abs(pa.Y) > 20000 || MathF.Abs(pb.X) > 20000 || MathF.Abs(pb.Y) > 20000) return;
+            g.DrawLine(pen, ox + pa.X, oy + pa.Y, ox + pb.X, oy + pb.Y);
+        }
+
+        // Labels one grid line at the point closest to the drone's own position (i.e. straight out to
+        // the side/ahead, not off at the far end of the line) with its real, unsnapped distance.
+        static void DrawGridLabel(Graphics g, CameraModel cam, Font font, Brush textBrush, Brush bg, int ox, int oy, Vec3 worldPt, string text)
+        {
+            if (cam.ForwardDepth(worldPt) <= 0.5) return;   // behind or right at the camera
+            if (cam.Project(worldPt) is not { } p) return;
+            if (MathF.Abs(p.X) > 20000 || MathF.Abs(p.Y) > 20000) return;
+            float sx = ox + p.X, sy = oy + p.Y;
+            var sz = g.MeasureString(text, font);
+            g.FillRectangle(bg, sx - sz.Width / 2f - 2, sy - sz.Height / 2f - 1, sz.Width + 4, sz.Height + 2);
+            g.DrawString(text, font, textBrush, sx - sz.Width / 2f, sy - sz.Height / 2f);
         }
 
         // Static cross + outer ring always visible; a bright inner ring only appears when "locked"
@@ -2447,8 +2706,13 @@ namespace HS175D
             return scaled;
         }
 
-        void SetFlightButtonsEnabled(bool enabled) =>
-            _btnApiControl.Enabled = _btnArm.Enabled = _btnTakeoff.Enabled = _btnLand.Enabled = _btnHover.Enabled = _btnSticksLive.Enabled = enabled;
+        // Takeoff/Sticks additionally require _armed - connecting alone shouldn't make them clickable.
+        // The Arm click handler re-applies that half of the gate whenever _armed itself changes.
+        void SetFlightButtonsEnabled(bool enabled)
+        {
+            _btnApiControl.Enabled = _btnArm.Enabled = _btnLand.Enabled = _btnHover.Enabled = enabled;
+            _btnTakeoff.Enabled = _btnSticksLive.Enabled = enabled && _armed;
+        }
 
         // Launches/kills the AirSimNH.exe process itself - separate from Connect (which only opens
         // the RPC socket to whatever's already running). Kills by process NAME rather than tracking
@@ -2590,7 +2854,7 @@ namespace HS175D
         void ShowWorkspace(int paneIndex)
         {
             if (_workspace == null || _workspace.IsDisposed)
-                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _waypoints, w => StartAlign(w.X, w.Y, w.Number));
+                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _lineCloud3D, _waypoints, w => StartAlign(w.X, w.Y, w.Number));
             _workspace.Show();
             _workspace.SetMaximized(paneIndex);
             _workspace.Focus();
@@ -4445,20 +4709,88 @@ namespace HS175D
                     if (_linesEnabled && (DateTime.UtcNow - _lastLineRunUtc).TotalMilliseconds >= 250)
                     {
                         _lastLineRunUtc = DateTime.UtcNow;
-                        Bitmap? lineSnapshot;
-                        lock (_fullFrameLock) lineSnapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null;
+
+                        // Cheap check BEFORE touching the frame at all: if the drone hasn't actually
+                        // moved and no Lines setting changed since the last pass, re-running LSD/graph/
+                        // lift would just reproduce the same result while still costing the same CPU -
+                        // and, while stationary, kept re-adding near-duplicate edges into _lineCloud3D's
+                        // capped ring buffer, pushing out older real structure faster than necessary
+                        // (part of why the wireframe looked like it was "disappearing" while sitting
+                        // still). Once actually moving (or a slider changes), this falls through to the
+                        // real pipeline below exactly as before.
+                        FramePose linePoseCheck;
+                        lock (_fullFrameLock) linePoseCheck = _latestFramePose;
+                        var sliderSnapshot = (_sldLineMergeRadius.Value, _sldLineMinLength.Value, _sldLineCollinearTol.Value,
+                            _sldLineParallelAngleTol.Value, _sldLineParallelOffsetTol.Value, _sldLineParallelMaxGap.Value,
+                            _sldLineMaxLiftLenM.Value, _sldLineMinLiftLenM.Value, _sldLineVerticalTol.Value, _sldLineMaxWallHeightM.Value);
+                        bool unchanged = _lastLineProcessedPose is { } lp && PoseRoughlyEqual(lp, linePoseCheck)
+                            && _lastLineSliderSnapshot == sliderSnapshot;
+
+                        if (unchanged)
+                        {
+                            string idleStatus = _lastLineStatus.Length > 0 ? _lastLineStatus + "  [idle - no motion]" : "Lines: idle - no motion yet";
+                            UiInvoke(() => { if (_linesEnabled) _detectLog.Text = idleStatus; });
+                            await Task.Delay(30, ct);
+                            continue;
+                        }
+                        _lastLineProcessedPose = linePoseCheck;
+                        _lastLineSliderSnapshot = sliderSnapshot;
+
+                        Bitmap? lineSnapshot; FramePose linePose;
+                        lock (_fullFrameLock) { lineSnapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null; linePose = _latestFramePose; }
                         if (lineSnapshot != null)
                         {
                             var size = lineSnapshot.Size;
                             var segs = CvLineDetector.Detect(lineSnapshot);
                             lineSnapshot.Dispose();
+                            // Cluster before handing to the UI thread - this is real CPU work (O(n^2) over
+                            // endpoints) and has no business blocking RecomposeVideo.
+                            var graph = CvLineDetector.LastError == null
+                                ? LineGraph.Build(segs,
+                                    mergeRadiusPx: _sldLineMergeRadius.Value,
+                                    minEdgeLengthPx: _sldLineMinLength.Value,
+                                    collinearToleranceDeg: _sldLineCollinearTol.Value,
+                                    parallelAngleToleranceDeg: _sldLineParallelAngleTol.Value,
+                                    parallelOffsetTolerancePx: _sldLineParallelOffsetTol.Value,
+                                    parallelMaxGapPx: _sldLineParallelMaxGap.Value)
+                                : new LineGraph();
+
+                            // 3D lift (LineGraphLift.cs) - ground-cast (Z=0) trusted vertices through the
+                            // pose this exact frame was captured with, then borrow height for elevated
+                            // (roofline/wall-top) vertices off a connected, ground-trusted vertical wall
+                            // edge. Ground-ground edges still get the starburst-rejecting length cap;
+                            // edges touching a vertical-derived vertex don't need it (different failure
+                            // mode - see LineGraphLift's own doc comment).
+                            if (graph.Edges.Count > 0)
+                            {
+                                var cam = CameraModel.Build(linePose.X, linePose.Y, linePose.AltM, linePose.YawDeg,
+                                    linePose.PitchDeg, linePose.RollDeg, linePose.TiltRad, CameraOffsetX, CameraOffsetZ,
+                                    linePose.FovDeg, size.Width, size.Height);
+                                double maxLiftLenM = _sldLineMaxLiftLenM.Value;
+                                var lift = LineGraphLift.Lift(graph, cam, _pointCloud.GroundZ, _pointCloud.MaxGroundRangeM,
+                                    maxLiftLenM, _sldLineVerticalTol.Value, _sldLineMaxWallHeightM.Value);
+                                double minLiftLenM = _sldLineMinLiftLenM.Value;
+                                var lifted = new List<(Vec3, Vec3)>();
+                                foreach (var (a, b) in graph.Edges)
+                                {
+                                    if (lift.Positions[a] is not { } pa || lift.Positions[b] is not { } pb) continue;
+                                    double edgeLenM = (pa - pb).Length;
+                                    bool bothGround = lift.GroundTrusted[a] && lift.GroundTrusted[b];
+                                    if (bothGround && edgeLenM > maxLiftLenM) continue;
+                                    if (edgeLenM < minLiftLenM) continue;   // too small to be a house/street/walkway - texture/clutter
+                                    lifted.Add((pa, pb));
+                                }
+                                if (lifted.Count > 0) _lineCloud3D.AddEdges(lifted);
+                            }
+
                             string status = CvLineDetector.LastError != null
                                 ? $"Lines: error - {CvLineDetector.LastError}"
-                                : $"Lines: {segs.Count} shown / {CvLineDetector.LastRawCount} raw ({CvLineDetector.LastRunMs}ms)";
+                                : $"Lines: {graph.Edges.Count} edges / {graph.Vertices.Count} vertices (from {segs.Count} raw, {CvLineDetector.LastRunMs}ms)";
+                            _lastLineStatus = status;
                             UiInvoke(() =>
                             {
                                 if (!_linesEnabled) return;
-                                _lineSegs = segs; _lineSourceSize = size; _detectLog.Text = status; RecomposeVideo();
+                                _lineGraph = graph; _lineSourceSize = size; _detectLog.Text = status; RecomposeVideo();
                             });
                         }
                         else
