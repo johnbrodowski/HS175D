@@ -36,6 +36,8 @@ namespace HS175D
             this.btnGo = new System.Windows.Forms.Button();
             this.btnStop = new System.Windows.Forms.Button();
             this.lblStatus = new System.Windows.Forms.Label();
+            this.flowMain = new System.Windows.Forms.FlowLayoutPanel();
+            this.pnlButtons = new System.Windows.Forms.Panel();
             this.grpTarget.SuspendLayout();
             this.grpOrbit.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numRadius)).BeginInit();
@@ -46,6 +48,7 @@ namespace HS175D
             this.grpPreview.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.previewBox)).BeginInit();
             this.grpExport.SuspendLayout();
+            this.pnlButtons.SuspendLayout();
             this.SuspendLayout();
             //
             // grpTarget
@@ -253,7 +256,7 @@ namespace HS175D
             //
             // btnGo
             //
-            this.btnGo.Location = new System.Drawing.Point(12, 612);
+            this.btnGo.Location = new System.Drawing.Point(0, 0);
             this.btnGo.Name = "btnGo";
             this.btnGo.Size = new System.Drawing.Size(188, 34);
             this.btnGo.TabIndex = 4;
@@ -262,37 +265,63 @@ namespace HS175D
             //
             // btnStop
             //
-            this.btnStop.Location = new System.Drawing.Point(214, 612);
+            this.btnStop.Location = new System.Drawing.Point(202, 0);
             this.btnStop.Name = "btnStop";
             this.btnStop.Size = new System.Drawing.Size(188, 34);
             this.btnStop.TabIndex = 5;
             this.btnStop.Text = "■ Stop";
             this.btnStop.Click += new System.EventHandler(this.btnStop_Click);
             //
+            // pnlButtons
+            //
+            this.pnlButtons.Controls.Add(this.btnGo);
+            this.pnlButtons.Controls.Add(this.btnStop);
+            this.pnlButtons.Margin = new System.Windows.Forms.Padding(3, 12, 3, 3);
+            this.pnlButtons.Name = "pnlButtons";
+            this.pnlButtons.Size = new System.Drawing.Size(390, 34);
+            //
             // lblStatus
             //
             this.lblStatus.AutoSize = true;
-            this.lblStatus.Location = new System.Drawing.Point(14, 654);
+            this.lblStatus.Margin = new System.Windows.Forms.Padding(3, 9, 3, 3);
             this.lblStatus.Name = "lblStatus";
             this.lblStatus.Size = new System.Drawing.Size(280, 15);
             this.lblStatus.Text = "Ready. Pick a target to begin.";
+            //
+            // flowMain
+            //
+            // AutoScroll + Dock=Fill so the whole stack (Target/Orbit/Camera/Preview/Export/Go-Stop/
+            // Status - ~660px worth) is reachable by scrolling instead of clipped off the bottom of a
+            // fixed-height, non-resizable dialog - see AutoTuneForm.Designer.cs's own flowMain for the
+            // identical, already-fixed version of this same problem.
+            this.flowMain.AutoScroll = true;
+            this.flowMain.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.flowMain.FlowDirection = System.Windows.Forms.FlowDirection.TopDown;
+            this.flowMain.WrapContents = false;
+            this.flowMain.Padding = new System.Windows.Forms.Padding(12);
+            this.flowMain.Controls.Add(this.grpTarget);
+            this.flowMain.Controls.Add(this.grpOrbit);
+            this.flowMain.Controls.Add(this.grpCamera);
+            this.flowMain.Controls.Add(this.grpPreview);
+            this.flowMain.Controls.Add(this.grpExport);
+            this.flowMain.Controls.Add(this.pnlButtons);
+            this.flowMain.Controls.Add(this.lblStatus);
+            this.flowMain.Name = "flowMain";
             //
             // OrbitWizardForm
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(414, 686);
-            this.Controls.Add(this.grpTarget);
-            this.Controls.Add(this.grpOrbit);
-            this.Controls.Add(this.grpCamera);
-            this.Controls.Add(this.grpPreview);
-            this.Controls.Add(this.grpExport);
-            this.Controls.Add(this.btnGo);
-            this.Controls.Add(this.btnStop);
-            this.Controls.Add(this.lblStatus);
+            this.ClientSize = new System.Drawing.Size(414, 480);
+            this.MinimumSize = new System.Drawing.Size(414, 300);
+            // Whole-Size(0,0), not a partial (414,0) - see AutoTuneForm's own comment on this exact
+            // pitfall: WinForms reads a partial zero literally as "max height/width = 0" and the form
+            // renders as nothing but its title bar. Only Size.Empty means "no maximum" at all.
+            this.MaximumSize = new System.Drawing.Size(0, 0);
+            this.Controls.Add(this.flowMain);
             this.MinimizeBox = false;
             this.MaximizeBox = false;
-            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
+            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
             this.Name = "OrbitWizardForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Orbit Scan Wizard";
@@ -310,6 +339,7 @@ namespace HS175D
             ((System.ComponentModel.ISupportInitialize)(this.previewBox)).EndInit();
             this.grpExport.ResumeLayout(false);
             this.grpExport.PerformLayout();
+            this.pnlButtons.ResumeLayout(false);
             this.ResumeLayout(false);
             this.PerformLayout();
         }
@@ -338,5 +368,7 @@ namespace HS175D
         private System.Windows.Forms.Button btnGo;
         private System.Windows.Forms.Button btnStop;
         private System.Windows.Forms.Label lblStatus;
+        private System.Windows.Forms.FlowLayoutPanel flowMain;
+        private System.Windows.Forms.Panel pnlButtons;
     }
 }

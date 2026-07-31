@@ -609,6 +609,30 @@ namespace HS175D
         double _linePassStartSec;                // for the same speed-ramp treatment as OrbitRampSec
         Action<string>? _onLinePassDone;         // one-shot, same contract as _onOrbitDone
 
+        // --- Flight recording / playback (🔴 Record flight / ▶ Play flight) ------------------------
+        // Record a real manual (stick-flown) pass once, save it, and replay it exactly - as many times
+        // as needed - for repeatable testing (e.g. the Lines settings sweep, see RunLinesSweep). Unlike
+        // Orbit Scan/Line Pass (which write VELOCITY fractions directly and skip expo via
+        // _autopilotDirect, i.e. they re-interpret the flight as a setpoint), playback replays the RAW
+        // recorded stick values through ControlLoop's ordinary expo/smoothing/idle-hold pipeline with
+        // _autopilotDirect left false - reproducing what the original manual flight actually did/felt
+        // like, not an autopilot's approximation of it.
+        FlightRecording? _flightRecording;              // currently loaded (recorded or opened from disk)
+        volatile bool _recordingFlight;
+        double _flightRecordStartSec;
+        double _lastFlightRecordSampleSec;
+        const double FlightRecordSampleIntervalSec = 0.05;   // 20 Hz - dense enough to reproduce stick feel, small enough to keep the file modest
+
+        volatile bool _flightPlaying;
+        double _flightPlaybackStartSec;
+        int _flightPlaybackIdx;
+        Action<string>? _onFlightPlaybackDone;   // one-shot, same contract as _onLinePassDone/_onOrbitDone
+        string? _flightRecordingPath;             // last saved/loaded path, shown in the status line
+
+        // Shared by the Lines sweep with Line Pass: default folder for flight recordings, alongside the
+        // photo/video capture folders this project already uses (see CaptureFolder's own doc comment).
+        static string FlightRecordingsFolder => CaptureFolder(Environment.SpecialFolder.MyDocuments, Path.Combine("HS175D Sim", "Flights"));
+
         // Direction veers on a much longer cycle than gusts - wind shifts over minutes, not seconds, and
         // tying it to the gust period would make the two pump together in an obviously artificial way.
         const float WindWanderPeriodS = 90f;
@@ -838,10 +862,28 @@ namespace HS175D
         readonly TrackBar _sldLineCaptureMinDistCm = new() { Minimum = 0, Maximum = 500, Value = 0, TickFrequency = 25, AutoSize = false };      // cm
         readonly TrackBar _sldLineCaptureMinRotDeg = new() { Minimum = 0, Maximum = 45, Value = 0, TickFrequency = 5, AutoSize = false };        // deg
         DateTime _lastLineCaptureAcceptedUtc = DateTime.MinValue;
+        // In-app Lines settings sweep (RunLinesSweep) - drives a grid of the cleanup/lift sliders
+        // above through a reproducible Line Pass each, in-process, no external script/DebugBus round
+        // trip required. Toggle button: click to start, click again (or grab a stick, same abort
+        // contract as every other autopilot routine) to stop early.
+        readonly Button _btnLinesSweep = Theme.Btn("Run settings sweep", 0, 0, 176);
+        volatile bool _linesSweepRunning;
+        CancellationTokenSource? _linesSweepCts;
         readonly Panel _linesHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
         // 3D-lifted line graph (LineCloud3D.cs) - ground-cast over LineGraph.Build's 2D edges, accumulated
         // across the flight like _pointCloud, rendered as a wireframe layer in Cloud View.
         readonly LineCloud3D _lineCloud3D = new();
+
+        // Flight recording / playback UI (FlightRecording.cs) - record a real manual pass once, save
+        // it, and replay it exactly as many times as needed. When a recording is loaded, the Lines
+        // sweep (RunLinesSweep) uses it INSTEAD OF Line Pass for every combo's flight - see
+        // RunOneSweepFlightAsync.
+        readonly Button _btnRecordFlight = Theme.Btn("⏺ Record flight", 0, 0, 194);
+        readonly Button _btnPlayFlight = Theme.Btn("▶ Play flight", 0, 0, 194);
+        readonly Button _btnSaveFlight = Theme.Btn("💾 Save recording...", 0, 0, 194);
+        readonly Button _btnLoadFlight = Theme.Btn("📂 Load recording...", 0, 0, 194);
+        readonly Label _lblFlightRecStatus = Theme.Lbl("No recording loaded.", 0, 0, Theme.Muted);
+        readonly Panel _flightRecHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
 
         // World-space AR floor grid (DrawWorldGrid) - a ground-plane (Z=groundZ) lattice projected onto
         // the LIVE video every frame via CameraModel.Project, recomputed from the current pose so it
@@ -1074,6 +1116,16 @@ namespace HS175D
 
         readonly Button _btnToggleControls = Theme.Btn("▲ Hide Controls", 0, 0, 130);
 
+        // Top-down mini-map overlay (DrawMiniMap) - north-up, current position + heading arrow + a
+        // faint recent-flight trail, drawn in the video's top-right corner (top-left is _telemetry,
+        // bottom corners are the joysticks - this is the one open corner). Trail is a dedicated buffer
+        // rather than reusing TriangulationStore's private _dronePath - kept simple/independent so this
+        // overlay never depends on the (separate, older) triangulation subsystem being in any particular
+        // state.
+        readonly CheckBox _chkShowMiniMap = new() { Text = "Show mini-map", AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg1, Checked = true };
+        readonly List<(float X, float Y)> _miniMapTrail = new();
+        const int MiniMapTrailCap = 3000;
+
         // Stick position/spacing/opacity, tablet-adjustable (mirrors DronePage.xaml.cs's
         // SldStickSpacing/SldStickHeight on the MAUI app, plus an opacity slider that app doesn't
         // have since its sticks use fixed RingOpacity/KnobOpacity). _stickBottomMargin = distance
@@ -1089,6 +1141,54 @@ namespace HS175D
         // A field rather than a constructor local: handlers wired earlier in the constructor call
         // RepositionOverlay, which reads this, and C# definite-assignment rejects a local used that way.
         readonly FlatScrollHost _sideBar = new() { Dock = DockStyle.Right, Width = 212 };
+
+        // Collapsible sidebar sections (2026-07-30) - "CONNECTION"/"CAMERA"/"LINE GRAPH"/etc, each a
+        // clickable header + the controls under it. Built once in the constructor (see SideSection/
+        // SideItem below), re-laid-out by RelayoutSidebar whenever a header is clicked. A section
+        // starts expanded so first-run behaviour is unchanged from before this existed.
+        sealed class SidebarSection
+        {
+            public Button Header = null!;
+            public string Title = "";
+            public readonly List<(Control C, int H)> Items = new();
+            public bool Expanded = true;
+        }
+        readonly List<SidebarSection> _sidebarSections = new();
+        const int SidebarX = 9;
+
+        // Recomputes every section header's and (if expanded) every item's Y position from scratch,
+        // top to bottom - the whole sidebar is a single running cursor, same convention the original
+        // fixed-layout version used, just re-run on demand instead of once. Collapsed sections just
+        // skip their items (hidden, no space reserved) rather than shrinking them to zero height -
+        // simpler than trying to animate/preserve a collapsed item's slot.
+        void RelayoutSidebar()
+        {
+            int y = 10;
+            _status.Location = new Point(SidebarX, y);
+            y += 18 + 4;
+            _dotConnected.Location = new Point(SidebarX, y);
+            _dotArmed.Location = new Point(SidebarX + 100, y);
+            y += 18 + 4;
+            _dotSticks.Location = new Point(SidebarX, y);
+            _dotGamepad.Location = new Point(SidebarX + 100, y);
+            y += 18 + 10;
+            foreach (var sec in _sidebarSections)
+            {
+                sec.Header.SetBounds(SidebarX, y, 194, 22);
+                y += 22;
+                foreach (var (c, h) in sec.Items)
+                {
+                    if (!sec.Expanded) { c.Visible = false; continue; }
+                    c.SetBounds(SidebarX, y, c is Panel p ? p.Width : 194, h);
+                    c.Visible = true;
+                    y += h + 6;
+                }
+                y += 10;
+            }
+            _sideBar.Content.Height = y + 12;
+            _sideBar.ContentChanged();
+        }
+
         readonly Button _btnPhoto = Theme.Btn("📷 Photo", 0, 0, 194);
         readonly Button _btnRecord = Theme.Btn("⏺ Record", 0, 0, 194);
         readonly Label _lblCapture = Theme.Lbl("Ready", 8, 0, Theme.Muted);
@@ -1236,6 +1336,23 @@ namespace HS175D
 
         public AirSimPanel()
         {
+            // Auto-name every Control-typed field from its own C# field name (e.g. _btnLines gets
+            // Name="_btnLines") - this file is hand-built, not Designer-generated, so none of these
+            // ever got a .Name the way a Designer.cs's InitializeComponent normally assigns one.
+            // DebugBus's generic ui.get/ui.set/ui.click (see DebugBus.cs's FindControl) look controls
+            // up BY Name - confirmed via a live probe (2026-07-30, ui.get on _btnLines/_video both
+            // returned "control not found" despite both existing) that every AirSimPanel control was
+            // therefore unreachable through the generic UI-automation path this whole session, even
+            // though the named DebugBus commands (airsim.camerainfo, lines.metrics, etc, which call
+            // methods directly and never go through a control-name lookup) worked fine throughout.
+            // Reflection, once, here: field initializers have already run by the time a constructor
+            // body starts, so every readonly Control field is already non-null and ready to name.
+            foreach (var f in GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
+            {
+                if (!typeof(Control).IsAssignableFrom(f.FieldType)) continue;
+                if (f.GetValue(this) is Control c && string.IsNullOrEmpty(c.Name)) c.Name = f.Name;
+            }
+
             Dock = DockStyle.Fill;
             BackColor = Theme.Bg1;
 
@@ -1657,6 +1774,7 @@ namespace HS175D
             BindValueLabel(lblLineCaptureMinTime, _sldLineCaptureMinTimeMs, "Min time between captures", " ms");
             BindValueLabel(lblLineCaptureMinDist, _sldLineCaptureMinDistCm, "Min distance between captures", " cm");
             BindValueLabel(lblLineCaptureMinRot, _sldLineCaptureMinRotDeg, "Min rotation between captures", "°");
+            SecControl(_btnLinesSweep, 26);
             SecEnd(_linesHud);
             _linesHud.Controls.AddRange(new Control[]
             {
@@ -1666,7 +1784,7 @@ namespace HS175D
                 lblLineMaxLiftLen, _sldLineMaxLiftLenM, lblLineMinLiftLen, _sldLineMinLiftLenM,
                 lblLineVerticalTol, _sldLineVerticalTol, lblLineMaxWallHeight, _sldLineMaxWallHeightM,
                 lblLineCaptureMinTime, _sldLineCaptureMinTimeMs, lblLineCaptureMinDist, _sldLineCaptureMinDistCm,
-                lblLineCaptureMinRot, _sldLineCaptureMinRotDeg
+                lblLineCaptureMinRot, _sldLineCaptureMinRotDeg, _btnLinesSweep
             });
             _tip.SetToolTip(_sldLineMergeRadius, "How close two LSD segment endpoints need to be (in pixels) to count as the same real point. Too small and nothing joins up into a graph; too large and distinct nearby corners collapse into one.");
             _tip.SetToolTip(_sldLineMinLength, "Edges shorter than this (after endpoint merging) are dropped as noise - grass/texture fragments, not structural edges.");
@@ -1681,6 +1799,8 @@ namespace HS175D
             _tip.SetToolTip(_sldLineCaptureMinTimeMs, "Minimum wall-clock time since the last accepted capture, in milliseconds - 0 disables this requirement. ANDed with the distance/rotation requirements below: a new LSD/lift pass only runs once ALL enabled requirements are met, not just whichever comes first.");
             _tip.SetToolTip(_sldLineCaptureMinDistCm, "Minimum horizontal distance moved since the last accepted capture, in centimetres, before a new pass is allowed - 0 disables this requirement. Raise this during an automated orbit/path run to stop near-identical consecutive viewpoints from each independently lifting the same real edge into a slightly different 3D position (the main source of the 'fan of spikes' look in Cloud View).");
             _tip.SetToolTip(_sldLineCaptureMinRotDeg, "Minimum heading (yaw) change since the last accepted capture, in degrees, before a new pass is allowed - 0 disables this requirement. Useful for an orbit scan specifically, where position alone barely changes tick to tick but heading sweeps steadily.");
+            _tip.SetToolTip(_btnLinesSweep, "Flies a grid of Line Pass test flights (teleporting to Save Loc before each one), trying a range of merge/parallel/lift-length combinations from the sliders above and recording edge count, % above ground, and object count for each - writes a CSV to Documents/HS175D Sim when done. Requires: connected, armed, Sticks ON, Lines ON, and a Save Loc set. Click again (or grab a stick) to stop early.");
+            _btnLinesSweep.Click += (s, e) => ToggleLinesSweep();
 
             // Restore any previously-saved LINE GRAPH values (AppSettings persists these across
             // sessions, same convention as the saved AirSim location) - null means "never saved, keep
@@ -1712,6 +1832,27 @@ namespace HS175D
             _sldLineCaptureMinTimeMs.ValueChanged += (s, e) => { AppSettings.LineCaptureMinTimeMs = _sldLineCaptureMinTimeMs.Value; AppSettings.Save(); };
             _sldLineCaptureMinDistCm.ValueChanged += (s, e) => { AppSettings.LineCaptureMinDistCm = _sldLineCaptureMinDistCm.Value; AppSettings.Save(); };
             _sldLineCaptureMinRotDeg.ValueChanged += (s, e) => { AppSettings.LineCaptureMinRotDeg = _sldLineCaptureMinRotDeg.Value; AppSettings.Save(); };
+
+            // Flight recording / playback (FlightRecording.cs) - record a manual pass once, save it,
+            // replay it exactly. See RunOneSweepFlightAsync for how the Lines sweep prefers a loaded
+            // recording over Line Pass.
+            SecBegin();
+            SecControl(_btnRecordFlight, 28);
+            SecControl(_btnPlayFlight, 28);
+            SecControl(_btnSaveFlight, 26);
+            SecControl(_btnLoadFlight, 26);
+            SecControl(_lblFlightRecStatus, 34);
+            SecEnd(_flightRecHud);
+            _flightRecHud.Controls.AddRange(new Control[] { _btnRecordFlight, _btnPlayFlight, _btnSaveFlight, _btnLoadFlight, _lblFlightRecStatus });
+            _lblFlightRecStatus.MaximumSize = new Size(186, 0);
+            _tip.SetToolTip(_btnRecordFlight, "Records the RAW stick values you fly with (pitch/roll/yaw/throttle, ~20/s) starting from wherever the drone is right now. Stop, then Save to keep it. Requires armed + Sticks: ON.");
+            _tip.SetToolTip(_btnPlayFlight, "Replays the loaded recording: teleports back to its exact start position/heading, then feeds the recorded stick values through the same expo/smoothing pipeline manual flying uses (NOT the Orbit/Line Pass autopilot path) - reproduces the original flight, not an approximation of it. Grab a stick to abort. Requires armed + Sticks: ON.");
+            _tip.SetToolTip(_btnSaveFlight, "Saves the currently recorded/loaded flight to a .csv file (Documents\\HS175D Sim\\Flights by default) so it can be reused across sessions.");
+            _tip.SetToolTip(_btnLoadFlight, "Loads a previously saved flight recording, ready to Play or hand to the Lines sweep.");
+            _btnRecordFlight.Click += (s, e) => { if (_recordingFlight) StopRecordingFlight(); else StartRecordingFlight(); };
+            _btnPlayFlight.Click += (s, e) => { if (_flightPlaying) StopFlightPlayback("Playback stopped by operator"); else StartFlightPlayback(); };
+            _btnSaveFlight.Click += (s, e) => SaveFlightRecording();
+            _btnLoadFlight.Click += (s, e) => LoadFlightRecording();
 
             // World Grid overlay settings (DrawWorldGrid) - live, redraws on the next video frame.
             SecBegin();
@@ -1990,42 +2131,47 @@ namespace HS175D
             // headings. x is 9 and the groups are 194 wide, which inside a 212 host minus the 8px bar
             // leaves a margin either side and, crucially, no child ever exceeds the viewport width -
             // that is what guarantees no horizontal scrollbar can appear.
-            const int sbX = 9;
-            int sbY = 10;
             var sideControls = new List<Control>();
+            SidebarSection? curSection = null;
             void SideSection(string text)
             {
-                sbY += sideControls.Count == 0 ? 0 : 10;
-                var heading = Theme.Lbl(text, sbX, sbY, Theme.Muted);
-                // Labels treat '&' as an access-key prefix by default, which ate it out of
-                // "FLIGHT & WEATHER" and underlined the W instead.
-                heading.UseMnemonic = false;
-                sideControls.Add(heading);
-                sbY += 21;
+                // Whole header is clickable (not just a chevron glyph) - flat, borderless, left-aligned
+                // text so it still reads like the old plain muted heading label until you hover it.
+                var header = new Button
+                {
+                    Text = "▾ " + text, TextAlign = ContentAlignment.MiddleLeft, FlatStyle = FlatStyle.Flat,
+                    Font = new Font(Theme.FontName, Theme.FontSize, FontStyle.Bold), TabStop = false,
+                    ForeColor = Theme.Muted, BackColor = Theme.Bg1, Margin = Padding.Empty
+                };
+                header.FlatAppearance.BorderSize = 0;
+                header.FlatAppearance.MouseOverBackColor = Theme.Bg2;
+                var section = new SidebarSection { Header = header, Title = text };
+                _sidebarSections.Add(section);
+                curSection = section;
+                sideControls.Add(header);
+                header.Click += (s, e) =>
+                {
+                    section.Expanded = !section.Expanded;
+                    header.Text = (section.Expanded ? "▾ " : "▸ ") + section.Title;
+                    RelayoutSidebar();
+                };
             }
             void SideItem(Control c, int h)
             {
-                c.SetBounds(sbX, sbY, c is Panel p ? p.Width : 194, h);
+                curSection!.Items.Add((c, h));
                 sideControls.Add(c);
-                sbY += h + 6;
             }
 
             // Status readout, fixed at the very top of the sidebar (no heading, to match the reference
             // layout) so it can't move around as the window is resized - it used to float in the
-            // flight-controls row, which wraps/reflows and bounced these labels around.
-            _status.Location = new Point(sbX, sbY);
+            // flight-controls row, which wraps/reflows and bounced these labels around. Not part of any
+            // collapsible section (RelayoutSidebar reserves its space unconditionally) - always-relevant
+            // connection status shouldn't be hideable.
             sideControls.Add(_status);
-            sbY += 18 + 4;
-            _dotConnected.Location = new Point(sbX, sbY);
-            _dotArmed.Location = new Point(sbX + 100, sbY);
             sideControls.Add(_dotConnected);
             sideControls.Add(_dotArmed);
-            sbY += 18 + 4;
-            _dotSticks.Location = new Point(sbX, sbY);
-            _dotGamepad.Location = new Point(sbX + 100, sbY);
             sideControls.Add(_dotSticks);
             sideControls.Add(_dotGamepad);
-            sbY += 18 + 10;
 
             SideSection("CONNECTION");
             SideItem(_connectionPanel, _connectionPanel.Height);
@@ -2037,6 +2183,8 @@ namespace HS175D
             SideItem(_carveHud, _carveHud.Height);
             SideSection("LINE GRAPH");
             SideItem(_linesHud, _linesHud.Height);
+            SideSection("FLIGHT RECORDING");
+            SideItem(_flightRecHud, _flightRecHud.Height);
             SideSection("WORLD GRID");
             SideItem(_worldGridHud, _worldGridHud.Height);
             SideSection("TRIM");
@@ -2049,6 +2197,7 @@ namespace HS175D
             SideItem(_lblCapture, 18);
             SideSection("VIEW");
             SideItem(_btnToggleControls, 28);
+            SideItem(_chkShowMiniMap, 22);
             SideSection("FLIGHT & WEATHER");
             SideItem(_flightSettingsPanel, _flightSettingsPanel.Height);
             SideSection("STICKS");
@@ -2063,8 +2212,7 @@ namespace HS175D
                 p.Visible = true;
 
             _sideBar.Content.Controls.AddRange(sideControls.ToArray());
-            _sideBar.Content.Height = sbY + 12;
-            _sideBar.ContentChanged();
+            RelayoutSidebar();
 
             _tip.SetToolTip(_btnPhoto, "Saves a still of the drone's camera to Pictures\\HS175D Sim. Captures the full-resolution feed before any display scaling, sticks or detection boxes are drawn on - it's the camera image, not a screenshot of this window.");
             _tip.SetToolTip(_btnRecord, "Records the drone's camera feed to Videos\\HS175D Sim as a Motion-JPEG .avi. Recorded from inside the app, so it doesn't contend with the simulator over the graphics path the way screen-capture software does.");
@@ -2262,76 +2410,96 @@ namespace HS175D
                     double groundThresholdM = double.TryParse(DebugBus.Str(a, "groundThresholdM"), out var gt) ? gt : 0.5;
                     double snapM = double.TryParse(DebugBus.Str(a, "snapM"), out var sm) && sm > 0 ? sm : 1.0;
                     int minComponentEdges = DebugBus.Int(a, "minComponentEdges") ?? 3;
-
-                    var segs = _lineCloud3D.GetSnapshot();
-                    if (segs.Count == 0)
-                        return new { edgeCount = 0, totalLengthM = 0.0, aboveGroundPct = 0.0, objectCount = 0 };
-
-                    double totalLenM = 0, aboveLenM = 0;
-                    foreach (var (sa, sb) in segs)
-                    {
-                        double len = (sa - sb).Length;
-                        totalLenM += len;
-                        if ((sa.Z + sb.Z) / 2.0 > groundThresholdM) aboveLenM += len;   // stored Z-up
-                    }
-
-                    var points = new List<Vec3>(segs.Count * 2);
-                    var edgeIdx = new List<(int A, int B)>(segs.Count);
-                    var cellOf = new Dictionary<(long, long, long), List<int>>();
-                    (long, long, long) CellKey(Vec3 p) => ((long)Math.Floor(p.X / snapM), (long)Math.Floor(p.Y / snapM), (long)Math.Floor(p.Z / snapM));
-                    int AddPoint(Vec3 p)
-                    {
-                        int idx = points.Count;
-                        points.Add(p);
-                        var key = CellKey(p);
-                        if (!cellOf.TryGetValue(key, out var list)) cellOf[key] = list = new List<int>();
-                        list.Add(idx);
-                        return idx;
-                    }
-                    foreach (var (sa, sb) in segs) edgeIdx.Add((AddPoint(sa), AddPoint(sb)));
-
-                    var parent = new int[points.Count];
-                    for (int i = 0; i < parent.Length; i++) parent[i] = i;
-                    int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
-                    void Union(int x, int y) { int rx = Find(x), ry = Find(y); if (rx != ry) parent[rx] = ry; }
-
-                    foreach (var (ea, eb) in edgeIdx) Union(ea, eb);
-                    for (int i = 0; i < points.Count; i++)
-                    {
-                        var (cx, cy, cz) = CellKey(points[i]);
-                        for (long dx = -1; dx <= 1; dx++)
-                            for (long dy = -1; dy <= 1; dy++)
-                                for (long dz = -1; dz <= 1; dz++)
-                                {
-                                    if (!cellOf.TryGetValue((cx + dx, cy + dy, cz + dz), out var list)) continue;
-                                    foreach (int j in list)
-                                    {
-                                        if (j <= i) continue;
-                                        if ((points[i] - points[j]).Length <= snapM) Union(i, j);
-                                    }
-                                }
-                    }
-
-                    var edgesPerRoot = new Dictionary<int, int>();
-                    foreach (var (ea, _) in edgeIdx)
-                    {
-                        int r = Find(ea);
-                        edgesPerRoot[r] = edgesPerRoot.GetValueOrDefault(r) + 1;
-                    }
-                    var objectSizes = edgesPerRoot.Values.Where(c => c >= minComponentEdges).OrderByDescending(c => c).ToList();
-
+                    var m = ComputeLineMetrics(groundThresholdM, snapM, minComponentEdges);
                     return new
                     {
-                        edgeCount = segs.Count,
-                        totalLengthM = Math.Round(totalLenM, 2),
-                        aboveGroundLengthM = Math.Round(aboveLenM, 2),
-                        aboveGroundPct = Math.Round(totalLenM > 0 ? aboveLenM / totalLenM * 100.0 : 0.0, 1),
+                        edgeCount = m.EdgeCount,
+                        totalLengthM = m.TotalLengthM,
+                        aboveGroundLengthM = m.AboveGroundLengthM,
+                        aboveGroundPct = m.AboveGroundPct,
                         groundThresholdM,
                         snapM,
                         minComponentEdges,
-                        objectCount = objectSizes.Count,
-                        largestObjectEdgeCounts = objectSizes.Take(10)
+                        objectCount = m.ObjectCount,
+                        largestObjectEdgeCounts = m.LargestObjectEdgeCounts
                     };
+                });
+
+            // Closes the loop for an external Lines-settings sweep: a script can now drive an entire
+            // "set sliders via ui.set -> lines.clear -> fly a reproducible pass -> lines.metrics ->
+            // repeat" cycle without any human clicking. StartLinePass (not Orbit) is the flight
+            // primitive on purpose - it teleports to Save Loc first, so every combo in a sweep starts
+            // from the exact same position/heading/altitude, which a fresh/re-centred orbit doesn't
+            // guarantee. Requires Save Loc set + armed + Sticks:ON + Lines:ON, same as clicking the
+            // buttons by hand - this only automates the flight/comparison loop, not the safety gates.
+            DebugBus.Register("linepass.start",
+                "starts the reproducible Line Pass test flight (teleports to Save Loc, flies the current lineDistance/lineHeading/lineSpeed sliders at the current camera tilt). Toggles OFF (aborts) if a pass is already running, same as clicking the button twice. For use with a Lines-settings sweep script alongside lines.clear/lines.metrics.",
+                this, _ => { StartLinePass(); return new { linePassing = _linePassing, status = _lblSurvey.Text }; });
+
+            DebugBus.Register("linepass.status",
+                "polls whether the Line Pass test flight is still running. running=false once StopLinePass has fired, whether from a clean completion (status contains 'complete') or an abort - check the status text to tell those apart.",
+                this, _ => new { running = _linePassing, status = _lblSurvey.Text });
+
+            // --- Remote-inspection channel (2026-07-30) - so an external agent (or a script) can check
+            // state and grab a look at the app WITHOUT the operator taking/pasting screenshots, and
+            // without the huge token cost of a full-resolution image. All three save small files under
+            // AppContext.BaseDirectory rather than returning base64 in the JSON body - a file path is
+            // cheap to pass around and the caller decides whether/when to actually open it.
+            DebugBus.Register("airsim.telemetry",
+                "current drone/camera/pipeline state as JSON - position, altitude, heading, camera tilt/FOV, connection/arm state, and Lines/Cloud pipeline counts. Cheaper than a screenshot for 'what's it doing right now'.",
+                this, _ => new
+                {
+                    connected = _client.Connected,
+                    armed = _armed,
+                    sticksLive = _sticksLive,
+                    x = _droneX,
+                    y = _droneY,
+                    altM = _droneAltM,
+                    yawDeg = _yawDeg,
+                    pitchDeg = _pitchDeg,
+                    rollDeg = _rollDeg,
+                    cameraTiltDeg = _cameraTiltRad * 180.0 / Math.PI,
+                    cameraFovDeg = _cameraFovDeg,
+                    linesEnabled = _linesEnabled,
+                    lineGraphEdges = _lineGraph.Edges.Count,
+                    lineGraphVertices = _lineGraph.Vertices.Count,
+                    lineCloudSegments = _lineCloud3D.Count,
+                    cloudEnabled = _cloudEnabled,
+                    pointCloudCount = _pointCloud.Count,
+                    worldObjectCount = _worldObjects.Count,
+                    linePassing = _linePassing,
+                    orbiting = _orbiting,
+                    flightPlaying = _flightPlaying,
+                    recordingFlight = _recordingFlight,
+                    linesSweepRunning = _linesSweepRunning
+                });
+
+            DebugBus.Register("video.snapshot",
+                "saves the current composited video frame (whatever overlays are on - Lines/World Grid/crosshair/mini-map) as a small PNG for visual inspection, cheaper than a full screenshot. Args: width (default 480, clamped 80-960). Returns the saved path + actual dimensions.",
+                this, a =>
+                {
+                    if (_baseFrame == null) return new { error = "no video frame yet" };
+                    int w = Math.Clamp(DebugBus.Int(a, "width") ?? 480, 80, 960);
+                    int h = Math.Max(1, (int)(_baseFrame.Height * (w / (double)_baseFrame.Width)));
+                    using var scaled = new Bitmap(w, h);
+                    using (var g = Graphics.FromImage(scaled))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(_baseFrame, 0, 0, w, h);
+                    }
+                    string path = Path.Combine(AppContext.BaseDirectory, "claude_video_snapshot.png");
+                    scaled.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                    return new { path, width = w, height = h };
+                });
+
+            DebugBus.Register("lines.snapshot",
+                "renders the accumulated LineCloud3D wireframe from top-down AND isometric angles into one small PNG, colour-coded by connected component (same connectivity test lines.metrics uses) so 'is this one connected frame or a scatter of disconnected fragments' is visible at a glance - built specifically so an AI agent can inspect 3D connectivity without opening Cloud View. Args: panelWidth (default 320, clamped 120-640). Returns the saved path + edge count.",
+                this, a =>
+                {
+                    int panelWidth = Math.Clamp(DebugBus.Int(a, "panelWidth") ?? 320, 120, 640);
+                    string path = Path.Combine(AppContext.BaseDirectory, "claude_lines_snapshot.png");
+                    int edgeCount = RenderLineCloudSnapshot(path, panelWidth);
+                    return new { path, panelWidth, edgeCount };
                 });
 
             SetFlightButtonsEnabled(false);
@@ -2354,6 +2522,7 @@ namespace HS175D
             _ = Task.Run(() => AlignLoop(_lifetimeCts.Token));
             _ = Task.Run(() => OrbitLoop(_lifetimeCts.Token));
             _ = Task.Run(() => LinePassLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => FlightPlaybackLoop(_lifetimeCts.Token));
             _ = Task.Run(() => AltitudeTuneLoop(_lifetimeCts.Token));
             _ = Task.Run(() => HorizontalTuneLoop(_lifetimeCts.Token));
             _ = Task.Run(() => YawTuneLoop(_lifetimeCts.Token));
@@ -2469,6 +2638,9 @@ namespace HS175D
                         // Look-vector overlays: red ground reticle a fixed distance ahead + the boresight
                         // "laser" line to where the camera meets the ground. Toggle with the L key.
                         if (_showLookOverlays) DrawLookOverlays(g, x, y);
+
+                        // Top-down mini-map, drawn last so it sits on top of everything else in its corner.
+                        if (_chkShowMiniMap.Checked) DrawMiniMap(g, x, y, frame.Width, frame.Height);
                     }
 
                     // Hidden while the gamepad is the active input source - see _gamepadActive's comment.
@@ -2556,6 +2728,194 @@ namespace HS175D
                 var sp = ToScreen(v);
                 g.FillEllipse(vertexBrush, sp.X - 3f, sp.Y - 3f, 6f, 6f);
             }
+        }
+
+        readonly record struct LineMetrics(int EdgeCount, double TotalLengthM, double AboveGroundLengthM,
+            double AboveGroundPct, int ObjectCount, IReadOnlyList<int> LargestObjectEdgeCounts);
+
+        // Quantifies the current LineCloud3D wireframe - shared by the lines.metrics DebugBus command
+        // and the in-app settings sweep (RunLinesSweep) so both read exactly the same numbers off the
+        // same definitions. objectCount clusters edges into connected components via a spatial hash
+        // (any two endpoints within snapM count as the same point, since LineCloud3D stores independent
+        // segments with no shared vertex index) and counts components with at least minComponentEdges
+        // edges - a ROUGH proxy for "distinct structures" (real ones tend to have many connected edges,
+        // stray noise tends to be small isolated components), not ground truth. aboveGroundPct is the
+        // more load-bearing number for "is the 3D lift actually doing anything."
+        LineMetrics ComputeLineMetrics(double groundThresholdM = 0.5, double snapM = 1.0, int minComponentEdges = 3)
+        {
+            var segs = _lineCloud3D.GetSnapshot();
+            if (segs.Count == 0) return new LineMetrics(0, 0, 0, 0, 0, Array.Empty<int>());
+
+            double totalLenM = 0, aboveLenM = 0;
+            foreach (var (sa, sb) in segs)
+            {
+                double len = (sa - sb).Length;
+                totalLenM += len;
+                if ((sa.Z + sb.Z) / 2.0 > groundThresholdM) aboveLenM += len;   // stored Z-up
+            }
+
+            var points = new List<Vec3>(segs.Count * 2);
+            var edgeIdx = new List<(int A, int B)>(segs.Count);
+            var cellOf = new Dictionary<(long, long, long), List<int>>();
+            (long, long, long) CellKey(Vec3 p) => ((long)Math.Floor(p.X / snapM), (long)Math.Floor(p.Y / snapM), (long)Math.Floor(p.Z / snapM));
+            int AddPoint(Vec3 p)
+            {
+                int idx = points.Count;
+                points.Add(p);
+                var key = CellKey(p);
+                if (!cellOf.TryGetValue(key, out var list)) cellOf[key] = list = new List<int>();
+                list.Add(idx);
+                return idx;
+            }
+            foreach (var (sa, sb) in segs) edgeIdx.Add((AddPoint(sa), AddPoint(sb)));
+
+            var parent = new int[points.Count];
+            for (int i = 0; i < parent.Length; i++) parent[i] = i;
+            int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            void Union(int x, int y) { int rx = Find(x), ry = Find(y); if (rx != ry) parent[rx] = ry; }
+
+            foreach (var (ea, eb) in edgeIdx) Union(ea, eb);
+            for (int i = 0; i < points.Count; i++)
+            {
+                var (cx, cy, cz) = CellKey(points[i]);
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
+                        for (long dz = -1; dz <= 1; dz++)
+                        {
+                            if (!cellOf.TryGetValue((cx + dx, cy + dy, cz + dz), out var list)) continue;
+                            foreach (int j in list)
+                            {
+                                if (j <= i) continue;
+                                if ((points[i] - points[j]).Length <= snapM) Union(i, j);
+                            }
+                        }
+            }
+
+            var edgesPerRoot = new Dictionary<int, int>();
+            foreach (var (ea, _) in edgeIdx)
+            {
+                int r = Find(ea);
+                edgesPerRoot[r] = edgesPerRoot.GetValueOrDefault(r) + 1;
+            }
+            var objectSizes = edgesPerRoot.Values.Where(c => c >= minComponentEdges).OrderByDescending(c => c).ToList();
+
+            return new LineMetrics(segs.Count, Math.Round(totalLenM, 2), Math.Round(aboveLenM, 2),
+                Math.Round(totalLenM > 0 ? aboveLenM / totalLenM * 100.0 : 0.0, 1), objectSizes.Count, objectSizes.Take(10).ToList());
+        }
+
+        // Renders LineCloud3D from two fixed angles (top-down, isometric) side by side, colour-coded by
+        // connected component - the SAME snapM=1.0 connectivity test ComputeLineMetrics uses for its
+        // objectCount, just made visible instead of just counted. This is the actual diagnostic for "is
+        // the wireframe forming one connected frame or a scatter of disconnected fragments": same-
+        // coloured segments are (by this test) the same structure; a building that SHOULD read as one
+        // shape but renders as many different colours is the wireframe pipeline failing to connect
+        // things that are really the same edge/corner, not a rendering problem. Reuses OrbitCamera3D's
+        // projector (see PointCloudForm/WorldMapForm) rather than writing new projection math - built to
+        // be readable off a small PNG (an AI agent's "look at it" channel, not an operator UI).
+        int RenderLineCloudSnapshot(string path, int panelWidth)
+        {
+            var segs = _lineCloud3D.GetSnapshot();
+            int h = panelWidth;
+            using var bmp = new Bitmap(panelWidth * 2 + 8, h + 16);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.White);
+                using var labelFont = new Font("Consolas", 8f);
+                g.DrawString($"top-down ({segs.Count} edges)", labelFont, Brushes.Gray, 4, h);
+                g.DrawString("isometric", labelFont, Brushes.Gray, panelWidth + 12, h);
+
+                if (segs.Count == 0)
+                {
+                    using var f = new Font("Segoe UI", 10f);
+                    g.DrawString("No lines captured yet.", f, Brushes.Gray, 10, 10);
+                    bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                    return 0;
+                }
+
+                // Connected components - identical approach to ComputeLineMetrics (spatial-hash union-
+                // find, snapM=1.0), kept as its own copy rather than sharing code: that method returns
+                // aggregate counts, this one needs the per-EDGE component id to colour by, a different
+                // shape of result not worth threading through a shared signature for one caller each.
+                const double snapM = 1.0;
+                var points = new List<Vec3>(segs.Count * 2);
+                var edgeIdx = new List<(int A, int B)>(segs.Count);
+                var cellOf = new Dictionary<(long, long, long), List<int>>();
+                (long, long, long) CellKey(Vec3 p) => ((long)Math.Floor(p.X / snapM), (long)Math.Floor(p.Y / snapM), (long)Math.Floor(p.Z / snapM));
+                int AddPoint(Vec3 p)
+                {
+                    int idx = points.Count;
+                    points.Add(p);
+                    var key = CellKey(p);
+                    if (!cellOf.TryGetValue(key, out var list)) cellOf[key] = list = new List<int>();
+                    list.Add(idx);
+                    return idx;
+                }
+                foreach (var (a, b) in segs) edgeIdx.Add((AddPoint(a), AddPoint(b)));
+                var parent = new int[points.Count];
+                for (int i = 0; i < parent.Length; i++) parent[i] = i;
+                int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+                void Union(int x, int y) { int rx = Find(x), ry = Find(y); if (rx != ry) parent[rx] = ry; }
+                foreach (var (ea, eb) in edgeIdx) Union(ea, eb);
+                for (int i = 0; i < points.Count; i++)
+                {
+                    var (cx, cy, cz) = CellKey(points[i]);
+                    for (long dx = -1; dx <= 1; dx++)
+                        for (long dy = -1; dy <= 1; dy++)
+                            for (long dz = -1; dz <= 1; dz++)
+                            {
+                                if (!cellOf.TryGetValue((cx + dx, cy + dy, cz + dz), out var list)) continue;
+                                foreach (int j in list)
+                                {
+                                    if (j <= i) continue;
+                                    if ((points[i] - points[j]).Length <= snapM) Union(i, j);
+                                }
+                            }
+                }
+                Color ColorForRoot(int root)
+                {
+                    int hue = (int)((uint)(root * 2654435761) % 360);   // Knuth multiplicative hash -> hue
+                    return HsvToColor(hue, 0.68, 0.82);
+                }
+
+                double minX = segs.Min(s => Math.Min(s.A.X, s.B.X)), maxX = segs.Max(s => Math.Max(s.A.X, s.B.X));
+                double minY = segs.Min(s => Math.Min(s.A.Y, s.B.Y)), maxY = segs.Max(s => Math.Max(s.A.Y, s.B.Y));
+                double minZ = segs.Min(s => Math.Min(s.A.Z, s.B.Z)), maxZ = segs.Max(s => Math.Max(s.A.Z, s.B.Z));
+                var target = new Vec3((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
+                double span = Math.Max(Math.Max(maxX - minX, maxY - minY), Math.Max(maxZ - minZ, 5));
+
+                void DrawPanel(int ox, double yaw, double pitch)
+                {
+                    var cam = new OrbitCamera3D { YawDeg = yaw, PitchDeg = pitch, Target = target, Scale = h * 0.35 / span };
+                    var proj = cam.BuildProjector(panelWidth, h);
+                    using var border = new Pen(Color.LightGray);
+                    g.DrawRectangle(border, ox, 0, panelWidth - 1, h - 1);
+                    for (int ei = 0; ei < segs.Count; ei++)
+                    {
+                        var (a, b) = segs[ei];
+                        var color = ColorForRoot(Find(edgeIdx[ei].A));
+                        using var pen = new Pen(color, 1.6f);
+                        var pa = proj.Project(a).Screen;
+                        var pb = proj.Project(b).Screen;
+                        g.DrawLine(pen, ox + pa.X, pa.Y, ox + pb.X, pb.Y);
+                    }
+                }
+                DrawPanel(0, 0, 89);                    // top-down (near-vertical look-down)
+                DrawPanel(panelWidth + 8, 45, 28);       // isometric, same default angle PointCloudForm/WorldMapForm open on
+            }
+            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            return segs.Count;
+        }
+
+        static Color HsvToColor(double hueDeg, double sat, double val)
+        {
+            double c = val * sat, x = c * (1 - Math.Abs(hueDeg / 60.0 % 2 - 1)), m = val - c;
+            (double r, double gg, double b) = ((int)(hueDeg / 60) % 6) switch
+            {
+                0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
+                3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
+            };
+            return Color.FromArgb((int)((r + m) * 255), (int)((gg + m) * 255), (int)((b + m) * 255));
         }
 
         // World-space AR floor grid - draws the ACTUAL visible ground footprint this frame, not a
@@ -2775,6 +3135,52 @@ namespace HS175D
                 using var fb = new SolidBrush(Color.FromArgb(255, 70, 70));
                 g.DrawString(FmtDist(GroundReticleDistM), f, fb, ox + ap.X + a + 6, oy + ap.Y - 6);
             }
+        }
+
+        // Small north-up top-down map in the video's top-right corner: current position (centre),
+        // a faint trail of where it's been (_miniMapTrail), and a heading arrow - "as if it were a
+        // real-world compass/radar", not a projection through the camera like every other overlay in
+        // this file. Scale auto-fits to whatever the trail currently spans (clamped so a stationary
+        // drone doesn't zoom in on nothing and a long cross-country flight doesn't shrink to a dot).
+        const int MiniMapSize = 128, MiniMapMargin = 10;
+        void DrawMiniMap(Graphics g, int ox, int oy, int frameW, int frameH)
+        {
+            var rect = new Rectangle(ox + frameW - MiniMapSize - MiniMapMargin, oy + MiniMapMargin, MiniMapSize, MiniMapSize);
+            using (var bg = new SolidBrush(Color.FromArgb(175, 20, 24, 28))) g.FillRectangle(bg, rect);
+            using (var border = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawRectangle(border, rect);
+
+            double halfSpanM = 8;   // metres from centre to the box edge, before the floor/ceiling clamp
+            foreach (var (tx, ty) in _miniMapTrail)
+                halfSpanM = Math.Max(halfSpanM, Math.Max(Math.Abs(tx - _droneX), Math.Abs(ty - _droneY)) * 1.15);
+            halfSpanM = Math.Clamp(halfSpanM, 5, 200);
+            float scale = (MiniMapSize / 2f - 10f) / (float)halfSpanM;   // px per metre
+            float cx = rect.X + MiniMapSize / 2f, cy = rect.Y + MiniMapSize / 2f;
+            // North-up: +X (north) is screen "up" (so subtract, screen Y grows downward), +Y (east) is
+            // screen "right" - same compass convention Ray2D/AzimuthDeg already use everywhere else.
+            PointF Proj(double wx, double wy) => new(cx + (float)((wy - _droneY) * scale), cy - (float)((wx - _droneX) * scale));
+
+            if (_miniMapTrail.Count > 1)
+            {
+                using var trailPen = new Pen(Color.FromArgb(150, 90, 170, 255), 1.4f);
+                var pts = _miniMapTrail.Select(p => Proj(p.X, p.Y)).ToArray();
+                g.DrawLines(trailPen, pts);
+            }
+
+            using (var f = new Font("Consolas", 7.5f, FontStyle.Bold))
+            using (var nb = new SolidBrush(Color.FromArgb(200, 255, 120, 120)))
+                g.DrawString("N", f, nb, cx - 4, rect.Y + 2);
+
+            // Heading arrow - a filled triangle, angle = yaw directly since the map is already north-up.
+            double yawRad = _yawDeg * Math.PI / 180.0;
+            const float tipLen = 10f, backLen = 5.5f, backSpreadRad = 2.5f;
+            PointF ArrowPt(double angleRad, float len) => new(cx + (float)(Math.Sin(angleRad) * len), cy - (float)(Math.Cos(angleRad) * len));
+            var tri = new[] { ArrowPt(yawRad, tipLen), ArrowPt(yawRad + backSpreadRad, backLen), ArrowPt(yawRad - backSpreadRad, backLen) };
+            using (var arrowBrush = new SolidBrush(Color.FromArgb(235, 255, 210, 70)))
+                g.FillPolygon(arrowBrush, tri);
+
+            using (var f2 = new Font("Consolas", 7f))
+            using (var sb2 = new SolidBrush(Color.FromArgb(190, 210, 210, 210)))
+                g.DrawString(FmtDist(halfSpanM), f2, sb2, rect.X + 3, rect.Bottom - 13);
         }
 
         // Scores the vision cloud against reality: finds the level actor nearest the locked target's
@@ -3255,6 +3661,7 @@ namespace HS175D
                         // just as abruptly as it was supposed to prevent.
                         float dt = (float)Math.Min(now - _lastControlTick, 0.1);
                         _lastControlTick = now;
+                        if (_recordingFlight) SampleFlightRecordingTick(now);
 
                         // NED: climbing is negative vz, hence the negation on throttle (positive = stick pushed up = climb).
                         // Trim is added AFTER the expo curve on purpose - see _sldPitchTrim. Clamped so
@@ -3642,6 +4049,337 @@ namespace HS175D
             _throttle = AltitudeHoldThrottle(_lineStartAltM);
 
             if (progress >= _lineDistanceM) StopLinePass("Line pass complete - distance reached.");
+        }
+
+        // --- Flight recording / playback ------------------------------------------------------------
+        void StartRecordingFlight()
+        {
+            if (!_client.Connected) { _lblFlightRecStatus.Text = "Record: no telemetry yet"; return; }
+            if (!_armed || !_sticksLive) { _lblFlightRecStatus.Text = "Record: Arm + turn Sticks: ON first"; return; }
+            _flightRecording = new FlightRecording { StartX = _droneX, StartY = _droneY, StartZ = -_droneAltM, StartYawDeg = _yawDeg };
+            _flightRecordingPath = null;
+            _flightRecordStartSec = _controlSw.Elapsed.TotalSeconds;
+            _lastFlightRecordSampleSec = double.NegativeInfinity;
+            _recordingFlight = true;
+            _btnRecordFlight.Text = "⏹ Stop recording";
+            SetActive(_btnRecordFlight, true);
+            _lblFlightRecStatus.Text = "Recording - fly with the sticks now.";
+        }
+
+        void StopRecordingFlight()
+        {
+            _recordingFlight = false;
+            _btnRecordFlight.Text = "⏺ Record flight";
+            SetActive(_btnRecordFlight, false);
+            int n = _flightRecording?.Samples.Count ?? 0;
+            _lblFlightRecStatus.Text = n > 0
+                ? $"Recorded {n} sample(s), {_flightRecording!.DurationSec:F1}s - Save to keep it."
+                : "Recording stopped - no samples captured (were the sticks actually touched?).";
+        }
+
+        // Called from ControlLoop (see its own call site) - same thread, same tick, so this is just an
+        // append, no locking needed; _flightRecording.Samples is only ever read back after recording has
+        // fully stopped (Save, or handing it to playback/the sweep).
+        void SampleFlightRecordingTick(double nowSec)
+        {
+            if (!_recordingFlight || _flightRecording == null) return;
+            double relSec = nowSec - _flightRecordStartSec;
+            if (relSec - _lastFlightRecordSampleSec < FlightRecordSampleIntervalSec) return;
+            _lastFlightRecordSampleSec = relSec;
+            _flightRecording.Samples.Add(new FlightSample(relSec, _pitch, _roll, _yaw, _throttle));
+        }
+
+        void StartFlightPlayback()
+        {
+            if (_flightRecording is not { Samples.Count: > 0 } rec) { _lblFlightRecStatus.Text = "Play: no recording loaded - record or load one first."; return; }
+            if (!_client.Connected) { _lblFlightRecStatus.Text = "Play: no telemetry yet"; return; }
+            if (!_armed || !_sticksLive) { _lblFlightRecStatus.Text = "Play: Arm + turn Sticks: ON first"; return; }
+            try { _client.SimSetVehiclePose((float)rec.StartX, (float)rec.StartY, (float)rec.StartZ, (float)(rec.StartYawDeg * Math.PI / 180.0)); }
+            catch (Exception ex) { _lblFlightRecStatus.Text = $"Play: couldn't teleport to start pose - {ex.Message}"; return; }
+            _aligning = false;
+            _flightPlaybackIdx = 0;
+            _flightPlaybackStartSec = _controlSw.Elapsed.TotalSeconds;
+            _flightPlaying = true;
+            _btnPlayFlight.Text = "⏹ Stop playback";
+            SetActive(_btnPlayFlight, true);
+            _lblFlightRecStatus.Text = $"Playing back ({rec.Samples.Count} samples, {rec.DurationSec:F1}s)...";
+        }
+
+        void StopFlightPlayback(string why)
+        {
+            _flightPlaying = false;
+            _pitch = 0f; _roll = 0f; _yaw = 0f; _throttle = 0f;
+            UiInvoke(() =>
+            {
+                _btnPlayFlight.Text = "▶ Play flight";
+                SetActive(_btnPlayFlight, false);
+                _lblFlightRecStatus.Text = why;
+            });
+            var done = _onFlightPlaybackDone; _onFlightPlaybackDone = null;
+            done?.Invoke(why);
+        }
+
+        async Task FlightPlaybackLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (_flightPlaying && _client.Connected && _armed && _sticksLive)
+                    {
+                        if (_stickLeft.Dragging || _stickRight.Dragging) StopFlightPlayback("Playback aborted (manual stick input)");
+                        else DriveFlightPlayback();
+                    }
+                    await Task.Delay(20, ct);   // finer than the other autopilot loops' 50ms - stick data can change quickly
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        // Deliberately does NOT set _autopilotDirect - see the field block's own doc comment. Writing
+        // the recorded RAW stick values straight into _pitch/_roll/_yaw/_throttle and letting
+        // ControlLoop's normal expo/smoothing/idle-hold pipeline process them (exactly as it would for
+        // a live human stick) is what makes playback reproduce the ORIGINAL flight's behaviour rather
+        // than re-interpreting it as an autopilot velocity setpoint.
+        void DriveFlightPlayback()
+        {
+            var rec = _flightRecording;
+            if (rec is not { Samples.Count: > 0 })
+            {
+                StopFlightPlayback("Playback: recording is empty.");
+                return;
+            }
+            double relSec = _controlSw.Elapsed.TotalSeconds - _flightPlaybackStartSec;
+            if (relSec >= rec.DurationSec)
+            {
+                StopFlightPlayback("Playback complete - end of recording reached.");
+                return;
+            }
+            // Forward-only scan from the last index - samples are in recorded order and relSec only
+            // increases, so this is O(1) amortised instead of a binary/linear search from the start.
+            while (_flightPlaybackIdx < rec.Samples.Count - 1 && rec.Samples[_flightPlaybackIdx + 1].TSec <= relSec)
+                _flightPlaybackIdx++;
+            var s = rec.Samples[_flightPlaybackIdx];
+            _pitch = s.Pitch; _roll = s.Roll; _yaw = s.Yaw; _throttle = s.Throttle;
+        }
+
+        void SaveFlightRecording()
+        {
+            if (_flightRecording is not { Samples.Count: > 0 })
+            { _lblFlightRecStatus.Text = "Save: nothing recorded/loaded yet."; return; }
+            using var dlg = new SaveFileDialog
+            {
+                Filter = "Flight recording (*.csv)|*.csv",
+                InitialDirectory = FlightRecordingsFolder,
+                FileName = $"flight_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                _flightRecording.Save(dlg.FileName);
+                _flightRecordingPath = dlg.FileName;
+                _lblFlightRecStatus.Text = $"Saved {Path.GetFileName(dlg.FileName)}.";
+            }
+            catch (Exception ex) { _lblFlightRecStatus.Text = $"Save failed: {ex.Message}"; }
+        }
+
+        void LoadFlightRecording()
+        {
+            using var dlg = new OpenFileDialog { Filter = "Flight recording (*.csv)|*.csv", InitialDirectory = FlightRecordingsFolder };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                var rec = FlightRecording.Load(dlg.FileName);
+                if (rec.Samples.Count == 0) { _lblFlightRecStatus.Text = $"Load: {Path.GetFileName(dlg.FileName)} has no samples."; return; }
+                _flightRecording = rec;
+                _flightRecordingPath = dlg.FileName;
+                _lblFlightRecStatus.Text = $"Loaded {Path.GetFileName(dlg.FileName)} ({rec.Samples.Count} samples, {rec.DurationSec:F1}s).";
+            }
+            catch (Exception ex) { _lblFlightRecStatus.Text = $"Load failed: {ex.Message}"; }
+        }
+
+        // --- In-app Lines settings sweep (Lines panel's "Run settings sweep" button) ---------------
+        // Automates exactly the loop a human would otherwise do by hand: try a slider combination,
+        // fly a reproducible pass, read the numbers, repeat - entirely IN-PROCESS via StartLinePass +
+        // ComputeLineMetrics. No external script, no DebugBus round trip, nothing to run outside the
+        // app - that loop is what the app itself is for. (The lines.clear/lines.metrics/linepass.*
+        // DebugBus commands still exist too, for anyone who specifically wants to drive this remotely,
+        // but this button is the actual point.)
+        // True when a loaded/recorded flight will drive the sweep instead of Line Pass - see
+        // RunOneSweepFlightAsync. A recording is preferred whenever one is present: it's a real
+        // (usually more interesting) flight path, reproduces manual-flight behaviour exactly (see
+        // FlightRecording.cs's own doc comment), and needs no Save Loc since it carries its own start
+        // pose.
+        bool SweepUsesRecording => _flightRecording is { Samples.Count: > 0 };
+
+        void ToggleLinesSweep()
+        {
+            if (_linesSweepRunning) { _linesSweepCts?.Cancel(); return; }
+            if (!_client.Connected) { _lblSurvey.Text = "Lines sweep: no telemetry yet"; return; }
+            if (!_armed || !_sticksLive) { _lblSurvey.Text = "Lines sweep: Arm + turn Sticks: ON first"; return; }
+            if (!SweepUsesRecording && !AppSettings.HasSavedLocation)
+            { _lblSurvey.Text = "Lines sweep: no flight recording loaded and no Save Loc set - either load a recording or Save Loc first."; return; }
+            if (!_linesEnabled) { _lblSurvey.Text = "Lines sweep: turn Lines ON first (flight playback/Line Pass alone won't turn it on)."; return; }
+            if (_linePassing) { _lblSurvey.Text = "Lines sweep: a Line Pass is already running - stop it first."; return; }
+            if (_flightPlaying) { _lblSurvey.Text = "Lines sweep: a flight playback is already running - stop it first."; return; }
+
+            _linesSweepCts = new CancellationTokenSource();
+            _linesSweepRunning = true;
+            _btnLinesSweep.Text = "Stop sweep";
+            SetActive(_btnLinesSweep, true);
+            _ = RunLinesSweep(_linesSweepCts.Token);
+        }
+
+        // Flies one sweep combo's pass - a loaded recording if there is one, else Line Pass - and waits
+        // for it to finish. Returns the final status string on a clean start; throws
+        // OperationCanceledException (same as the bare doneTcs.Task.WaitAsync it wraps) on a timeout or
+        // an operator cancel, after cleanly stopping whichever flight mode was running - the caller's
+        // own try/catch handles the abort-reason bookkeeping identically either way.
+        async Task<string> RunOneSweepFlightAsync(CancellationToken ct, int comboIdx, int total)
+        {
+            bool useRecording = SweepUsesRecording;
+            var doneTcs = new TaskCompletionSource<string>();
+            bool started;
+            string startStatus;
+            if (useRecording)
+            {
+                _onFlightPlaybackDone = why => doneTcs.TrySetResult(why);
+                StartFlightPlayback();
+                started = _flightPlaying;
+                startStatus = _lblFlightRecStatus.Text;
+                if (!started) _onFlightPlaybackDone = null;
+            }
+            else
+            {
+                _onLinePassDone = why => doneTcs.TrySetResult(why);
+                StartLinePass();
+                started = _linePassing;
+                startStatus = _lblSurvey.Text;
+                if (!started) _onLinePassDone = null;
+            }
+            if (!started) throw new InvalidOperationException($"combo {comboIdx}/{total} - {startStatus}");
+
+            // Recording playback times out relative to its OWN recorded duration; Line Pass relative to
+            // the current distance/speed sliders - either way, scaled from the real flight length rather
+            // than a flat guess, so a longer pass doesn't get falsely flagged as stuck.
+            int timeoutSec = useRecording
+                ? (int)Math.Max(20, _flightRecording!.DurationSec * 1.5 + 15)
+                : (int)Math.Max(30, (_lineDistanceM / Math.Max(0.5f, _lineSpeedMps)) * 2 + 20);
+
+            try
+            {
+                using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+                // doneTcs is completed from StopFlightPlayback/StopLinePass, which run on their own
+                // background loop thread - TrySetResult from another thread is fine, and the await
+                // below resumes back on THIS (UI) thread regardless, same as everywhere else here.
+                return await doneTcs.Task.WaitAsync(linked.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                bool cancelled = ct.IsCancellationRequested;
+                string why = cancelled ? "Lines sweep cancelled" : "Lines sweep: combo timed out";
+                if (useRecording) { _onFlightPlaybackDone = null; StopFlightPlayback(why); }
+                else { _onLinePassDone = null; StopLinePass(why); }
+                throw new OperationCanceledException(cancelled ? "cancelled by operator" : $"combo {comboIdx}/{total} timed out ({timeoutSec}s)");
+            }
+        }
+
+        async Task RunLinesSweep(CancellationToken ct)
+        {
+            // The four sliders the 2026-07-30 "fan of spikes" debugging session identified as the
+            // actual causes (merge/parallel dedup too tight, min-lift-length filter disabled) - see
+            // docs/airsim/05-line-wireframe.md. Small enough to finish in a few minutes at the default
+            // Line Pass distance/speed; edit here to widen or swap in other sliders.
+            int[] mergeRadii = { 6, 10, 14 };
+            int[] parallelAngles = { 6, 8, 12 };
+            int[] parallelOffsets = { 8, 12, 16 };
+            int[] minLiftLens = { 1, 2, 3 };
+
+            var combos = new List<(int Merge, int Angle, int Offset, int MinLift)>();
+            foreach (var mr in mergeRadii)
+                foreach (var pa in parallelAngles)
+                    foreach (var po in parallelOffsets)
+                        foreach (var ml in minLiftLens)
+                            combos.Add((mr, pa, po, ml));
+            int total = combos.Count;
+
+            var rows = new List<(int Merge, int Angle, int Offset, int MinLift, LineMetrics M, bool Completed, string Status)>();
+            string? abortReason = null;
+            int comboIdx = 0;
+
+            // NOTE on threading: this method is launched directly from _btnLinesSweep's Click handler
+            // (ToggleLinesSweep does `_ = RunLinesSweep(...)`, no Task.Run) - so it starts out running
+            // ON the UI thread, and every `await` below (including inside RunOneSweepFlightAsync)
+            // resumes back on that SAME thread via the captured SynchronizationContext (no
+            // ConfigureAwait(false) anywhere). That means every control/field touch here can - and
+            // must - happen DIRECTLY, not through UiInvoke: UiInvoke wraps BeginInvoke, which only
+            // POSTS a callback for later and returns immediately without running it, even when already
+            // on the UI thread. An earlier version of this method called
+            // UiInvoke(() => { StartLinePass(); started = _linePassing; }) and then read `started` on
+            // the very next line - always still its initial `false` (the real call hadn't executed
+            // yet), so the loop always "failed" its own combo-1 start check and bailed out immediately,
+            // while the QUEUED StartLinePass call fired for real a moment later once this method
+            // actually returned control to the message loop - net effect: exactly one real flight
+            // happened, then the sweep quietly gave up. Direct calls fix this outright.
+            bool usingRecording = SweepUsesRecording;
+            foreach (var c in combos)
+            {
+                comboIdx++;
+                if (ct.IsCancellationRequested) { abortReason = "cancelled by operator"; break; }
+
+                _sldLineMergeRadius.Value = c.Merge;
+                _sldLineParallelAngleTol.Value = c.Angle;
+                _sldLineParallelOffsetTol.Value = c.Offset;
+                _sldLineMinLiftLenM.Value = c.MinLift;
+                string flyingWhat = usingRecording ? "replaying recording" : "flying Line Pass";
+                _lblSurvey.Text = $"Lines sweep {comboIdx}/{total}: merge={c.Merge} angle={c.Angle} offset={c.Offset} minLift={c.MinLift} - {flyingWhat}...";
+                _lineCloud3D.Clear();
+
+                string finalStatus;
+                try { finalStatus = await RunOneSweepFlightAsync(ct, comboIdx, total); }
+                catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+                {
+                    abortReason = ex.Message;
+                    break;
+                }
+
+                var m = ComputeLineMetrics();
+                bool completed = finalStatus.Contains("complete", StringComparison.OrdinalIgnoreCase);
+                rows.Add((c.Merge, c.Angle, c.Offset, c.MinLift, m, completed, finalStatus));
+                if (!completed) { abortReason = $"combo {comboIdx}/{total} didn't complete cleanly: {finalStatus}"; break; }
+            }
+
+            string csvPath = "";
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("MergeRadiusPx,ParallelAngleTol,ParallelOffsetTol,MinLiftLenM,EdgeCount,TotalLengthM,AboveGroundPct,ObjectCount,Completed,FinalStatus");
+                foreach (var r in rows)
+                    sb.AppendLine($"{r.Merge},{r.Angle},{r.Offset},{r.MinLift},{r.M.EdgeCount},{r.M.TotalLengthM},{r.M.AboveGroundPct},{r.M.ObjectCount},{r.Completed},\"{r.Status.Replace("\"", "\"\"")}\"");
+                csvPath = Path.Combine(CaptureFolder(Environment.SpecialFolder.MyDocuments, "HS175D Sim"), $"lines_sweep_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+                File.WriteAllText(csvPath, sb.ToString());
+            }
+            catch (Exception ex) { abortReason = (abortReason is null ? "" : abortReason + "; ") + $"CSV write failed: {ex.Message}"; }
+
+            string summary = rows.Count == 0
+                ? $"Lines sweep: no combo(s) completed - {abortReason}"
+                : $"Lines sweep: {rows.Count}/{total} combo(s) done" + (abortReason != null ? $" ({abortReason})" : "") +
+                  $". Best by object count: {FormatBestCombo(rows)}. Saved {Path.GetFileName(csvPath)}.";
+
+            UiInvoke(() =>
+            {
+                _linesSweepRunning = false;
+                _btnLinesSweep.Text = "Run settings sweep";
+                SetActive(_btnLinesSweep, false);
+                _lblSurvey.Text = summary;
+            });
+        }
+
+        static string FormatBestCombo(List<(int Merge, int Angle, int Offset, int MinLift, LineMetrics M, bool Completed, string Status)> rows)
+        {
+            var best = rows.OrderByDescending(r => r.M.ObjectCount).First();
+            return $"merge={best.Merge} angle={best.Angle} offset={best.Offset} minLift={best.MinLift} ({best.M.ObjectCount} objects, {best.M.AboveGroundPct}% above ground)";
         }
 
         // --- Altitude-hold auto-tune (🎯 Auto-Tune > Altitude Hold) --------------------------------
@@ -4579,6 +5317,15 @@ namespace HS175D
                             _yawDeg = (float)t.YawDeg;   // ControlLoop needs it to rotate world-frame wind into body frame
                             _droneX = (float)t.X; _droneY = (float)t.Y; _droneAltM = (float)-t.Z;
                             _rollDeg = (float)t.RollDeg; _pitchDeg = (float)t.PitchDeg;
+                            // Mini-map trail (DrawMiniMap) - same "only record real movement" dedup
+                            // TriangulationStore.UpdateDronePosition already uses, so a long hover
+                            // doesn't pad the list with thousands of identical points. Capped so an
+                            // all-day session can't grow this unbounded; oldest points drop first.
+                            if (_miniMapTrail.Count == 0 || RayGeometry.Distance(_droneX, _droneY, _miniMapTrail[^1].X, _miniMapTrail[^1].Y) > 0.5)
+                            {
+                                _miniMapTrail.Add((_droneX, _droneY));
+                                if (_miniMapTrail.Count > MiniMapTrailCap) _miniMapTrail.RemoveAt(0);
+                            }
                             _droneVzMps = (float)-t.VzMps;   // climb-rate convention (+ = climbing), matching _droneAltM's own sign flip - ControlLoop's idle-hold needs the REAL measured rate, not just our own commanded _curVz easing toward zero
                             _droneHorizSpeedMps = (float)Math.Sqrt(t.VxMps * t.VxMps + t.VyMps * t.VyMps);
                             {
@@ -5066,12 +5813,6 @@ namespace HS175D
         // which is what gives the object real vertical extent - a standing, roughly object-shaped
         // cluster instead of a flat fan. If ContactOnly is set, only the anchor point is kept (a sparse
         // "LiDAR return" look) and the billboard fill is skipped entirely.
-        // --- TEMPORARY diagnostic aid (2026-07-26): logging the primary ground-cast anchor's inputs
-        // so a reported "the new point sits exactly as far away as I traveled" symptom can be traced
-        // to its actual cause (box-bottom pixel not shifting down-frame as range closes vs altitude/
-        // attitude drifting too) instead of guessed at blind. Remove this field/call once understood.
-        static readonly string DiagGroundCastLogPath = Path.Combine(AppContext.BaseDirectory, "diag_groundcast.csv");
-
         void ProjectDetectionToCloud(CameraModel cam, Rectangle box, int classId, string label, float conf,
             DateTime when, IReadOnlyList<(float U, float V, bool Boundary)> samples, (double X, double Y)? fusedXY)
         {
@@ -5114,16 +5855,6 @@ namespace HS175D
                 var (wM, hM) = cam.EstimateSpanM(box.Left, box.Top, box.Right, box.Bottom, objDepth);
                 _worldObjects.Observe(label, classId, new Vec3(basePt.X, basePt.Y, -basePt.Z), wM, hM, conf, when);
             }
-
-            try
-            {
-                File.AppendAllText(DiagGroundCastLogPath, string.Join(",",
-                    when.ToString("O"), cam.Origin.X.ToString("F2"), cam.Origin.Y.ToString("F2"),
-                    (-cam.Origin.Z).ToString("F2"), box.Bottom, baseRay.Dir.Z.ToString("F4"),
-                    basePt.X.ToString("F2"), basePt.Y.ToString("F2"),
-                    usedFused ? "fused" : "gc", label) + "\n");
-            }
-            catch { }
 
             _pointCloud.AddGroundObservation(basePt, classId, label, conf, when);
             // For multi-view fusion, bucket by the STABLE triangulated fix (fused), not the billboard
@@ -5464,7 +6195,7 @@ namespace HS175D
         }
 
         // Writes whichever formats ExportOptions asked for to exports/<label>_<timestamp>/ under the
-        // app base directory (same base-path convention DiagGroundCastLogPath already uses).
+        // app base directory.
         void ExportAutoScan(string label, OrbitWizardForm.ExportOptions export, Action<string> setStatus)
         {
             try
