@@ -34,6 +34,9 @@ namespace HS175D
         public static int? LineMinLiftLenM { get; set; }
         public static int? LineVerticalTolDeg { get; set; }
         public static int? LineMaxWallHeightM { get; set; }
+        public static int? LineCaptureMinTimeMs { get; set; }
+        public static int? LineCaptureMinDistCm { get; set; }
+        public static int? LineCaptureMinRotDeg { get; set; }
 
         // AirSim tab's WORLD GRID overlay (DrawWorldGrid in AirSimPanel.cs).
         public static int? WorldGridSpacingM { get; set; }
@@ -58,6 +61,9 @@ namespace HS175D
                 LineMinLiftLenM = s.LineMinLiftLenM;
                 LineVerticalTolDeg = s.LineVerticalTolDeg;
                 LineMaxWallHeightM = s.LineMaxWallHeightM;
+                LineCaptureMinTimeMs = s.LineCaptureMinTimeMs;
+                LineCaptureMinDistCm = s.LineCaptureMinDistCm;
+                LineCaptureMinRotDeg = s.LineCaptureMinRotDeg;
                 WorldGridSpacingM = s.WorldGridSpacingM;
                 WorldGridRadiusM = s.WorldGridRadiusM;
             }
@@ -83,6 +89,9 @@ namespace HS175D
                         LineMinLiftLenM = LineMinLiftLenM,
                         LineVerticalTolDeg = LineVerticalTolDeg,
                         LineMaxWallHeightM = LineMaxWallHeightM,
+                        LineCaptureMinTimeMs = LineCaptureMinTimeMs,
+                        LineCaptureMinDistCm = LineCaptureMinDistCm,
+                        LineCaptureMinRotDeg = LineCaptureMinRotDeg,
                         WorldGridSpacingM = WorldGridSpacingM,
                         WorldGridRadiusM = WorldGridRadiusM
                     }, new JsonSerializerOptions { WriteIndented = true }));
@@ -107,6 +116,9 @@ namespace HS175D
             public int? LineMinLiftLenM { get; set; }
             public int? LineVerticalTolDeg { get; set; }
             public int? LineMaxWallHeightM { get; set; }
+            public int? LineCaptureMinTimeMs { get; set; }
+            public int? LineCaptureMinDistCm { get; set; }
+            public int? LineCaptureMinRotDeg { get; set; }
             public int? WorldGridSpacingM { get; set; }
             public int? WorldGridRadiusM { get; set; }
         }

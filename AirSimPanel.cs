@@ -826,6 +826,18 @@ namespace HS175D
         // building's wall corner (noise, a shadow) produces an arbitrary height through the same math,
         // including physically impossible negative altitudes; anything outside (0, this] is rejected.
         readonly TrackBar _sldLineMaxWallHeightM = new() { Minimum = 1, Maximum = 100, Value = 30, TickFrequency = 10, AutoSize = false };  // m
+        // Capture-cadence spacing, independent of the cleanup/lift tunables above - these decide WHEN a
+        // new LSD/lift pass is even attempted, not how it's processed. An automated orbit/path pass can
+        // otherwise fire a capture every ~250ms regardless of how far the drone actually moved, flooding
+        // LineCloud3D (no cross-frame dedup) with many near-duplicate detections of the SAME real edge
+        // from barely-different viewpoints - each one independently lifted with its own slightly
+        // different anchor/angle, which is exactly what turns one real wall edge into a fan of spikes in
+        // Cloud View. Requiring real motion between captures (not just elapsed time) is a direct lever
+        // on that. All three are ANDed together; 0 disables that particular requirement (always satisfied).
+        readonly TrackBar _sldLineCaptureMinTimeMs = new() { Minimum = 0, Maximum = 3000, Value = 250, TickFrequency = 250, AutoSize = false };  // ms
+        readonly TrackBar _sldLineCaptureMinDistCm = new() { Minimum = 0, Maximum = 500, Value = 0, TickFrequency = 25, AutoSize = false };      // cm
+        readonly TrackBar _sldLineCaptureMinRotDeg = new() { Minimum = 0, Maximum = 45, Value = 0, TickFrequency = 5, AutoSize = false };        // deg
+        DateTime _lastLineCaptureAcceptedUtc = DateTime.MinValue;
         readonly Panel _linesHud = new() { BackColor = Theme.Bg1, Size = new Size(194, 100) };
         // 3D-lifted line graph (LineCloud3D.cs) - ground-cast over LineGraph.Build's 2D edges, accumulated
         // across the flight like _pointCloud, rendered as a wireframe layer in Cloud View.
@@ -1629,6 +1641,9 @@ namespace HS175D
             var lblLineMinLiftLen = SecRow("Min 3D lift length", _sldLineMinLiftLenM);
             var lblLineVerticalTol = SecRow("Vertical wall tolerance", _sldLineVerticalTol);
             var lblLineMaxWallHeight = SecRow("Max wall height", _sldLineMaxWallHeightM);
+            var lblLineCaptureMinTime = SecRow("Min time between captures", _sldLineCaptureMinTimeMs);
+            var lblLineCaptureMinDist = SecRow("Min distance between captures", _sldLineCaptureMinDistCm);
+            var lblLineCaptureMinRot = SecRow("Min rotation between captures", _sldLineCaptureMinRotDeg);
             BindValueLabel(lblLineMergeRadius, _sldLineMergeRadius, "Endpoint merge radius", " px");
             BindValueLabel(lblLineMinLength, _sldLineMinLength, "Min edge length", " px");
             BindValueLabel(lblLineCollinearTol, _sldLineCollinearTol, "Collinear tolerance", "°");
@@ -1639,6 +1654,9 @@ namespace HS175D
             BindValueLabel(lblLineMinLiftLen, _sldLineMinLiftLenM, "Min 3D lift length", " m");
             BindValueLabel(lblLineVerticalTol, _sldLineVerticalTol, "Vertical wall tolerance", "°");
             BindValueLabel(lblLineMaxWallHeight, _sldLineMaxWallHeightM, "Max wall height", " m");
+            BindValueLabel(lblLineCaptureMinTime, _sldLineCaptureMinTimeMs, "Min time between captures", " ms");
+            BindValueLabel(lblLineCaptureMinDist, _sldLineCaptureMinDistCm, "Min distance between captures", " cm");
+            BindValueLabel(lblLineCaptureMinRot, _sldLineCaptureMinRotDeg, "Min rotation between captures", "°");
             SecEnd(_linesHud);
             _linesHud.Controls.AddRange(new Control[]
             {
@@ -1646,7 +1664,9 @@ namespace HS175D
                 lblLineCollinearTol, _sldLineCollinearTol, lblLineParallelAngleTol, _sldLineParallelAngleTol,
                 lblLineParallelOffsetTol, _sldLineParallelOffsetTol, lblLineParallelMaxGap, _sldLineParallelMaxGap,
                 lblLineMaxLiftLen, _sldLineMaxLiftLenM, lblLineMinLiftLen, _sldLineMinLiftLenM,
-                lblLineVerticalTol, _sldLineVerticalTol, lblLineMaxWallHeight, _sldLineMaxWallHeightM
+                lblLineVerticalTol, _sldLineVerticalTol, lblLineMaxWallHeight, _sldLineMaxWallHeightM,
+                lblLineCaptureMinTime, _sldLineCaptureMinTimeMs, lblLineCaptureMinDist, _sldLineCaptureMinDistCm,
+                lblLineCaptureMinRot, _sldLineCaptureMinRotDeg
             });
             _tip.SetToolTip(_sldLineMergeRadius, "How close two LSD segment endpoints need to be (in pixels) to count as the same real point. Too small and nothing joins up into a graph; too large and distinct nearby corners collapse into one.");
             _tip.SetToolTip(_sldLineMinLength, "Edges shorter than this (after endpoint merging) are dropped as noise - grass/texture fragments, not structural edges.");
@@ -1658,6 +1678,9 @@ namespace HS175D
             _tip.SetToolTip(_sldLineMaxLiftLenM, "Cloud View's 3D lift rejects a GROUND-level edge outright if ground-casting its two endpoints puts them further apart than this, in metres. Ground-casting elevated edges (rooflines, anything above the horizon) is numerically unstable - a tiny angle difference swings the ground hit by tens of metres - so an implausibly long lifted edge is a reliable sign it's noise, not a real ground-level line. Doesn't apply to roofline edges lifted via the vertical-wall trick below. Lower this if the 3D view still shows a 'starburst' of long lines; raise it if real ground-level lines (a long driveway, a road) are being rejected.");
             _tip.SetToolTip(_sldLineMinLiftLenM, "Rejects a lifted 3D edge outright if it's shorter than this, in metres - regardless of whether it's ground-cast or vertical-wall-lifted. The point is scale: a real house wall, roofline, curb, or street is multiple metres long once lifted; shingle rows, texture fragments, and other small clutter are typically well under a metre even after the 2D pixel-length filter (which can't tell a big distant thing from a small close one). Raise this to keep only bigger structures (houses/streets/walkways); lower it if real small features are being dropped.");
             _tip.SetToolTip(_sldLineVerticalTol, "How close to dead-vertical (in the 2D image, degrees from straight up/down) an edge must be to count as a building's wall corner. A roofline vertex connected to a trusted wall-base vertex by an edge within this tolerance borrows that wall's height instead of being pinned to the ground. Loosen if real roof corners aren't getting lifted; tighten if it's borrowing height off edges that aren't really vertical walls.");
+            _tip.SetToolTip(_sldLineCaptureMinTimeMs, "Minimum wall-clock time since the last accepted capture, in milliseconds - 0 disables this requirement. ANDed with the distance/rotation requirements below: a new LSD/lift pass only runs once ALL enabled requirements are met, not just whichever comes first.");
+            _tip.SetToolTip(_sldLineCaptureMinDistCm, "Minimum horizontal distance moved since the last accepted capture, in centimetres, before a new pass is allowed - 0 disables this requirement. Raise this during an automated orbit/path run to stop near-identical consecutive viewpoints from each independently lifting the same real edge into a slightly different 3D position (the main source of the 'fan of spikes' look in Cloud View).");
+            _tip.SetToolTip(_sldLineCaptureMinRotDeg, "Minimum heading (yaw) change since the last accepted capture, in degrees, before a new pass is allowed - 0 disables this requirement. Useful for an orbit scan specifically, where position alone barely changes tick to tick but heading sweeps steadily.");
 
             // Restore any previously-saved LINE GRAPH values (AppSettings persists these across
             // sessions, same convention as the saved AirSim location) - null means "never saved, keep
@@ -1673,6 +1696,9 @@ namespace HS175D
             if (AppSettings.LineMinLiftLenM is { } v7b) _sldLineMinLiftLenM.Value = Math.Clamp(v7b, _sldLineMinLiftLenM.Minimum, _sldLineMinLiftLenM.Maximum);
             if (AppSettings.LineVerticalTolDeg is { } v8) _sldLineVerticalTol.Value = Math.Clamp(v8, _sldLineVerticalTol.Minimum, _sldLineVerticalTol.Maximum);
             if (AppSettings.LineMaxWallHeightM is { } v9) _sldLineMaxWallHeightM.Value = Math.Clamp(v9, _sldLineMaxWallHeightM.Minimum, _sldLineMaxWallHeightM.Maximum);
+            if (AppSettings.LineCaptureMinTimeMs is { } v10) _sldLineCaptureMinTimeMs.Value = Math.Clamp(v10, _sldLineCaptureMinTimeMs.Minimum, _sldLineCaptureMinTimeMs.Maximum);
+            if (AppSettings.LineCaptureMinDistCm is { } v11) _sldLineCaptureMinDistCm.Value = Math.Clamp(v11, _sldLineCaptureMinDistCm.Minimum, _sldLineCaptureMinDistCm.Maximum);
+            if (AppSettings.LineCaptureMinRotDeg is { } v12) _sldLineCaptureMinRotDeg.Value = Math.Clamp(v12, _sldLineCaptureMinRotDeg.Minimum, _sldLineCaptureMinRotDeg.Maximum);
             _sldLineMergeRadius.ValueChanged += (s, e) => { AppSettings.LineMergeRadiusPx = _sldLineMergeRadius.Value; AppSettings.Save(); };
             _sldLineMinLength.ValueChanged += (s, e) => { AppSettings.LineMinLengthPx = _sldLineMinLength.Value; AppSettings.Save(); };
             _sldLineCollinearTol.ValueChanged += (s, e) => { AppSettings.LineCollinearTolDeg = _sldLineCollinearTol.Value; AppSettings.Save(); };
@@ -1683,6 +1709,9 @@ namespace HS175D
             _sldLineMinLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMinLiftLenM = _sldLineMinLiftLenM.Value; AppSettings.Save(); };
             _sldLineVerticalTol.ValueChanged += (s, e) => { AppSettings.LineVerticalTolDeg = _sldLineVerticalTol.Value; AppSettings.Save(); };
             _sldLineMaxWallHeightM.ValueChanged += (s, e) => { AppSettings.LineMaxWallHeightM = _sldLineMaxWallHeightM.Value; AppSettings.Save(); };
+            _sldLineCaptureMinTimeMs.ValueChanged += (s, e) => { AppSettings.LineCaptureMinTimeMs = _sldLineCaptureMinTimeMs.Value; AppSettings.Save(); };
+            _sldLineCaptureMinDistCm.ValueChanged += (s, e) => { AppSettings.LineCaptureMinDistCm = _sldLineCaptureMinDistCm.Value; AppSettings.Save(); };
+            _sldLineCaptureMinRotDeg.ValueChanged += (s, e) => { AppSettings.LineCaptureMinRotDeg = _sldLineCaptureMinRotDeg.Value; AppSettings.Save(); };
 
             // World Grid overlay settings (DrawWorldGrid) - live, redraws on the next video frame.
             SecBegin();
@@ -2210,6 +2239,98 @@ namespace HS175D
                             tiltDeg = info.PitchDeg - assumedTiltDeg,
                             fovDeg = info.FovDeg - _cameraFovDeg
                         }
+                    };
+                });
+
+            // Objective scoring for the Lines/wireframe pipeline (see LineGraphLift.cs, LineCloud3D.cs) -
+            // built so a slider-combination sweep (drive via ui.set, run the automated orbit/path pass,
+            // read this, lines.clear, repeat) can compare results by number instead of eyeballing Cloud
+            // View. "objectCount" is a ROUGH proxy only: it clusters edges into connected components via
+            // a spatial hash (any two endpoints within snapM count as the same point, since LineCloud3D
+            // stores independent segments with no shared vertex index) and counts components with at
+            // least minComponentEdges edges - real distinct structures tend to have many connected edges,
+            // stray noise tends to be small isolated components. aboveGroundPct is the more load-bearing
+            // number for the "is 3D lift actually doing anything" question the user raised.
+            DebugBus.Register("lines.clear",
+                "clears the accumulated LineCloud3D wireframe - call before each run in a settings sweep",
+                this, _ => { _lineCloud3D.Clear(); RecomposeVideo(); return new { ok = true, count = _lineCloud3D.Count }; });
+
+            DebugBus.Register("lines.metrics",
+                "quantifies the current LineCloud3D wireframe: edge/length totals, % of total length above ground level, and a rough connected-components 'distinct object' count. Args (all optional): groundThresholdM (default 0.5), snapM (default 1.0), minComponentEdges (default 3)",
+                this, a =>
+                {
+                    double groundThresholdM = double.TryParse(DebugBus.Str(a, "groundThresholdM"), out var gt) ? gt : 0.5;
+                    double snapM = double.TryParse(DebugBus.Str(a, "snapM"), out var sm) && sm > 0 ? sm : 1.0;
+                    int minComponentEdges = DebugBus.Int(a, "minComponentEdges") ?? 3;
+
+                    var segs = _lineCloud3D.GetSnapshot();
+                    if (segs.Count == 0)
+                        return new { edgeCount = 0, totalLengthM = 0.0, aboveGroundPct = 0.0, objectCount = 0 };
+
+                    double totalLenM = 0, aboveLenM = 0;
+                    foreach (var (sa, sb) in segs)
+                    {
+                        double len = (sa - sb).Length;
+                        totalLenM += len;
+                        if ((sa.Z + sb.Z) / 2.0 > groundThresholdM) aboveLenM += len;   // stored Z-up
+                    }
+
+                    var points = new List<Vec3>(segs.Count * 2);
+                    var edgeIdx = new List<(int A, int B)>(segs.Count);
+                    var cellOf = new Dictionary<(long, long, long), List<int>>();
+                    (long, long, long) CellKey(Vec3 p) => ((long)Math.Floor(p.X / snapM), (long)Math.Floor(p.Y / snapM), (long)Math.Floor(p.Z / snapM));
+                    int AddPoint(Vec3 p)
+                    {
+                        int idx = points.Count;
+                        points.Add(p);
+                        var key = CellKey(p);
+                        if (!cellOf.TryGetValue(key, out var list)) cellOf[key] = list = new List<int>();
+                        list.Add(idx);
+                        return idx;
+                    }
+                    foreach (var (sa, sb) in segs) edgeIdx.Add((AddPoint(sa), AddPoint(sb)));
+
+                    var parent = new int[points.Count];
+                    for (int i = 0; i < parent.Length; i++) parent[i] = i;
+                    int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+                    void Union(int x, int y) { int rx = Find(x), ry = Find(y); if (rx != ry) parent[rx] = ry; }
+
+                    foreach (var (ea, eb) in edgeIdx) Union(ea, eb);
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        var (cx, cy, cz) = CellKey(points[i]);
+                        for (long dx = -1; dx <= 1; dx++)
+                            for (long dy = -1; dy <= 1; dy++)
+                                for (long dz = -1; dz <= 1; dz++)
+                                {
+                                    if (!cellOf.TryGetValue((cx + dx, cy + dy, cz + dz), out var list)) continue;
+                                    foreach (int j in list)
+                                    {
+                                        if (j <= i) continue;
+                                        if ((points[i] - points[j]).Length <= snapM) Union(i, j);
+                                    }
+                                }
+                    }
+
+                    var edgesPerRoot = new Dictionary<int, int>();
+                    foreach (var (ea, _) in edgeIdx)
+                    {
+                        int r = Find(ea);
+                        edgesPerRoot[r] = edgesPerRoot.GetValueOrDefault(r) + 1;
+                    }
+                    var objectSizes = edgesPerRoot.Values.Where(c => c >= minComponentEdges).OrderByDescending(c => c).ToList();
+
+                    return new
+                    {
+                        edgeCount = segs.Count,
+                        totalLengthM = Math.Round(totalLenM, 2),
+                        aboveGroundLengthM = Math.Round(aboveLenM, 2),
+                        aboveGroundPct = Math.Round(totalLenM > 0 ? aboveLenM / totalLenM * 100.0 : 0.0, 1),
+                        groundThresholdM,
+                        snapM,
+                        minComponentEdges,
+                        objectCount = objectSizes.Count,
+                        largestObjectEdgeCounts = objectSizes.Take(10)
                     };
                 });
 
@@ -4829,8 +4950,35 @@ namespace HS175D
                             await Task.Delay(30, ct);
                             continue;
                         }
+
+                        // Capture-cadence spacing (see the sliders' own field comments): the pose DID
+                        // change (we're past the unchanged check above), but only actually spend a real
+                        // LSD/lift pass once every ENABLED requirement is met - otherwise an automated
+                        // orbit/path run fires a capture every ~250ms regardless of real motion, piling
+                        // near-duplicate detections of the same edge into LineCloud3D. Only gates when the
+                        // slider settings themselves are unchanged - a deliberate slider tweak (live
+                        // tuning) should still show its effect immediately, not wait for enough motion.
+                        if (_lastLineProcessedPose is { } lastAccepted && _lastLineSliderSnapshot is { } lastSnap && lastSnap.Equals(sliderSnapshot))
+                        {
+                            double elapsedMs = (DateTime.UtcNow - _lastLineCaptureAcceptedUtc).TotalMilliseconds;
+                            double distCm = Math.Sqrt(Math.Pow(linePoseCheck.X - lastAccepted.X, 2) + Math.Pow(linePoseCheck.Y - lastAccepted.Y, 2)) * 100.0;
+                            float rawYawDelta = Math.Abs(linePoseCheck.YawDeg - lastAccepted.YawDeg) % 360f;
+                            double rotDeg = rawYawDelta > 180f ? 360f - rawYawDelta : rawYawDelta;
+                            bool timeOk = _sldLineCaptureMinTimeMs.Value <= 0 || elapsedMs >= _sldLineCaptureMinTimeMs.Value;
+                            bool distOk = _sldLineCaptureMinDistCm.Value <= 0 || distCm >= _sldLineCaptureMinDistCm.Value;
+                            bool rotOk = _sldLineCaptureMinRotDeg.Value <= 0 || rotDeg >= _sldLineCaptureMinRotDeg.Value;
+                            if (!(timeOk && distOk && rotOk))
+                            {
+                                string waitStatus = (_lastLineStatus.Length > 0 ? _lastLineStatus : "Lines") +
+                                    $"  [waiting for {distCm:F0}cm/{rotDeg:F1}°/{elapsedMs:F0}ms]";
+                                UiInvoke(() => { if (_linesEnabled) _detectLog.Text = waitStatus; });
+                                await Task.Delay(30, ct);
+                                continue;
+                            }
+                        }
                         _lastLineProcessedPose = linePoseCheck;
                         _lastLineSliderSnapshot = sliderSnapshot;
+                        _lastLineCaptureAcceptedUtc = DateTime.UtcNow;
 
                         Bitmap? lineSnapshot; FramePose linePose;
                         lock (_fullFrameLock) { lineSnapshot = _latestFullFrame != null ? (Bitmap)_latestFullFrame.Clone() : null; linePose = _latestFramePose; }
