@@ -24,6 +24,13 @@ namespace HS175D
         const int WheelStep = 54;
         const int WM_MOUSEWHEEL = 0x020A;
 
+        // Content-visibility (not the default) tells the WinForms Designer to serialize what's put
+        // INSIDE this sub-panel (its Controls collection) as part of the host's own InitializeComponent,
+        // the same technique SplitContainer's own Panel1/Panel2 use. Without this the Designer has no
+        // way to persist "add this control to Content" - a plain get-only property whose value isn't
+        // itself a field on the form gets silently dropped on the next design-time round-trip, which is
+        // exactly what happened when AirSimForm.Designer.cs tried it without this attribute.
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Content)]
         public Panel Content { get; } = new() { Location = Point.Empty, BackColor = Theme.Bg1 };
 
         int _offset;

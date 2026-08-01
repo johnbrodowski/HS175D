@@ -24,30 +24,40 @@ namespace HS175D
     /// colour while Enabled = false instead of the plain grey WinForms would otherwise show.</summary>
     public class IconButton : Button
     {
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        // Browsable/serializable (not Hidden, as these used to be) so the WinForms Designer can both
+        // construct an IconButton (needs a public parameterless ctor - see below) and persist which
+        // glyph/caption/size it's showing as ordinary property assignments in InitializeComponent,
+        // instead of silently dropping every IconButton field as never-constructed on its next
+        // regeneration pass - which is exactly what happened before this fix.
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public string Glyph { get; set; }
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public string Caption { get => _caption; set { _caption = value; Invalidate(); } }
         string _caption;
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public IconCaptionPosition CaptionPosition { get; set; }
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public int IconSize { get; set; } = 22;
 
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        // All Visible now too (see the comment above the first block) - HoverBorderColor specifically
+        // used to be marked Hidden while AirSimForm.Designer.cs's InitializeComponent assigned it
+        // anyway; that direct contradiction (code touches a property flagged "never serialize this")
+        // is what was making the Designer discard the ENTIRE IconButton's construction on regenerate,
+        // not just the one property - so every one of these needs to agree with what actually gets set.
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public HoverStyle HoverStyle { get => _hoverStyle; set { _hoverStyle = value; ApplyHoverFill(); } }
         HoverStyle _hoverStyle = HoverStyle.Fill;
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public Color? HoverFillColor { get => _hoverFillColor; set { _hoverFillColor = value; ApplyHoverFill(); } }
         Color? _hoverFillColor;
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public Color HoverBorderColor { get; set; } = Color.DeepSkyBlue;
 
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public Color FlashColor { get; set; } = Color.Gold;
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public int FlashIntervalMs { get; set; } = 450;
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public bool FlashBorder
         {
             get => _flashing;
@@ -75,14 +85,17 @@ namespace HS175D
         bool _flashing, _flashOn;
         System.Windows.Forms.Timer? _flashTimer;
 
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public bool PlayClickSound { get; set; }
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public string? ClickSoundPath { get; set; }
 
         bool _hovering;
 
-        public IconButton(string glyph, string caption = "", IconCaptionPosition captionPosition = IconCaptionPosition.None)
+        // glyph now defaults to "" (rather than being mandatory) purely so the Designer has a public
+        // parameterless constructor to call when regenerating a field's construction - existing call
+        // sites that already pass an explicit glyph are unaffected.
+        public IconButton(string glyph = "", string caption = "", IconCaptionPosition captionPosition = IconCaptionPosition.None)
         {
             Glyph = glyph;
             _caption = caption;
