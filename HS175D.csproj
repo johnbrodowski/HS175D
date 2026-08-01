@@ -110,4 +110,25 @@
     <Resource Remove="GMap.NET_Newest\**" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Remove="ATTENTION.md" />
+    <None Remove="Bench_Plan_2026-06-28.md" />
+    <None Remove="DOCS_INDEX.md" />
+    <None Remove="DRONE_ARCHITECTURE.md" />
+    <None Remove="image-1783048084995.webp" />
+    <None Remove="MANIFEST.txt" />
+    <None Remove="PLAN_TOMORROW.md" />
+    <None Remove="PROJECT_STATUS.md" />
+    <None Remove="README.md" />
+    <None Remove="RESUME.md" />
+    <None Remove="swd_capture.csv" />
+    <None Remove="swd_capture.log" />
+    <None Remove="swd_capture2.csv" />
+    <None Remove="swd_capture2.log" />
+    <None Remove="swd_full.txt" />
+    <None Remove="swd_live.csv" />
+    <None Remove="swd_live.log" />
+    <None Remove="UsersjohnbAppDataLocalTempclaudeC--Users-johnb-source-repos-HS175D" />
+  </ItemGroup>
+
 </Project>

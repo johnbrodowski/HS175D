@@ -198,6 +198,14 @@ namespace HS175D.Forms
         // responsiveness for that whole 400ms, which is a much bigger "pulsing" cause than the
         // control-call duration parameter was. Flight control and video now can't block each other.
         readonly AirSimMultirotorClient _videoClient = new();
+        // Third connection, dedicated to telemetry, for the same reason as _videoClient above: every
+        // call on ONE connection serializes behind MsgpackRpcClient's _callLock, so while
+        // getMultirotorState is in flight ControlLoop cannot send a stick command. ControlLoop ticks
+        // every 5ms; a normal telemetry round trip is enough to add real jitter to that, and a stalled
+        // one holds the lock until the 5s read timeout - i.e. sticks dead for five seconds with no
+        // error anywhere. Unacceptable once this is flying real hardware, so telemetry gets its own
+        // socket and the control path is never behind it.
+        readonly AirSimMultirotorClient _telemetryClient = new();
         readonly CancellationTokenSource _lifetimeCts = new();
         readonly System.Windows.Forms.Timer _settingsFlush = new() { Interval = 400 };
         // Set by the Line/World-Grid sliders' ValueChanged (fires on every tick of a drag), flushed by
@@ -1805,7 +1813,11 @@ namespace HS175D.Forms
             // shows up directly instead of being chased through more grid/crosshair tuning.
             DebugBus.Register("airsim.camerainfo",
                 "compare AirSim's actual camera pose/FOV against our assumed CameraOffsetX/CameraOffsetZ/tilt/FOV",
-                this, _ =>
+                // owner deliberately null: DebugBus.Register with an owner wraps the handler in
+                // Control.Invoke, which would run this blocking RPC round trip ON the UI thread and
+                // stall the window for the length of it. This handler only touches fields and the
+                // RPC client - no controls - so it is safe (and correct) to answer off the UI thread.
+                null, _ =>
                 {
                     if (!_videoClient.Connected) return new { error = "not connected" };
                     var info = _videoClient.SimGetCameraInfo("0", external: false);
@@ -1976,7 +1988,7 @@ namespace HS175D.Forms
                 _settings.Save();
                 if (_appSettingsDirty) AppSettings.Save();
                 lock (_recordGate) { _recorder?.Dispose(); _recorder = null; }
-                _lifetimeCts.Cancel(); _client.Dispose(); _videoClient.Dispose();
+                _lifetimeCts.Cancel(); _client.Dispose(); _videoClient.Dispose(); _telemetryClient.Dispose();
                 _video.Image?.Dispose(); _compositeBitmap?.Dispose(); _baseFrame?.Dispose();
                 lock (_fullFrameLock) { _latestFullFrame?.Dispose(); }
                 _yolo?.Dispose();
@@ -3035,6 +3047,7 @@ namespace HS175D.Forms
                 _apiControlEnabled = false; _armed = false; _sticksLive = false; _cameraPosed = false;
                 _client.Disconnect();
                 _videoClient.Disconnect();
+                _telemetryClient.Disconnect();
                 _status.Text = "Disconnected"; _status.ForeColor = Theme.Danger;
                 _btnConnect.Text = "Connect";
                 _tip.SetToolTip(_btnApiControl, "Enable API Control - enableApiControl(true), required before armDisarm/MoveByStick will do anything.");
@@ -3064,6 +3077,8 @@ namespace HS175D.Forms
                     _client.Ping();   // confirms the connection actually answers, not just that the TCP handshake succeeded
                     _videoClient.Connect(host, port);
                     _videoClient.Ping();
+                    _telemetryClient.Connect(host, port);
+                    _telemetryClient.Ping();
                     UiInvoke(() =>
                     {
                         _status.Text = $"Connected to {host}:{port}"; _status.ForeColor = Theme.Good;
@@ -3077,6 +3092,7 @@ namespace HS175D.Forms
                 {
                     _client.Disconnect();
                     _videoClient.Disconnect();
+                    _telemetryClient.Disconnect();
                     UiInvoke(() =>
                     {
                         _status.Text = "Connect failed: " + ex.Message; _status.ForeColor = Theme.Danger;
@@ -3331,18 +3347,31 @@ namespace HS175D.Forms
             _lblSurvey.Text = $"Saved location ({_droneX:F1}, {_droneY:F1}) alt {_droneAltM:F1} m, hdg {_yawDeg:F0}°.";
         }
 
+        // simSetVehiclePose is a blocking RPC round trip (MsgpackRpcClient.Call takes _callLock, writes,
+        // then blocks in Read until AirSim answers or the timeout fires), so it must never run on the UI
+        // thread - every caller below is reached from a button Click. <paramref name="done"/> runs on the
+        // UI thread AFTER AirSim has acknowledged the pose, which keeps the ordering callers depend on:
+        // StartLinePass reads _droneX/_droneY straight afterwards to fix the pass's start point.
+        void TeleportTo(float x, float y, float z, float yaw, Action<string?> done)
+        {
+            Task.Run(() =>
+            {
+                string? err = null;
+                try { _client.SimSetVehiclePose(x, y, z, yaw); }
+                catch (Exception ex) { err = ex.Message; }
+                UiInvoke(() => done(err));
+            });
+        }
+
         void GoToSavedLocation()
         {
             if (!_client.Connected) { _lblSurvey.Text = "Go Loc: no telemetry yet."; return; }
             if (!AppSettings.HasSavedLocation) { _lblSurvey.Text = "Go Loc: nothing saved yet - use Save Loc first."; return; }
             float sx = (float)AppSettings.SavedX!.Value, sy = (float)AppSettings.SavedY!.Value, sz = (float)AppSettings.SavedZ!.Value;
             float yaw = (float)((AppSettings.SavedYawDeg ?? 0) * Math.PI / 180.0);
-            try
-            {
-                _client.SimSetVehiclePose(sx, sy, sz, yaw);
-                _lblSurvey.Text = $"Jumped to saved location ({sx:F1}, {sy:F1}) alt {-sz:F1} m.";
-            }
-            catch (Exception ex) { _lblSurvey.Text = "Go Loc failed: " + ex.Message; }
+            TeleportTo(sx, sy, sz, yaw, err => _lblSurvey.Text = err == null
+                ? $"Jumped to saved location ({sx:F1}, {sy:F1}) alt {-sz:F1} m."
+                : "Go Loc failed: " + err);
         }
 
         void StopOrbit(string why)
@@ -3442,21 +3471,30 @@ namespace HS175D.Forms
             if (_linePassing) { StopLinePass("Line pass aborted"); return; }
             if (!AppSettings.HasSavedLocation) { _lblSurvey.Text = "Line Pass: no Save Loc yet - save a start point first."; return; }
 
-            GoToSavedLocation();
-            _lineStartX = _droneX; _lineStartY = _droneY; _lineStartAltM = _droneAltM;
-            double headingRad = _lineHeadingDeg * Math.PI / 180.0;
-            _lineDirX = (float)Math.Cos(headingRad); _lineDirY = (float)Math.Sin(headingRad);
-            _linePassStartSec = _controlSw.Elapsed.TotalSeconds;
+            // Everything below has to happen AFTER the teleport lands - the start point is read from
+            // the post-teleport pose - so it runs as the continuation rather than inline. The RPC
+            // itself is off the UI thread; this body is back on it.
+            float sx = (float)AppSettings.SavedX!.Value, sy = (float)AppSettings.SavedY!.Value, sz = (float)AppSettings.SavedZ!.Value;
+            float syaw = (float)((AppSettings.SavedYawDeg ?? 0) * Math.PI / 180.0);
+            _lblSurvey.Text = "Line pass: moving to start point...";
+            TeleportTo(sx, sy, sz, syaw, err =>
+            {
+                if (err != null) { _lblSurvey.Text = "Line Pass: teleport to start failed - " + err; return; }
+                _lineStartX = _droneX; _lineStartY = _droneY; _lineStartAltM = _droneAltM;
+                double headingRad = _lineHeadingDeg * Math.PI / 180.0;
+                _lineDirX = (float)Math.Cos(headingRad); _lineDirY = (float)Math.Sin(headingRad);
+                _linePassStartSec = _controlSw.Elapsed.TotalSeconds;
 
-            if (_bottomCam) _btnBottomCam.PerformClick();   // forward view, not nadir
-            // Deliberately NOT touching _sldCameraTilt here (unlike Orbit, which auto-computes a look-at
-            // angle) - whatever tilt is currently set (e.g. pinned at 25 deg) holds for the whole pass,
-            // which is the point: a fixed, known camera angle for a fair comparison across runs.
-            if (!_cloudEnabled) _btnCloud.PerformClick();   // ensure RunSegFrame is capturing
-            _aligning = false;
-            _autopilotDirect = true;
-            _linePassing = true;
-            _lblSurvey.Text = $"Line pass: {_lineDistanceM:F0}m @ {_lineHeadingDeg:F0}°, {_lineSpeedMps:F1}m/s. Grab a stick to abort.";
+                if (_bottomCam) _btnBottomCam.PerformClick();   // forward view, not nadir
+                // Deliberately NOT touching _sldCameraTilt here (unlike Orbit, which auto-computes a look-at
+                // angle) - whatever tilt is currently set (e.g. pinned at 25 deg) holds for the whole pass,
+                // which is the point: a fixed, known camera angle for a fair comparison across runs.
+                if (!_cloudEnabled) _btnCloud.PerformClick();   // ensure RunSegFrame is capturing
+                _aligning = false;
+                _autopilotDirect = true;
+                _linePassing = true;
+                _lblSurvey.Text = $"Line pass: {_lineDistanceM:F0}m @ {_lineHeadingDeg:F0}°, {_lineSpeedMps:F1}m/s. Grab a stick to abort.";
+            });
         }
 
         void StopLinePass(string why)
@@ -3563,8 +3601,18 @@ namespace HS175D.Forms
             if (_flightRecording is not { Samples.Count: > 0 } rec) { _lblFlightRecStatus.Text = "Play: no recording loaded - record or load one first."; return; }
             if (!_client.Connected) { _lblFlightRecStatus.Text = "Play: no telemetry yet"; return; }
             if (!_armed || !_sticksLive) { _lblFlightRecStatus.Text = "Play: Arm + turn Sticks: ON first"; return; }
-            try { _client.SimSetVehiclePose((float)rec.StartX, (float)rec.StartY, (float)rec.StartZ, (float)(rec.StartYawDeg * Math.PI / 180.0)); }
-            catch (Exception ex) { _lblFlightRecStatus.Text = $"Play: couldn't teleport to start pose - {ex.Message}"; return; }
+            _lblFlightRecStatus.Text = "Play: moving to start pose...";
+            TeleportTo((float)rec.StartX, (float)rec.StartY, (float)rec.StartZ,
+                (float)(rec.StartYawDeg * Math.PI / 180.0), err =>
+            {
+                if (err != null) { _lblFlightRecStatus.Text = $"Play: couldn't teleport to start pose - {err}"; return; }
+                StartFlightPlaybackAtStart(rec);
+            });
+        }
+
+        // The part of StartFlightPlayback that must run once the drone is actually at the start pose.
+        void StartFlightPlaybackAtStart(FlightRecording rec)
+        {
             _aligning = false;
             _flightPlaybackIdx = 0;
             _flightPlaybackStartSec = _controlSw.Elapsed.TotalSeconds;
@@ -4778,11 +4826,13 @@ namespace HS175D.Forms
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    if (_client.Connected)
+                    // _telemetryClient, not _client - see its field comment. Keeps this poll off the
+                    // connection ControlLoop sends stick commands on.
+                    if (_telemetryClient.Connected)
                     {
                         try
                         {
-                            var t = _client.GetMultirotorState();
+                            var t = _telemetryClient.GetMultirotorState();
                             _yawDeg = (float)t.YawDeg;   // ControlLoop needs it to rotate world-frame wind into body frame
                             _droneX = (float)t.X; _droneY = (float)t.Y; _droneAltM = (float)-t.Z;
                             _rollDeg = (float)t.RollDeg; _pitchDeg = (float)t.PitchDeg;
@@ -5605,14 +5655,28 @@ namespace HS175D.Forms
         // RunSegFrame's self-correcting multi-view ray fusion). This exists to validate/tune the
         // Solidify carve algorithm against a known-correct position while developing in AirSim; the
         // deployable algorithm is the vision-only lock, which is what has to work on real hardware.
+        // Reached from SceneManagerForm's callback, i.e. on the UI thread - so the SimGetObjectPose
+        // round trip goes to the background and only the wizard update comes back.
         void OnUseAsOrbitTarget(string name)
         {
-            if (_client.SimGetObjectPose(name) is not { } pose)
+            _lblSurvey.Text = $"Use as target: looking up '{name}'...";
+            Task.Run(() =>
             {
-                _lblSurvey.Text = $"Use as target: couldn't get '{name}''s pose from AirSim.";
-                return;
-            }
-            EnsureOrbitWizard().SetTarget(new OrbitWizardForm.TargetInfo(name, pose.X, pose.Y, pose.Z));
+                (double X, double Y, double Z)? pose = null;
+                string? err = null;
+                try { pose = _client.SimGetObjectPose(name); }
+                catch (Exception ex) { err = ex.Message; }
+                UiInvoke(() =>
+                {
+                    if (pose is not { } p)
+                    {
+                        _lblSurvey.Text = $"Use as target: couldn't get '{name}''s pose from AirSim." + (err == null ? "" : " " + err);
+                        return;
+                    }
+                    _lblSurvey.Text = $"Use as target: '{name}' set.";
+                    EnsureOrbitWizard().SetTarget(new OrbitWizardForm.TargetInfo(name, p.X, p.Y, p.Z));
+                });
+            });
         }
 
         // --- Orbit wizard orchestration --------------------------------------------------------
