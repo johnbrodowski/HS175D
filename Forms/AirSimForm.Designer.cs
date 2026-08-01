@@ -37,7 +37,6 @@ namespace HS175D.Forms
         IconGlyphButton _btnLand;
         IconGlyphButton _btnHover;
         IconGlyphButton _btnSticksLive;
-        TouchPictureBox _video;
         IconGlyphButton _btnDetect;
         IconGlyphButton _btnMap;
         IconGlyphButton _btn3D;
@@ -206,7 +205,6 @@ namespace HS175D.Forms
             _btnLand = new IconGlyphButton();
             _btnHover = new IconGlyphButton();
             _btnSticksLive = new IconGlyphButton();
-            _video = new TouchPictureBox();
             _btnDetect = new IconGlyphButton();
             _btnMap = new IconGlyphButton();
             _btn3D = new IconGlyphButton();
@@ -384,7 +382,9 @@ namespace HS175D.Forms
             _lblPollDelay = new Label();
             _lblRenderQuality = new Label();
             _lblSec14 = new Label();
-            ((System.ComponentModel.ISupportInitialize)_video).BeginInit();
+            _video = new TouchPictureBox();
+            _videoArea = new Panel();
+            _videoArea.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)_sldLineMergeRadius).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineMinLength).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineCollinearTol).BeginInit();
@@ -438,6 +438,7 @@ namespace HS175D.Forms
             ((System.ComponentModel.ISupportInitialize)_sldRenderQuality).BeginInit();
             _menu.SuspendLayout();
             _settingsScroll.Content.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)_video).BeginInit();
             SuspendLayout();
             // 
             // _host
@@ -704,16 +705,6 @@ namespace HS175D.Forms
             _btnSticksLive.TabIndex = 10;
             _tip.SetToolTip(_btnSticksLive, "Sticks: OFF - gates the flight-command loop.");
             _btnSticksLive.UseVisualStyleBackColor = false;
-            // 
-            // _video
-            // 
-            _video.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            _video.BackColor = Color.Black;
-            _video.Location = new Point(0, 156);
-            _video.Name = "_video";
-            _video.Size = new Size(1039, 342);
-            _video.TabIndex = 19;
-            _video.TabStop = false;
             // 
             // _btnDetect
             // 
@@ -1369,25 +1360,24 @@ namespace HS175D.Forms
             // 
             // _detectLog
             // 
-            _detectLog.AutoSize = true;
+            _detectLog.AutoEllipsis = true;
             _detectLog.BackColor = Color.FromArgb(45, 51, 59);
             _detectLog.ForeColor = Color.FromArgb(139, 148, 158);
-            _detectLog.Location = new Point(3, 475);
+            _detectLog.Location = new Point(12, 283);
             _detectLog.Name = "_detectLog";
             _detectLog.Padding = new Padding(6, 3, 6, 3);
-            _detectLog.Size = new Size(75, 23);
+            _detectLog.Size = new Size(620, 23);
             _detectLog.TabIndex = 4;
             _detectLog.Text = "YOLO: off";
             // 
             // _telemetry
             // 
-            _telemetry.AutoSize = true;
             _telemetry.BackColor = Color.Transparent;
             _telemetry.ForeColor = Color.Blue;
-            _telemetry.Location = new Point(12, 164);
+            _telemetry.Location = new Point(12, 12);
             _telemetry.Name = "_telemetry";
             _telemetry.Padding = new Padding(8, 9, 8, 9);
-            _telemetry.Size = new Size(118, 35);
+            _telemetry.Size = new Size(340, 133);
             _telemetry.TabIndex = 0;
             _telemetry.Text = "no telemetry yet";
             // 
@@ -3014,17 +3004,37 @@ namespace HS175D.Forms
             _lblSec14.TabIndex = 151;
             _lblSec14.Text = "AIRSIM OPTIONS";
             // 
+            // _video
+            // 
+            _video.BackColor = Color.Black;
+            _video.Dock = DockStyle.Fill;
+            _video.Location = new Point(0, 0);
+            _video.Name = "_video";
+            _video.Size = new Size(1035, 316);
+            _video.TabIndex = 31;
+            _video.TabStop = false;
+            //
+            // _videoArea
+            //
+            _videoArea.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _videoArea.BackColor = Color.Black;
+            _videoArea.Controls.Add(_telemetry);
+            _videoArea.Controls.Add(_altCorrectionLight);
+            _videoArea.Controls.Add(_horizCorrectionLight);
+            _videoArea.Controls.Add(_yawCorrectionLight);
+            _videoArea.Controls.Add(_detectLog);
+            _videoArea.Controls.Add(_video);
+            _videoArea.Location = new Point(3, 152);
+            _videoArea.Name = "_videoArea";
+            _videoArea.Size = new Size(1035, 316);
+            _videoArea.TabIndex = 31;
+            // 
             // AirSimForm
             // 
             AutoScaleDimensions = new SizeF(7F, 17F);
             AutoScaleMode = AutoScaleMode.Font;
             BackColor = Color.FromArgb(30, 34, 40);
             ClientSize = new Size(1267, 499);
-            Controls.Add(_telemetry);
-            Controls.Add(_altCorrectionLight);
-            Controls.Add(_horizCorrectionLight);
-            Controls.Add(_yawCorrectionLight);
-            Controls.Add(_detectLog);
             Controls.Add(_btnApiControl);
             Controls.Add(_btnArm);
             Controls.Add(_btnTakeoff);
@@ -3055,13 +3065,12 @@ namespace HS175D.Forms
             Controls.Add(_dotArmed);
             Controls.Add(_dotSticks);
             Controls.Add(_dotGamepad);
-            Controls.Add(_video);
             Controls.Add(_settingsScroll);
             Controls.Add(_menu);
+            Controls.Add(_videoArea);
             MainMenuStrip = _menu;
             Name = "AirSimForm";
             Text = "AirSim";
-            ((System.ComponentModel.ISupportInitialize)_video).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineMergeRadius).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineMinLength).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineCollinearTol).EndInit();
@@ -3117,10 +3126,14 @@ namespace HS175D.Forms
             _menu.PerformLayout();
             _settingsScroll.Content.ResumeLayout(false);
             _settingsScroll.Content.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)_video).EndInit();
+            _videoArea.ResumeLayout(false);
             ResumeLayout(false);
             PerformLayout();
         }
 
         private System.ComponentModel.IContainer components;
+        private TouchPictureBox _video;
+        private Panel _videoArea;
     }
 }

@@ -200,6 +200,10 @@ namespace HS175D.Forms
         readonly AirSimMultirotorClient _videoClient = new();
         readonly CancellationTokenSource _lifetimeCts = new();
         readonly System.Windows.Forms.Timer _settingsFlush = new() { Interval = 400 };
+        // Set by the Line/World-Grid sliders' ValueChanged (fires on every tick of a drag), flushed by
+        // the same 400ms timer as _settings below instead of hitting disk synchronously on the UI
+        // thread per-tick - see that timer's own comment for why this matters mid-drag.
+        volatile bool _appSettingsDirty;
         volatile bool _apiControlEnabled;
         volatile bool _armed;
         volatile bool _sticksLive;   // gate on MoveByStick, mirrors DroneControl.cs's "_armed gates ControlLoop" pattern
@@ -771,6 +775,20 @@ namespace HS175D.Forms
         // SIZE changes; every other frame just calls Invalidate(), a plain repaint request with no
         // layout side effect at all.
         Bitmap? _compositeBitmap;
+        // Guards RecomposeVideo against re-entering itself. Its Monitor.TryEnter is a managed blocking
+        // wait, and on an STA thread that PUMPS the message queue - so a queued UiInvoke redraw gets
+        // dispatched from inside the wait, blocks on the same contended lock, pumps again, and the UI
+        // thread recurses instead of returning to its message loop. Lines is what makes it reachable:
+        // DetectionLoop posts its own uncoalesced redraw on top of VideoLoop's, so the pump always has
+        // another redraw to dispatch. Nested calls also shared one _compositeBitmap, so an inner call
+        // could dispose or draw into the canvas an outer one was still using.
+        bool _recomposing;
+        // See RepositionOverlay (a local function in the constructor) for what these break.
+        bool _repositioningOverlay, _repositionPending;
+        // True only for the duration of a user resize/move drag (ResizeBegin..ResizeEnd). While set,
+        // RepositionOverlay skips its composite - see there for why that one synchronous call is what
+        // stops the window resizing at all.
+        bool _resizing;
         readonly JoystickState _stickLeft = new();    // yaw (x) + throttle (y)
         readonly JoystickState _stickRight = new();   // roll (x) + pitch (y)
         const float FineDragSensitivity = 0.25f;   // right-mouse-button drag speed, vs left's normal 1:1
@@ -1441,19 +1459,19 @@ namespace HS175D.Forms
             BindValueLabel(_lblLineCaptureMinRot, _sldLineCaptureMinRotDeg, "Min rotation between captures", "°");
             _btnLinesSweep.Click += (s, e) => ToggleLinesSweep();
 
-            _sldLineMergeRadius.ValueChanged += (s, e) => { AppSettings.LineMergeRadiusPx = _sldLineMergeRadius.Value; AppSettings.Save(); };
-            _sldLineMinLength.ValueChanged += (s, e) => { AppSettings.LineMinLengthPx = _sldLineMinLength.Value; AppSettings.Save(); };
-            _sldLineCollinearTol.ValueChanged += (s, e) => { AppSettings.LineCollinearTolDeg = _sldLineCollinearTol.Value; AppSettings.Save(); };
-            _sldLineParallelAngleTol.ValueChanged += (s, e) => { AppSettings.LineParallelAngleTolDeg = _sldLineParallelAngleTol.Value; AppSettings.Save(); };
-            _sldLineParallelOffsetTol.ValueChanged += (s, e) => { AppSettings.LineParallelOffsetTolPx = _sldLineParallelOffsetTol.Value; AppSettings.Save(); };
-            _sldLineParallelMaxGap.ValueChanged += (s, e) => { AppSettings.LineParallelMaxGapPx = _sldLineParallelMaxGap.Value; AppSettings.Save(); };
-            _sldLineMaxLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMaxLiftLenM = _sldLineMaxLiftLenM.Value; AppSettings.Save(); };
-            _sldLineMinLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMinLiftLenM = _sldLineMinLiftLenM.Value; AppSettings.Save(); };
-            _sldLineVerticalTol.ValueChanged += (s, e) => { AppSettings.LineVerticalTolDeg = _sldLineVerticalTol.Value; AppSettings.Save(); };
-            _sldLineMaxWallHeightM.ValueChanged += (s, e) => { AppSettings.LineMaxWallHeightM = _sldLineMaxWallHeightM.Value; AppSettings.Save(); };
-            _sldLineCaptureMinTimeMs.ValueChanged += (s, e) => { AppSettings.LineCaptureMinTimeMs = _sldLineCaptureMinTimeMs.Value; AppSettings.Save(); };
-            _sldLineCaptureMinDistCm.ValueChanged += (s, e) => { AppSettings.LineCaptureMinDistCm = _sldLineCaptureMinDistCm.Value; AppSettings.Save(); };
-            _sldLineCaptureMinRotDeg.ValueChanged += (s, e) => { AppSettings.LineCaptureMinRotDeg = _sldLineCaptureMinRotDeg.Value; AppSettings.Save(); };
+            _sldLineMergeRadius.ValueChanged += (s, e) => { AppSettings.LineMergeRadiusPx = _sldLineMergeRadius.Value; _appSettingsDirty = true; };
+            _sldLineMinLength.ValueChanged += (s, e) => { AppSettings.LineMinLengthPx = _sldLineMinLength.Value; _appSettingsDirty = true; };
+            _sldLineCollinearTol.ValueChanged += (s, e) => { AppSettings.LineCollinearTolDeg = _sldLineCollinearTol.Value; _appSettingsDirty = true; };
+            _sldLineParallelAngleTol.ValueChanged += (s, e) => { AppSettings.LineParallelAngleTolDeg = _sldLineParallelAngleTol.Value; _appSettingsDirty = true; };
+            _sldLineParallelOffsetTol.ValueChanged += (s, e) => { AppSettings.LineParallelOffsetTolPx = _sldLineParallelOffsetTol.Value; _appSettingsDirty = true; };
+            _sldLineParallelMaxGap.ValueChanged += (s, e) => { AppSettings.LineParallelMaxGapPx = _sldLineParallelMaxGap.Value; _appSettingsDirty = true; };
+            _sldLineMaxLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMaxLiftLenM = _sldLineMaxLiftLenM.Value; _appSettingsDirty = true; };
+            _sldLineMinLiftLenM.ValueChanged += (s, e) => { AppSettings.LineMinLiftLenM = _sldLineMinLiftLenM.Value; _appSettingsDirty = true; };
+            _sldLineVerticalTol.ValueChanged += (s, e) => { AppSettings.LineVerticalTolDeg = _sldLineVerticalTol.Value; _appSettingsDirty = true; };
+            _sldLineMaxWallHeightM.ValueChanged += (s, e) => { AppSettings.LineMaxWallHeightM = _sldLineMaxWallHeightM.Value; _appSettingsDirty = true; };
+            _sldLineCaptureMinTimeMs.ValueChanged += (s, e) => { AppSettings.LineCaptureMinTimeMs = _sldLineCaptureMinTimeMs.Value; _appSettingsDirty = true; };
+            _sldLineCaptureMinDistCm.ValueChanged += (s, e) => { AppSettings.LineCaptureMinDistCm = _sldLineCaptureMinDistCm.Value; _appSettingsDirty = true; };
+            _sldLineCaptureMinRotDeg.ValueChanged += (s, e) => { AppSettings.LineCaptureMinRotDeg = _sldLineCaptureMinRotDeg.Value; _appSettingsDirty = true; };
 
             _btnRecordFlight.Click += (s, e) => { if (_recordingFlight) StopRecordingFlight(); else StartRecordingFlight(); };
             _btnPlayFlight.Click += (s, e) => { if (_flightPlaying) StopFlightPlayback("Playback stopped by operator"); else StartFlightPlayback(); };
@@ -1462,8 +1480,8 @@ namespace HS175D.Forms
 
             BindValueLabel(_lblWorldGridSpacing, _sldWorldGridSpacingM, "Grid spacing", " m");
             BindValueLabel(_lblWorldGridRadius, _sldWorldGridRadiusM, "Grid max distance", " m");
-            _sldWorldGridSpacingM.ValueChanged += (s, e) => { AppSettings.WorldGridSpacingM = _sldWorldGridSpacingM.Value; AppSettings.Save(); RecomposeVideo(); };
-            _sldWorldGridRadiusM.ValueChanged += (s, e) => { AppSettings.WorldGridRadiusM = _sldWorldGridRadiusM.Value; AppSettings.Save(); RecomposeVideo(); };
+            _sldWorldGridSpacingM.ValueChanged += (s, e) => { AppSettings.WorldGridSpacingM = _sldWorldGridSpacingM.Value; _appSettingsDirty = true; RecomposeVideo(); };
+            _sldWorldGridRadiusM.ValueChanged += (s, e) => { AppSettings.WorldGridRadiusM = _sldWorldGridRadiusM.Value; _appSettingsDirty = true; RecomposeVideo(); };
 
             // Driving the slider (rather than _cameraTiltRad directly) keeps its label, its position and
             // the committed angle in agreement; the explicit assignment afterwards covers the case where
@@ -1615,28 +1633,65 @@ namespace HS175D.Forms
             // own Anchor-computed size (worked fine with this handler removed, confirming it).
             // _settingsScroll's Anchor (Top|Right|Bottom, set in the Designer) is the ONLY thing that
             // positions it, full stop - no code anywhere overrides or supplements that.
+            // Same shape as the AirSim tab's, and for the same reason: _telemetry/_detectLog/the
+            // correction lights are children of _videoArea (the Designer nests them there), so their
+            // coordinates are container-relative constants and moving them lays out _videoArea rather
+            // than the form. That containment is load-bearing - as form-level siblings of _video they
+            // could reach back into _video's own layout, and a HUD text update was enough to start a
+            // loop that never returned to the message pump.
+            //
+            // _video is Dock=Fill inside _videoArea, so its size is recomputed from the container on
+            // every layout pass instead of from a cached anchor baseline that goes stale if anything
+            // writes bounds mid-layout. Only _videoArea is anchored.
             void RepositionOverlay()
             {
-                int half = _stickLeft.Diameter / 2;   // instance now - the size slider drives it
-                _stickLeft.Center = new Point(_stickSideMargin + half, _video.ClientSize.Height - _stickBottomMargin - half);
-                _stickRight.Center = new Point(_video.ClientSize.Width - _stickSideMargin - half, _video.ClientSize.Height - _stickBottomMargin - half);
-                // _telemetry/_detectLog are FORM-level children (not _video's), so their position is
-                // derived from _video.Left/Top/ClientSize rather than assuming _video sits at the
-                // form's origin or has any particular size.
-                _telemetry.Location = new Point(_video.Left + 12, _video.Top + 12);
-                RepositionCorrectionLights();
-                _detectLog.Location = new Point(_video.Left + 12, _video.Top + _video.ClientSize.Height - _detectLog.Height - 10);
-                //RecomposeVideo();
+                // Guard is belt-and-braces now that the container isolates the layout, but keep it:
+                // this still runs on a top-level window's resize path, unlike the tab's TabPage.
+                // Coalesce rather than drop, so a nested call carrying the FINAL size isn't lost.
+                if (_repositioningOverlay) { _repositionPending = true; return; }
+                _repositioningOverlay = true;
+                try
+                {
+                    for (int pass = 0; pass < 4; pass++)
+                    {
+                        _repositionPending = false;
+                        int half = _stickLeft.Diameter / 2;   // instance now - the size slider drives it
+                        _stickLeft.Center = new Point(_stickSideMargin + half, _videoArea.ClientSize.Height - _stickBottomMargin - half);
+                        _stickRight.Center = new Point(_videoArea.ClientSize.Width - _stickSideMargin - half, _videoArea.ClientSize.Height - _stickBottomMargin - half);
+                        _telemetry.Location = new Point(12, 12);
+                        RepositionCorrectionLights();
+                        _detectLog.Location = new Point(12, _videoArea.ClientSize.Height - _detectLog.Height - 10);
+                        if (!_repositionPending) break;
+                    }
+                    // Skipped mid-drag. This is the expensive call on the UI thread (full frame + grid
+                    // + detections + lines + crosshair + minimap, behind a lock that can wait 50ms).
+                    // The tab can afford it inline because a TabPage never enters the modal sizing
+                    // loop; a top-level form does, and running it per WM_SIZE starved the pump badly
+                    // enough that the new bounds never got applied. Nothing is lost by skipping -
+                    // VideoLoop posts its own RecomposeVideo through UiInvoke (BeginInvoke, queued,
+                    // non-blocking) every frame, so the video keeps redrawing at the new size during
+                    // the drag; ResizeEnd runs a final pass for the last bounds and the no-video case.
+                    if (!_resizing) RecomposeVideo();
+                }
+                finally { _repositioningOverlay = false; _repositionPending = false; }
             }
 
-            _video.Resize += (s, e) => RepositionOverlay();
-            _video.LocationChanged += (s, e) => RepositionOverlay();
+            _videoArea.Resize += (s, e) => RepositionOverlay();
+            // Only a user drag enters the modal sizing loop. Maximize/restore never raise these, so
+            // they still composite inline off Resize.
+            ResizeBegin += (s, e) => _resizing = true;
+            ResizeEnd += (s, e) => { _resizing = false; RepositionOverlay(); };
             RepositionOverlay();
 
             // Settings are flushed on a timer rather than only at shutdown, so a crash or a kill doesn't
             // cost the session's settings. Skipping while a mouse button is held debounces a slider drag
             // down to a single write when the drag ends, instead of one write per tick.
-            _settingsFlush.Tick += (s, e) => { if (MouseButtons == MouseButtons.None) _settings.SaveIfDirty(); };
+            _settingsFlush.Tick += (s, e) =>
+            {
+                if (MouseButtons != MouseButtons.None) return;
+                _settings.SaveIfDirty();
+                if (_appSettingsDirty) { AppSettings.Save(); _appSettingsDirty = false; }
+            };
             _settingsFlush.Start();
 
             // Persisted settings. Registration captures each control's current value as its default, so
@@ -1919,6 +1974,7 @@ namespace HS175D.Forms
                 _shuttingDown = true;   // stop any queued RecomposeVideo from touching frames we're about to dispose
                 _settingsFlush.Stop(); _settingsFlush.Dispose();
                 _settings.Save();
+                if (_appSettingsDirty) AppSettings.Save();
                 lock (_recordGate) { _recorder?.Dispose(); _recorder = null; }
                 _lifetimeCts.Cancel(); _client.Dispose(); _videoClient.Dispose();
                 _video.Image?.Dispose(); _compositeBitmap?.Dispose(); _baseFrame?.Dispose();
@@ -1940,25 +1996,31 @@ namespace HS175D.Forms
             var target = _video.ClientSize;
             if (target.Width <= 0 || target.Height <= 0) return;
 
-            // Shares a lock with WindowCapture.Capture's own GDI+ work (see GdiLock's comment) -
-            // TryEnter with a short timeout rather than a plain lock, so if the capture thread is
-            // mid-PrintWindow when this runs (this is called from the UI thread, directly on mouse
-            // events AND via UiInvoke from every background loop that redraws - VideoLoop,
-            // GamepadLoop, DetectionLoop), this just skips the redraw instead of blocking the UI
-            // thread for however long that foreign-window call takes. The next call (there's always
-            // another along within milliseconds) picks it back up.
-            if (!Monitor.TryEnter(WindowCapture.GdiLock, 50)) return;
+            // Checked before the wait below, not inside it - see _recomposing.
+            if (_recomposing) return;
+
+            // Shares a lock with WindowCapture.Capture's own GDI+ work (see GdiLock's comment) - skip
+            // the redraw rather than block if the capture thread is mid-PrintWindow. Timeout is ZERO,
+            // not 50ms, and that matters: this runs on the UI thread at frame rate, so a 50ms wait
+            // that actually gets hit means the UI thread spends most of its time parked in here. It
+            // still pumps posted work either side of the wait (the video keeps updating, so it never
+            // looks hung) but never gets far enough down the queue to reach mouse and keyboard, since
+            // GetMessage serves posted messages ahead of input - the app stays alive and untouchable.
+            // Turning Lines on is what pushes it over: it makes VideoLoop retain full-res frames and
+            // adds a full-res LSD pass, so GDI+ and this lock are contended far more of the time.
+            // Waiting buys nothing anyway - the next redraw is along within milliseconds.
+            if (!Monitor.TryEnter(WindowCapture.GdiLock, 0)) return;
+            _recomposing = true;
             try
             {
                 // Only reallocate when the size actually changed (a real resize) - otherwise reuse the
                 // same Bitmap every frame instead of allocating a new one and reassigning _video.Image
                 // to it, which is what was fighting live resizing (see _compositeBitmap's comment).
-                if (_compositeBitmap == null || _compositeBitmap.Size != target)
-                {
-                    _compositeBitmap?.Dispose();
-                    _compositeBitmap = new Bitmap(target.Width, target.Height);
-                }
-                var composite = _compositeBitmap;
+                // The old one is NOT freed here: _video.Image still points at it, and everything below
+                // paints before the swap, so disposing now leaves the control holding a dead Bitmap for
+                // the whole composite - any paint landing in that window throws. Freed after the swap.
+                bool sizeChanged = _compositeBitmap == null || _compositeBitmap.Size != target;
+                var composite = sizeChanged ? new Bitmap(target.Width, target.Height) : _compositeBitmap!;
                 using (var g = Graphics.FromImage(composite))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -2046,13 +2108,19 @@ namespace HS175D.Forms
                     }
                 }
 
-                // Only assigning (never reassigning-to-a-new-object) - identity stays the same frame to
-                // frame unless the size changed above, so this setter, and the layout pass it triggers,
-                // only actually runs when a resize really happened. Every other frame just repaints.
-                if (!ReferenceEquals(_video.Image, composite)) _video.Image = composite;
+                // Same-size frames just repaint - .Image keeps its identity, so its layout-triggering
+                // setter (the thing this reuse exists to avoid) never runs. Only a real resize swaps,
+                // and only then is the previous canvas - now no longer on screen - released.
+                if (sizeChanged)
+                {
+                    var previous = _video.Image;
+                    _video.Image = composite;
+                    _compositeBitmap = composite;
+                    if (!ReferenceEquals(previous, composite)) previous?.Dispose();
+                }
                 else _video.Invalidate();
             }
-            finally { Monitor.Exit(WindowCapture.GdiLock); }
+            finally { _recomposing = false; Monitor.Exit(WindowCapture.GdiLock); }
         }
 
         // Same aspect-fit math as ScaleToFit's internal `dest` rectangle, but returning the mapping
