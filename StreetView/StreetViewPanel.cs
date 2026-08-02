@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.Text.Json;
 using System.Windows.Forms.Integration;
@@ -7,6 +8,7 @@ using WpfMedia = System.Windows.Media;
 using WpfImaging = System.Windows.Media.Imaging;
 using Wpf3D = System.Windows.Media.Media3D;
 using WpfInput = System.Windows.Input;
+using WpfThreading = System.Windows.Threading;
 
 namespace HS175D.StreetView
 {
@@ -39,6 +41,7 @@ namespace HS175D.StreetView
     {
         readonly ElementHost _host = new() { Dock = DockStyle.Fill };
         readonly PanoramaViewer _viewer = new();
+        readonly StreetHud _hud = new();
 
         // two FIXED rows, same convention as AirSimPanel.cs's own toolbar/toolbar2 - each control has
         // a permanently assigned row (nothing jumps between rows based on window width, which is what
@@ -202,7 +205,14 @@ namespace HS175D.StreetView
             _routePanel.Controls.Add(_routeListButtons);
             _routePanel.Controls.Add(_lblWaypointsHeader);
 
-            _host.Child = _viewer;
+            // _hud sits on top of _viewer in the SAME WPF Grid (not a separate WinForms control) -
+            // WPF's own compositor blends the two correctly, unlike a transparent WinForms Control
+            // over a sibling (see StreetHud.cs's doc comment / JoystickState.cs's own for why that
+            // doesn't work here).
+            var root = new WpfControls.Grid();
+            root.Children.Add(_viewer);
+            root.Children.Add(_hud);
+            _host.Child = root;
 
             Controls.Add(_host);
             Controls.Add(_routePanel);
@@ -323,6 +333,70 @@ namespace HS175D.StreetView
                     _ = LoadAsync(lat, lng, null);
                 }
             };
+        }
+
+        // ---- Host-facing surface for AirSimStreetForm's embedded use ----
+        // Lets a WinForms host (AirSimStreetForm) drive look-around/forward-back and read the HUD's
+        // own stick state, showing this panel's live WPF surface DIRECTLY (Visible-toggled against the
+        // host's normal video control, not captured into a bitmap) - full display quality, since
+        // there's no capture/re-render step at all, at the cost of needing the host to swap Visible
+        // rather than composite.
+        [System.ComponentModel.Browsable(false)]
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public double RotationX { get => _viewer.RotationX; set => _viewer.RotationX = value; }
+        [System.ComponentModel.Browsable(false)]
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public double RotationY { get => _viewer.RotationY; set => _viewer.RotationY = value; }
+        [System.ComponentModel.Browsable(false)]
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public double FieldOfViewDeg { get => _viewer.FieldOfView; set => _viewer.FieldOfView = value; }
+        public double CurrentLat => _currentLat;
+        public double CurrentLng => _currentLng;
+        public double TrueHeadingDeg => GetTrueFacingHeading();
+
+        // WPF-native stick/Detect/Lines overlay, composited by WPF directly on top of the live
+        // panorama - see StreetHud.cs's own doc comment for why this exists instead of a WinForms
+        // overlay control.
+        public StreetHud Hud => _hud;
+
+        public void StepForward() => MoveInFacingDirection(reverse: false);
+        public void StepBack() => MoveInFacingDirection(reverse: true);
+
+        // Renders the CURRENT 3D view into a plain GDI+ Bitmap via WPF's RenderTargetBitmap - used
+        // ONLY to feed Detect/Lines' image analysis (YOLO/OpenCV need actual pixel data, not a live WPF
+        // visual), NEVER for display. RenderTargetBitmap's capture of textured 3D content is visibly
+        // softer than the live on-screen view (see StreetHud.cs's doc comment for why the DISPLAY path
+        // avoids it entirely and shows this panel directly instead) - that doesn't matter here since
+        // this bitmap is never shown to the user, only analyzed.
+        public Bitmap? CaptureAnalysisFrame(Size target)
+        {
+            if (target.Width <= 0 || target.Height <= 0) return null;
+
+            var wpfSize = new System.Windows.Size(target.Width, target.Height);
+            _viewer.Measure(wpfSize);
+            _viewer.Arrange(new System.Windows.Rect(wpfSize));
+            _viewer.UpdateLayout();
+
+            var rtb = new WpfImaging.RenderTargetBitmap(target.Width, target.Height, 96, 96, WpfMedia.PixelFormats.Pbgra32);
+            rtb.Render(_viewer);
+
+            var bmp = new Bitmap(target.Width, target.Height, PixelFormat.Format32bppRgb);
+            BitmapData data = bmp.LockBits(new Rectangle(Point.Empty, target), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            try { rtb.CopyPixels(System.Windows.Int32Rect.Empty, data.Scan0, data.Stride * target.Height, data.Stride); }
+            finally { bmp.UnlockBits(data); }
+            return bmp;
+        }
+
+        // Hides this panel's own nav/route toolbars, waypoint list and debug label - for a host
+        // (AirSimStreetForm) that embeds just the panorama view inside its own toolbar/video area and
+        // drives navigation via StepForward/StepBack/RotationX/Y/Hud instead. ReWorkbench's own Street
+        // View tab never calls this, so its standalone nav/route UI is untouched.
+        public void SetChromeVisible(bool visible)
+        {
+            _navToolbar.Visible = visible;
+            _routeToolbar.Visible = visible;
+            _routePanel.Visible = visible;
+            _lblDebug.Visible = visible && _chkDebug.Checked;
         }
 
         // camera heading at click time (must be captured synchronously, on this thread, same
@@ -627,7 +701,17 @@ namespace HS175D.StreetView
                             WpfMedia.ImageSource? src = results[i];
                             if (src != null) SetTile(order[i].X, order[i].Y, src);
                         }
-                        RenderTexture();
+                        // Deferred rather than called inline: RenderTexture composites the full tile
+                        // grid into one RenderTargetBitmap (up to 8192x4096px for a 16x8 grid) - a real,
+                        // synchronous chunk of work that, called here, blocks THIS WinForms-dispatched
+                        // callback (and therefore the whole shared UI thread) until it finishes. Any
+                        // host embedding this panel's WPF surface directly (AirSimStreetForm's StreetHud
+                        // stick, driven by mouse-move on the SAME thread) visibly locks up for that
+                        // whole duration. Posting the composite as its own WPF Dispatcher item lets this
+                        // callback return immediately, so already-queued input (a stick mid-drag) gets
+                        // processed before the composite's own turn comes up, instead of being stuck
+                        // behind it.
+                        _viewer.Dispatcher.BeginInvoke(WpfThreading.DispatcherPriority.Background, new Action(RenderTexture));
                         SetStatus(failed == 0
                             ? $"{meta.Links.Count} link(s) nearby."
                             : $"{meta.Links.Count} link(s) nearby ({failed} tile(s) failed - see StreetViewCache/log.txt).");

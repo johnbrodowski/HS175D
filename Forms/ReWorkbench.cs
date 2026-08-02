@@ -60,8 +60,11 @@ namespace HS175D
             _tabAirSim.Controls.Add(new AirSimPanel());
             var btnOpenAirSimForm = Theme.Btn("Open AirSim Form (new)", 8, 8, 220, 28);
             btnOpenAirSimForm.Click += (s, e) => new HS175D.Forms.AirSimForm().Show();
+            var btnOpenAirSimStreet = Theme.Btn("Open AirSim + Street View (new)", 236, 8, 240, 28);
+            btnOpenAirSimStreet.Click += (s, e) => new HS175D.Forms.AirSimStreetForm().Show();
             var airSimFormBar = new Panel { Dock = DockStyle.Top, Height = 44 };
             airSimFormBar.Controls.Add(btnOpenAirSimForm);
+            airSimFormBar.Controls.Add(btnOpenAirSimStreet);
             _tabAirSim.Controls.Add(airSimFormBar);
             _tabStreetView.Controls.Add(new StreetView.StreetViewPanel());
 

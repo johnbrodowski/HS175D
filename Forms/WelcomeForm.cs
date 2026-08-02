@@ -18,9 +18,17 @@ namespace HS175D.Forms
 
         void OnStudioClick(object sender, EventArgs e) => Launch(new Form1());
 
-        void OnWorkbenchClick(object sender, EventArgs e) => Launch(new ReWorkbench());
+        // ReWorkbench() (parameterless) is a design-time-only stub - it skips Theme.Apply and every
+        // panel that needs a live drone IP (Esp32Panel included), so the Designer can open the form
+        // without crashing. The real, fully-populated form is only built by ReWorkbench(string ip) -
+        // same one Form1 uses via its _txtIp.Text - so that's the constructor to call here too.
+        void OnWorkbenchClick(object sender, EventArgs e) => Launch(new ReWorkbench(AppSettings.DroneIp ?? ""));
 
         void OnAirSimClick(object sender, EventArgs e) => Launch(new AirSimForm());
+
+        void OnAirSimStreetClick(object sender, EventArgs e) => Launch(new AirSimStreetForm());
+
+
 
         void Launch(Form target)
         {
@@ -28,5 +36,7 @@ namespace HS175D.Forms
             using (target) target.ShowDialog();
             Close();
         }
+
+
     }
 }

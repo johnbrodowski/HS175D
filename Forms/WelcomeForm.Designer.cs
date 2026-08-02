@@ -32,99 +32,147 @@ namespace HS175D.Forms
             _lblWorkbenchDesc = new Label();
             _btnAirSim = new Button();
             _lblAirSimDesc = new Label();
-
+            label1 = new Label();
+            _btnAirSimStreet = new Button();
             SuspendLayout();
-
+            // 
             // _title
-            _title.AutoSize = false;
-            _title.Location = new Point(20, 16);
-            _title.Size = new Size(320, 22);
-            _title.Text = "HS175D";
+            // 
             _title.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
+            _title.Location = new Point(20, 18);
+            _title.Name = "_title";
+            _title.Size = new Size(320, 25);
+            _title.TabIndex = 0;
+            _title.Text = "HS175D";
             _title.TextAlign = ContentAlignment.MiddleLeft;
-
+            // 
             // _subtitle
-            _subtitle.AutoSize = false;
-            _subtitle.Location = new Point(21, 38);
-            _subtitle.Size = new Size(320, 16);
-            _subtitle.Text = "Open:";
+            // 
             _subtitle.Font = new Font("Segoe UI", 8.25F);
+            _subtitle.Location = new Point(21, 43);
+            _subtitle.Name = "_subtitle";
+            _subtitle.Size = new Size(320, 18);
+            _subtitle.TabIndex = 1;
+            _subtitle.Text = "Open:";
             _subtitle.TextAlign = ContentAlignment.MiddleLeft;
-
+            // 
             // _btnStudio
-            _btnStudio.Location = new Point(20, 62);
-            _btnStudio.Size = new Size(322, 30);
-            _btnStudio.Text = "Drone RE Studio";
-            _btnStudio.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            // 
             _btnStudio.FlatStyle = FlatStyle.Flat;
-            _btnStudio.TextAlign = ContentAlignment.MiddleLeft;
+            _btnStudio.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            _btnStudio.Location = new Point(20, 70);
+            _btnStudio.Name = "_btnStudio";
             _btnStudio.Padding = new Padding(10, 0, 0, 0);
+            _btnStudio.Size = new Size(322, 34);
+            _btnStudio.TabIndex = 2;
+            _btnStudio.Text = "Drone RE Studio";
+            _btnStudio.TextAlign = ContentAlignment.MiddleLeft;
             _btnStudio.Click += OnStudioClick;
-
+            // 
             // _lblStudioDesc
-            _lblStudioDesc.AutoSize = false;
-            _lblStudioDesc.Location = new Point(22, 93);
-            _lblStudioDesc.Size = new Size(320, 15);
-            _lblStudioDesc.Text = "Main cockpit — live drone control, video, telemetry.";
+            // 
             _lblStudioDesc.Font = new Font("Segoe UI", 8F);
+            _lblStudioDesc.Location = new Point(22, 105);
+            _lblStudioDesc.Name = "_lblStudioDesc";
+            _lblStudioDesc.Size = new Size(320, 17);
+            _lblStudioDesc.TabIndex = 3;
+            _lblStudioDesc.Text = "Main cockpit — live drone control, video, telemetry.";
             _lblStudioDesc.TextAlign = ContentAlignment.MiddleLeft;
-
+            // 
             // _btnWorkbench
-            _btnWorkbench.Location = new Point(20, 116);
-            _btnWorkbench.Size = new Size(322, 30);
-            _btnWorkbench.Text = "RE Workbench";
-            _btnWorkbench.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            // 
             _btnWorkbench.FlatStyle = FlatStyle.Flat;
-            _btnWorkbench.TextAlign = ContentAlignment.MiddleLeft;
+            _btnWorkbench.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            _btnWorkbench.Location = new Point(20, 131);
+            _btnWorkbench.Name = "_btnWorkbench";
             _btnWorkbench.Padding = new Padding(10, 0, 0, 0);
+            _btnWorkbench.Size = new Size(322, 34);
+            _btnWorkbench.TabIndex = 4;
+            _btnWorkbench.Text = "RE Workbench";
+            _btnWorkbench.TextAlign = ContentAlignment.MiddleLeft;
             _btnWorkbench.Click += OnWorkbenchClick;
-
+            // 
             // _lblWorkbenchDesc
-            _lblWorkbenchDesc.AutoSize = false;
-            _lblWorkbenchDesc.Location = new Point(22, 147);
-            _lblWorkbenchDesc.Size = new Size(320, 15);
-            _lblWorkbenchDesc.Text = "Monitor, inject, replay, packet catalog.";
+            // 
             _lblWorkbenchDesc.Font = new Font("Segoe UI", 8F);
+            _lblWorkbenchDesc.Location = new Point(22, 167);
+            _lblWorkbenchDesc.Name = "_lblWorkbenchDesc";
+            _lblWorkbenchDesc.Size = new Size(320, 17);
+            _lblWorkbenchDesc.TabIndex = 5;
+            _lblWorkbenchDesc.Text = "Monitor, inject, replay, packet catalog.";
             _lblWorkbenchDesc.TextAlign = ContentAlignment.MiddleLeft;
-
+            // 
             // _btnAirSim
-            _btnAirSim.Location = new Point(20, 170);
-            _btnAirSim.Size = new Size(322, 30);
-            _btnAirSim.Text = "AirSim";
-            _btnAirSim.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            // 
             _btnAirSim.FlatStyle = FlatStyle.Flat;
-            _btnAirSim.TextAlign = ContentAlignment.MiddleLeft;
+            _btnAirSim.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            _btnAirSim.Location = new Point(20, 193);
+            _btnAirSim.Name = "_btnAirSim";
             _btnAirSim.Padding = new Padding(10, 0, 0, 0);
+            _btnAirSim.Size = new Size(322, 34);
+            _btnAirSim.TabIndex = 6;
+            _btnAirSim.Text = "AirSim";
+            _btnAirSim.TextAlign = ContentAlignment.MiddleLeft;
             _btnAirSim.Click += OnAirSimClick;
-
+            // 
             // _lblAirSimDesc
-            _lblAirSimDesc.AutoSize = false;
-            _lblAirSimDesc.Location = new Point(22, 201);
-            _lblAirSimDesc.Size = new Size(320, 15);
-            _lblAirSimDesc.Text = "Sim bench — autonomy without hardware.";
+            // 
             _lblAirSimDesc.Font = new Font("Segoe UI", 8F);
+            _lblAirSimDesc.Location = new Point(22, 228);
+            _lblAirSimDesc.Name = "_lblAirSimDesc";
+            _lblAirSimDesc.Size = new Size(320, 17);
+            _lblAirSimDesc.TabIndex = 7;
+            _lblAirSimDesc.Text = "Sim bench — autonomy without hardware.";
             _lblAirSimDesc.TextAlign = ContentAlignment.MiddleLeft;
-
+            // 
+            // label1
+            // 
+            label1.Font = new Font("Segoe UI", 8F);
+            label1.Location = new Point(21, 289);
+            label1.Name = "label1";
+            label1.Size = new Size(320, 17);
+            label1.TabIndex = 7;
+            label1.Text = "Sim bench — autonomy without hardware.";
+            label1.TextAlign = ContentAlignment.MiddleLeft;
+            // 
+            // _btnAirSimStreet
+            // 
+            _btnAirSimStreet.FlatStyle = FlatStyle.Flat;
+            _btnAirSimStreet.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
+            _btnAirSimStreet.Location = new Point(19, 254);
+            _btnAirSimStreet.Name = "_btnAirSimStreet";
+            _btnAirSimStreet.Padding = new Padding(10, 0, 0, 0);
+            _btnAirSimStreet.Size = new Size(322, 34);
+            _btnAirSimStreet.TabIndex = 6;
+            _btnAirSimStreet.Text = "AirSim Street";
+            _btnAirSimStreet.TextAlign = ContentAlignment.MiddleLeft;
+            _btnAirSimStreet.Click += OnAirSimStreetClick;
+            // 
             // WelcomeForm
-            AutoScaleDimensions = new SizeF(7F, 15F);
+            // 
+            AutoScaleDimensions = new SizeF(7F, 17F);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(362, 230);
+            ClientSize = new Size(362, 316);
             Controls.Add(_title);
             Controls.Add(_subtitle);
             Controls.Add(_btnStudio);
             Controls.Add(_lblStudioDesc);
             Controls.Add(_btnWorkbench);
             Controls.Add(_lblWorkbenchDesc);
+            Controls.Add(_btnAirSimStreet);
+            Controls.Add(label1);
             Controls.Add(_btnAirSim);
             Controls.Add(_lblAirSimDesc);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
+            Name = "WelcomeForm";
             StartPosition = FormStartPosition.CenterScreen;
             Text = "HS175D — Launcher";
-            Name = "WelcomeForm";
-
             ResumeLayout(false);
         }
+
+        private Label label1;
+        private Button _btnAirSimStreet;
     }
 }
