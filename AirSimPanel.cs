@@ -1523,7 +1523,7 @@ namespace HS175D
             _telemetry.Padding = new Padding(8);
 
             _detectLog.BackColor = Theme.Bg1;
-            _detectLog.Padding = new Padding(6, 3, 6, 3);
+            _detectLog.Padding = new Padding(0, 3, 6, 0);
 
             _stickLeft.ValueChanged += (x, y) => { _yaw = (x - 128) / 127f; _throttle = (y - 128) / 127f; };
             _stickRight.ValueChanged += (x, y) => { _roll = (x - 128) / 127f; _pitch = (y - 128) / 127f; };

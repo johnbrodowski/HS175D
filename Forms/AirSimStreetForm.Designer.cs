@@ -4,13 +4,13 @@ namespace HS175D.Forms
     // convention: every control is a plain field, built with a bare "new Type()" (no object
     // initializers, no Theme.* factory calls), given its properties one flat statement at a time.
     //
-    // Third pass. No grouping Panels for the settings controls, no TabControl - every settings
-    // control (label, slider, button, checkbox) is a DIRECT child of one native, standard
-    // Panel with AutoScroll=true (the real "scrollable container in the toolbox" - a plain Panel
-    // becomes one just by setting AutoScroll, using the OS's real scrollbar, which the Designer
-    // drags/scrolls at design time exactly like it does at runtime, unlike the earlier custom-painted
-    // FlatScrollHost). Each control's absolute position within that one panel is baked - the same
-    // arithmetic a running-Y-cursor helper used to compute, worked out once into literal numbers.
+    // Fourth pass. Settings controls are grouped into collapsible GroupBoxes (one per section,
+    // each with a corner toggle Button) inside _settingsScroll's FlatScrollHost. Every GroupBox,
+    // toggle Button, and settings control is still a real Designer field with a baked Location -
+    // just relative to its own GroupBox's origin instead of the scroll panel's. The only runtime
+    // math is RelayoutSettingsGroups() in AirSimStreetForm.cs, which stacks the (Designer-fixed-height)
+    // GroupBoxes top to bottom based on which are collapsed, mirroring AirSimPanel.cs's
+    // RelayoutSidebar - it repositions pre-existing fields, it does not create controls.
     // Toolbar buttons and the status readouts are direct children of the FORM itself - no wrapping
     // Panel at all, just a fixed Location each.
     public sealed partial class AirSimStreetForm
@@ -77,10 +77,10 @@ namespace HS175D.Forms
         TrackBar _sldLineCaptureMinRotDeg;
         Button _btnLinesSweep;
         TrackBar _sldLineDetectScale, _sldLineDetectAngle, _sldLineDetectDensity, _sldLineDetectMinLen;
-        Label _lblSecLsd, _lblLineDetectScale, _lblLineDetectAngle, _lblLineDetectDensity, _lblLineDetectMinLen;
+        Label _lblLineDetectScale, _lblLineDetectAngle, _lblLineDetectDensity, _lblLineDetectMinLen;
         CheckBox _chkSweepMergeRadius, _chkSweepMinLength, _chkSweepCollinearTol, _chkSweepParallelAngleTol, _chkSweepParallelOffsetTol, _chkSweepParallelMaxGap, _chkSweepMaxLiftLen, _chkSweepMinLiftLen, _chkSweepVerticalTol, _chkSweepMaxWallHeight, _chkSweepDetectScale, _chkSweepDetectAngle, _chkSweepDetectDensity, _chkSweepDetectMinLen;
         NumericUpDown _numSweepStepsMergeRadius, _numSweepStepsMinLength, _numSweepStepsCollinearTol, _numSweepStepsParallelAngleTol, _numSweepStepsParallelOffsetTol, _numSweepStepsParallelMaxGap, _numSweepStepsMaxLiftLen, _numSweepStepsMinLiftLen, _numSweepStepsVerticalTol, _numSweepStepsMaxWallHeight, _numSweepStepsDetectScale, _numSweepStepsDetectAngle, _numSweepStepsDetectDensity, _numSweepStepsDetectMinLen;
-        Label _lblSecSweep, _lblSweepDelay, _lblSweepDelayUnit, _lblLiveSweepStatus;
+        Label _lblSweepDelay, _lblSweepDelayUnit, _lblLiveSweepStatus;
         NumericUpDown _numSweepDelayMs;
         Button _btnLiveSweep, _btnLiveSweepPrev, _btnLiveSweepNext;
 
@@ -160,6 +160,9 @@ namespace HS175D.Forms
 
         CheckBox _chkHideMessages;
         CheckBox _chkShowTelemetry;
+        Label _lblTelemetryColor, _lblTelemetryFontSize;
+        Button _btnTelemetryColor;
+        NumericUpDown _numTelemetryFontSize;
 
         ComboBox _cmbResolution;
         Label _lblResolution;
@@ -188,8 +191,14 @@ namespace HS175D.Forms
               _lblLineSpeed, _lblWindSpeed, _lblWindDir, _lblGustTo, _lblGustPeriod, _lblWindWander;
         Label _lblVideoSize, _lblPollDelay, _lblRenderQuality;
         Label _lblStickHeight, _lblStickSpacing, _lblRingOpacity, _lblKnobOpacity, _lblRingHue, _lblKnobHue, _lblStickSize;
-        Label _lblSec1, _lblSec2, _lblSec3, _lblSec4, _lblSec5, _lblSec6, _lblSec7, _lblSec8,
-              _lblSec9, _lblSec10, _lblSec11, _lblSec12, _lblSec13, _lblSec14;
+        GroupBox _grpConnection, _grpCamera, _grpTrim, _grpDetection, _grpCarve, _grpLineGraph,
+                 _grpLiveSweep, _grpFlightRecording, _grpWorldGrid, _grpCapture, _grpView,
+                 _grpFlightWeather, _grpSticks, _grpPerformance, _grpAirSimOptions, _grpLsdDetection;
+        Button _btnToggleConnection, _btnToggleCamera, _btnToggleTrim, _btnToggleDetection, _btnToggleCarve,
+               _btnToggleLineGraph, _btnToggleLiveSweep, _btnToggleFlightRecording, _btnToggleWorldGrid,
+               _btnToggleCapture, _btnToggleView, _btnToggleFlightWeather, _btnToggleSticks,
+               _btnTogglePerformance, _btnToggleAirSimOptions, _btnToggleLsdDetection;
+        Button _btnSettingsExpandAll, _btnSettingsCollapseAll;
 
         void InitializeComponent()
         {
@@ -255,11 +264,20 @@ namespace HS175D.Forms
             _sldLineDetectAngle = new TrackBar();
             _sldLineDetectDensity = new TrackBar();
             _sldLineDetectMinLen = new TrackBar();
-            _lblSecLsd = new Label();
+            _grpLsdDetection = new GroupBox();
             _lblLineDetectScale = new Label();
             _lblLineDetectAngle = new Label();
             _lblLineDetectDensity = new Label();
             _lblLineDetectMinLen = new Label();
+            _chkSweepDetectScale = new CheckBox();
+            _numSweepStepsDetectScale = new NumericUpDown();
+            _chkSweepDetectAngle = new CheckBox();
+            _numSweepStepsDetectAngle = new NumericUpDown();
+            _chkSweepDetectDensity = new CheckBox();
+            _numSweepStepsDetectDensity = new NumericUpDown();
+            _chkSweepDetectMinLen = new CheckBox();
+            _numSweepStepsDetectMinLen = new NumericUpDown();
+            _btnToggleLsdDetection = new Button();
             _chkSweepMergeRadius = new CheckBox();
             _numSweepStepsMergeRadius = new NumericUpDown();
             _chkSweepMinLength = new CheckBox();
@@ -280,22 +298,15 @@ namespace HS175D.Forms
             _numSweepStepsVerticalTol = new NumericUpDown();
             _chkSweepMaxWallHeight = new CheckBox();
             _numSweepStepsMaxWallHeight = new NumericUpDown();
-            _chkSweepDetectScale = new CheckBox();
-            _numSweepStepsDetectScale = new NumericUpDown();
-            _chkSweepDetectAngle = new CheckBox();
-            _numSweepStepsDetectAngle = new NumericUpDown();
-            _chkSweepDetectDensity = new CheckBox();
-            _numSweepStepsDetectDensity = new NumericUpDown();
-            _chkSweepDetectMinLen = new CheckBox();
-            _numSweepStepsDetectMinLen = new NumericUpDown();
-            _lblSecSweep = new Label();
-            _lblSweepDelay = new Label();
-            _numSweepDelayMs = new NumericUpDown();
-            _lblSweepDelayUnit = new Label();
+            _grpLiveSweep = new GroupBox();
             _btnLiveSweep = new Button();
             _btnLiveSweepPrev = new Button();
             _btnLiveSweepNext = new Button();
+            _lblSweepDelay = new Label();
+            _numSweepDelayMs = new NumericUpDown();
+            _lblSweepDelayUnit = new Label();
             _lblLiveSweepStatus = new Label();
+            _btnToggleLiveSweep = new Button();
             _btnRecordFlight = new Button();
             _btnPlayFlight = new Button();
             _btnSaveFlight = new Button();
@@ -361,6 +372,10 @@ namespace HS175D.Forms
             _btnBottomCam = new Button();
             _chkHideMessages = new CheckBox();
             _chkShowTelemetry = new CheckBox();
+            _lblTelemetryColor = new Label();
+            _btnTelemetryColor = new Button();
+            _lblTelemetryFontSize = new Label();
+            _numTelemetryFontSize = new NumericUpDown();
             _cmbResolution = new ComboBox();
             _lblResolution = new Label();
             _cmbPriority = new ComboBox();
@@ -375,18 +390,23 @@ namespace HS175D.Forms
             _mnuView = new ToolStripMenuItem();
             _mnuShowText = new ToolStripMenuItem();
             _settingsScroll = new FlatScrollHost();
-            _lblSec1 = new Label();
-            _lblSec2 = new Label();
+            _grpConnection = new GroupBox();
+            _btnToggleConnection = new Button();
+            _grpCamera = new GroupBox();
             _lblCameraTilt = new Label();
             _lblCameraZoom = new Label();
-            _lblSec3 = new Label();
-            _lblSec4 = new Label();
+            _btnToggleCamera = new Button();
+            _grpTrim = new GroupBox();
+            _btnToggleTrim = new Button();
+            _grpDetection = new GroupBox();
             _lblMinDetectConf = new Label();
-            _lblSec5 = new Label();
+            _btnToggleDetection = new Button();
+            _grpCarve = new GroupBox();
             _lblCarveRadius = new Label();
             _lblCarveHeight = new Label();
             _lblCarveVoxel = new Label();
-            _lblSec6 = new Label();
+            _btnToggleCarve = new Button();
+            _grpLineGraph = new GroupBox();
             _lblLineMergeRadius = new Label();
             _lblLineMinLength = new Label();
             _lblLineCollinearTol = new Label();
@@ -400,13 +420,18 @@ namespace HS175D.Forms
             _lblLineCaptureMinTime = new Label();
             _lblLineCaptureMinDist = new Label();
             _lblLineCaptureMinRot = new Label();
-            _lblSec7 = new Label();
-            _lblSec8 = new Label();
+            _btnToggleLineGraph = new Button();
+            _grpFlightRecording = new GroupBox();
+            _btnToggleFlightRecording = new Button();
+            _grpWorldGrid = new GroupBox();
             _lblWorldGridSpacing = new Label();
             _lblWorldGridRadius = new Label();
-            _lblSec9 = new Label();
-            _lblSec10 = new Label();
-            _lblSec11 = new Label();
+            _btnToggleWorldGrid = new Button();
+            _grpCapture = new GroupBox();
+            _btnToggleCapture = new Button();
+            _grpView = new GroupBox();
+            _btnToggleView = new Button();
+            _grpFlightWeather = new GroupBox();
             _lblTiltAggression = new Label();
             _lblDecelAggression = new Label();
             _lblYawAggression = new Label();
@@ -425,7 +450,8 @@ namespace HS175D.Forms
             _lblGustTo = new Label();
             _lblGustPeriod = new Label();
             _lblWindWander = new Label();
-            _lblSec12 = new Label();
+            _btnToggleFlightWeather = new Button();
+            _grpSticks = new GroupBox();
             _lblStickHeight = new Label();
             _lblStickSpacing = new Label();
             _lblRingOpacity = new Label();
@@ -433,11 +459,16 @@ namespace HS175D.Forms
             _lblRingHue = new Label();
             _lblKnobHue = new Label();
             _lblStickSize = new Label();
-            _lblSec13 = new Label();
+            _btnToggleSticks = new Button();
+            _grpPerformance = new GroupBox();
             _lblVideoSize = new Label();
             _lblPollDelay = new Label();
             _lblRenderQuality = new Label();
-            _lblSec14 = new Label();
+            _btnTogglePerformance = new Button();
+            _grpAirSimOptions = new GroupBox();
+            _btnToggleAirSimOptions = new Button();
+            _btnSettingsExpandAll = new Button();
+            _btnSettingsCollapseAll = new Button();
             _video = new TouchPictureBox();
             _videoArea = new Panel();
             ((System.ComponentModel.ISupportInitialize)_sldLineMergeRadius).BeginInit();
@@ -457,6 +488,11 @@ namespace HS175D.Forms
             ((System.ComponentModel.ISupportInitialize)_sldLineDetectAngle).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineDetectDensity).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineDetectMinLen).BeginInit();
+            _grpLsdDetection.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectScale).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectAngle).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectDensity).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectMinLen).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMergeRadius).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMinLength).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsCollinearTol).BeginInit();
@@ -467,11 +503,9 @@ namespace HS175D.Forms
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMinLiftLen).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsVerticalTol).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMaxWallHeight).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectScale).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectAngle).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectDensity).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectMinLen).BeginInit();
+            _grpLiveSweep.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)_numSweepDelayMs).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)_numTelemetryFontSize).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldWorldGridSpacingM).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldWorldGridRadiusM).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_sldMinDetectConf).BeginInit();
@@ -512,23 +546,37 @@ namespace HS175D.Forms
             ((System.ComponentModel.ISupportInitialize)_sldRenderQuality).BeginInit();
             _menu.SuspendLayout();
             _settingsScroll.Content.SuspendLayout();
+            _grpConnection.SuspendLayout();
+            _grpCamera.SuspendLayout();
+            _grpTrim.SuspendLayout();
+            _grpDetection.SuspendLayout();
+            _grpCarve.SuspendLayout();
+            _grpLineGraph.SuspendLayout();
+            _grpFlightRecording.SuspendLayout();
+            _grpWorldGrid.SuspendLayout();
+            _grpCapture.SuspendLayout();
+            _grpView.SuspendLayout();
+            _grpFlightWeather.SuspendLayout();
+            _grpSticks.SuspendLayout();
+            _grpPerformance.SuspendLayout();
+            _grpAirSimOptions.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)_video).BeginInit();
             _videoArea.SuspendLayout();
             SuspendLayout();
             // 
             // _host
             // 
-            _host.Location = new Point(9, 257);
+            _host.Location = new Point(9, 193);
             _host.Name = "_host";
-            _host.Size = new Size(194, 25);
+            _host.Size = new Size(194, 23);
             _host.TabIndex = 6;
             _host.Text = "127.0.0.1";
             // 
             // _port
             // 
-            _port.Location = new Point(9, 315);
+            _port.Location = new Point(9, 251);
             _port.Name = "_port";
-            _port.Size = new Size(194, 25);
+            _port.Size = new Size(194, 23);
             _port.TabIndex = 8;
             _port.Text = "41451";
             // 
@@ -540,7 +588,7 @@ namespace HS175D.Forms
             _btnConnect.FlatStyle = FlatStyle.Flat;
             _btnConnect.Font = new Font("Segoe UI", 9F);
             _btnConnect.ForeColor = Color.White;
-            _btnConnect.Location = new Point(9, 351);
+            _btnConnect.Location = new Point(9, 287);
             _btnConnect.Name = "_btnConnect";
             _btnConnect.Size = new Size(194, 29);
             _btnConnect.TabIndex = 9;
@@ -561,9 +609,9 @@ namespace HS175D.Forms
             // 
             // _airSimPath
             // 
-            _airSimPath.Location = new Point(9, 133);
+            _airSimPath.Location = new Point(9, 69);
             _airSimPath.Name = "_airSimPath";
-            _airSimPath.Size = new Size(194, 25);
+            _airSimPath.Size = new Size(194, 23);
             _airSimPath.TabIndex = 2;
             _airSimPath.Text = "C:\\Users\\johnb\\source\\repos\\AirSimNH\\WindowsNoEditor\\AirSimNH.exe";
             // 
@@ -572,9 +620,9 @@ namespace HS175D.Forms
             _lblAirSimPath.AutoSize = true;
             _lblAirSimPath.BackColor = Color.Transparent;
             _lblAirSimPath.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblAirSimPath.Location = new Point(9, 105);
+            _lblAirSimPath.Location = new Point(9, 41);
             _lblAirSimPath.Name = "_lblAirSimPath";
-            _lblAirSimPath.Size = new Size(99, 17);
+            _lblAirSimPath.Size = new Size(96, 15);
             _lblAirSimPath.TabIndex = 1;
             _lblAirSimPath.Text = "AirSim exe path";
             // 
@@ -586,7 +634,7 @@ namespace HS175D.Forms
             _btnLaunchAirSim.FlatStyle = FlatStyle.Flat;
             _btnLaunchAirSim.Font = new Font("Segoe UI", 9F);
             _btnLaunchAirSim.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnLaunchAirSim.Location = new Point(9, 170);
+            _btnLaunchAirSim.Location = new Point(9, 106);
             _btnLaunchAirSim.Name = "_btnLaunchAirSim";
             _btnLaunchAirSim.Size = new Size(194, 29);
             _btnLaunchAirSim.TabIndex = 3;
@@ -597,7 +645,7 @@ namespace HS175D.Forms
             // 
             _airSimStatus.BackColor = Color.Transparent;
             _airSimStatus.ForeColor = Color.FromArgb(139, 148, 158);
-            _airSimStatus.Location = new Point(9, 210);
+            _airSimStatus.Location = new Point(9, 146);
             _airSimStatus.Name = "_airSimStatus";
             _airSimStatus.Size = new Size(194, 20);
             _airSimStatus.TabIndex = 4;
@@ -608,9 +656,9 @@ namespace HS175D.Forms
             _lblHost.AutoSize = true;
             _lblHost.BackColor = Color.Transparent;
             _lblHost.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblHost.Location = new Point(9, 235);
+            _lblHost.Location = new Point(9, 171);
             _lblHost.Name = "_lblHost";
-            _lblHost.Size = new Size(35, 17);
+            _lblHost.Size = new Size(33, 15);
             _lblHost.TabIndex = 5;
             _lblHost.Text = "Host";
             // 
@@ -619,9 +667,9 @@ namespace HS175D.Forms
             _lblPort.AutoSize = true;
             _lblPort.BackColor = Color.Transparent;
             _lblPort.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblPort.Location = new Point(9, 295);
+            _lblPort.Location = new Point(9, 231);
             _lblPort.Name = "_lblPort";
-            _lblPort.Size = new Size(32, 17);
+            _lblPort.Size = new Size(31, 15);
             _lblPort.TabIndex = 7;
             _lblPort.Text = "Port";
             // 
@@ -1104,7 +1152,7 @@ namespace HS175D.Forms
             _streetView.Dock = DockStyle.Fill;
             _streetView.Location = new Point(0, 0);
             _streetView.Name = "_streetView";
-            _streetView.Size = new Size(1035, 316);
+            _streetView.Size = new Size(961, 316);
             _streetView.TabIndex = 33;
             // 
             // _lblSurvey
@@ -1124,7 +1172,7 @@ namespace HS175D.Forms
             _cboSegModel.FlatStyle = FlatStyle.Flat;
             _cboSegModel.Font = new Font("Segoe UI", 9F);
             _cboSegModel.ForeColor = Color.FromArgb(201, 209, 217);
-            _cboSegModel.Location = new Point(104, 20);
+            _cboSegModel.Location = new Point(104, 77);
             _cboSegModel.Name = "_cboSegModel";
             _cboSegModel.Size = new Size(99, 23);
             _cboSegModel.TabIndex = 13;
@@ -1135,20 +1183,20 @@ namespace HS175D.Forms
             _lblSegModel.AutoSize = true;
             _lblSegModel.BackColor = Color.Transparent;
             _lblSegModel.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblSegModel.Location = new Point(9, 20);
+            _lblSegModel.Location = new Point(9, 80);
             _lblSegModel.Name = "_lblSegModel";
-            _lblSegModel.Size = new Size(71, 17);
+            _lblSegModel.Size = new Size(66, 15);
             _lblSegModel.TabIndex = 12;
             _lblSegModel.Text = "Seg model";
             // 
             // _sldLineMergeRadius
             // 
             _sldLineMergeRadius.AutoSize = false;
-            _sldLineMergeRadius.Location = new Point(9, 1163);
+            _sldLineMergeRadius.Location = new Point(9, 66);
             _sldLineMergeRadius.Maximum = 30;
             _sldLineMergeRadius.Minimum = 1;
             _sldLineMergeRadius.Name = "_sldLineMergeRadius";
-            _sldLineMergeRadius.Size = new Size(194, 28);
+            _sldLineMergeRadius.Size = new Size(194, 25);
             _sldLineMergeRadius.TabIndex = 35;
             _sldLineMergeRadius.TickFrequency = 5;
             _sldLineMergeRadius.Value = 10;
@@ -1156,11 +1204,11 @@ namespace HS175D.Forms
             // _sldLineMinLength
             // 
             _sldLineMinLength.AutoSize = false;
-            _sldLineMinLength.Location = new Point(9, 1219);
+            _sldLineMinLength.Location = new Point(9, 122);
             _sldLineMinLength.Maximum = 60;
             _sldLineMinLength.Minimum = 1;
             _sldLineMinLength.Name = "_sldLineMinLength";
-            _sldLineMinLength.Size = new Size(194, 28);
+            _sldLineMinLength.Size = new Size(194, 25);
             _sldLineMinLength.TabIndex = 37;
             _sldLineMinLength.TickFrequency = 5;
             _sldLineMinLength.Value = 15;
@@ -1168,11 +1216,11 @@ namespace HS175D.Forms
             // _sldLineCollinearTol
             // 
             _sldLineCollinearTol.AutoSize = false;
-            _sldLineCollinearTol.Location = new Point(9, 1276);
+            _sldLineCollinearTol.Location = new Point(9, 179);
             _sldLineCollinearTol.Maximum = 45;
             _sldLineCollinearTol.Minimum = 1;
             _sldLineCollinearTol.Name = "_sldLineCollinearTol";
-            _sldLineCollinearTol.Size = new Size(194, 28);
+            _sldLineCollinearTol.Size = new Size(194, 25);
             _sldLineCollinearTol.TabIndex = 39;
             _sldLineCollinearTol.TickFrequency = 5;
             _sldLineCollinearTol.Value = 15;
@@ -1180,11 +1228,11 @@ namespace HS175D.Forms
             // _sldLineParallelAngleTol
             // 
             _sldLineParallelAngleTol.AutoSize = false;
-            _sldLineParallelAngleTol.Location = new Point(9, 1333);
+            _sldLineParallelAngleTol.Location = new Point(9, 236);
             _sldLineParallelAngleTol.Maximum = 30;
             _sldLineParallelAngleTol.Minimum = 1;
             _sldLineParallelAngleTol.Name = "_sldLineParallelAngleTol";
-            _sldLineParallelAngleTol.Size = new Size(194, 28);
+            _sldLineParallelAngleTol.Size = new Size(194, 25);
             _sldLineParallelAngleTol.TabIndex = 41;
             _sldLineParallelAngleTol.TickFrequency = 5;
             _sldLineParallelAngleTol.Value = 8;
@@ -1192,11 +1240,11 @@ namespace HS175D.Forms
             // _sldLineParallelOffsetTol
             // 
             _sldLineParallelOffsetTol.AutoSize = false;
-            _sldLineParallelOffsetTol.Location = new Point(9, 1389);
+            _sldLineParallelOffsetTol.Location = new Point(9, 292);
             _sldLineParallelOffsetTol.Maximum = 60;
             _sldLineParallelOffsetTol.Minimum = 1;
             _sldLineParallelOffsetTol.Name = "_sldLineParallelOffsetTol";
-            _sldLineParallelOffsetTol.Size = new Size(194, 28);
+            _sldLineParallelOffsetTol.Size = new Size(194, 25);
             _sldLineParallelOffsetTol.TabIndex = 43;
             _sldLineParallelOffsetTol.TickFrequency = 5;
             _sldLineParallelOffsetTol.Value = 12;
@@ -1204,11 +1252,11 @@ namespace HS175D.Forms
             // _sldLineParallelMaxGap
             // 
             _sldLineParallelMaxGap.AutoSize = false;
-            _sldLineParallelMaxGap.Location = new Point(9, 1446);
+            _sldLineParallelMaxGap.Location = new Point(9, 349);
             _sldLineParallelMaxGap.Maximum = 300;
             _sldLineParallelMaxGap.Minimum = 1;
             _sldLineParallelMaxGap.Name = "_sldLineParallelMaxGap";
-            _sldLineParallelMaxGap.Size = new Size(194, 28);
+            _sldLineParallelMaxGap.Size = new Size(194, 25);
             _sldLineParallelMaxGap.TabIndex = 45;
             _sldLineParallelMaxGap.TickFrequency = 20;
             _sldLineParallelMaxGap.Value = 40;
@@ -1216,11 +1264,11 @@ namespace HS175D.Forms
             // _sldLineMaxLiftLenM
             // 
             _sldLineMaxLiftLenM.AutoSize = false;
-            _sldLineMaxLiftLenM.Location = new Point(9, 1503);
+            _sldLineMaxLiftLenM.Location = new Point(9, 406);
             _sldLineMaxLiftLenM.Maximum = 100;
             _sldLineMaxLiftLenM.Minimum = 1;
             _sldLineMaxLiftLenM.Name = "_sldLineMaxLiftLenM";
-            _sldLineMaxLiftLenM.Size = new Size(194, 28);
+            _sldLineMaxLiftLenM.Size = new Size(194, 25);
             _sldLineMaxLiftLenM.TabIndex = 47;
             _sldLineMaxLiftLenM.TickFrequency = 10;
             _sldLineMaxLiftLenM.Value = 20;
@@ -1228,21 +1276,21 @@ namespace HS175D.Forms
             // _sldLineMinLiftLenM
             // 
             _sldLineMinLiftLenM.AutoSize = false;
-            _sldLineMinLiftLenM.Location = new Point(9, 1559);
+            _sldLineMinLiftLenM.Location = new Point(9, 462);
             _sldLineMinLiftLenM.Maximum = 20;
             _sldLineMinLiftLenM.Name = "_sldLineMinLiftLenM";
-            _sldLineMinLiftLenM.Size = new Size(194, 28);
+            _sldLineMinLiftLenM.Size = new Size(194, 25);
             _sldLineMinLiftLenM.TabIndex = 49;
             _sldLineMinLiftLenM.Value = 2;
             // 
             // _sldLineVerticalTol
             // 
             _sldLineVerticalTol.AutoSize = false;
-            _sldLineVerticalTol.Location = new Point(9, 1616);
+            _sldLineVerticalTol.Location = new Point(9, 519);
             _sldLineVerticalTol.Maximum = 45;
             _sldLineVerticalTol.Minimum = 1;
             _sldLineVerticalTol.Name = "_sldLineVerticalTol";
-            _sldLineVerticalTol.Size = new Size(194, 28);
+            _sldLineVerticalTol.Size = new Size(194, 25);
             _sldLineVerticalTol.TabIndex = 51;
             _sldLineVerticalTol.TickFrequency = 5;
             _sldLineVerticalTol.Value = 25;
@@ -1250,11 +1298,11 @@ namespace HS175D.Forms
             // _sldLineMaxWallHeightM
             // 
             _sldLineMaxWallHeightM.AutoSize = false;
-            _sldLineMaxWallHeightM.Location = new Point(9, 1673);
+            _sldLineMaxWallHeightM.Location = new Point(9, 576);
             _sldLineMaxWallHeightM.Maximum = 100;
             _sldLineMaxWallHeightM.Minimum = 1;
             _sldLineMaxWallHeightM.Name = "_sldLineMaxWallHeightM";
-            _sldLineMaxWallHeightM.Size = new Size(194, 28);
+            _sldLineMaxWallHeightM.Size = new Size(194, 25);
             _sldLineMaxWallHeightM.TabIndex = 53;
             _sldLineMaxWallHeightM.TickFrequency = 10;
             _sldLineMaxWallHeightM.Value = 30;
@@ -1262,10 +1310,10 @@ namespace HS175D.Forms
             // _sldLineCaptureMinTimeMs
             // 
             _sldLineCaptureMinTimeMs.AutoSize = false;
-            _sldLineCaptureMinTimeMs.Location = new Point(9, 1729);
+            _sldLineCaptureMinTimeMs.Location = new Point(9, 632);
             _sldLineCaptureMinTimeMs.Maximum = 3000;
             _sldLineCaptureMinTimeMs.Name = "_sldLineCaptureMinTimeMs";
-            _sldLineCaptureMinTimeMs.Size = new Size(194, 28);
+            _sldLineCaptureMinTimeMs.Size = new Size(194, 25);
             _sldLineCaptureMinTimeMs.TabIndex = 55;
             _sldLineCaptureMinTimeMs.TickFrequency = 250;
             _sldLineCaptureMinTimeMs.Value = 250;
@@ -1273,20 +1321,20 @@ namespace HS175D.Forms
             // _sldLineCaptureMinDistCm
             // 
             _sldLineCaptureMinDistCm.AutoSize = false;
-            _sldLineCaptureMinDistCm.Location = new Point(9, 1786);
+            _sldLineCaptureMinDistCm.Location = new Point(9, 689);
             _sldLineCaptureMinDistCm.Maximum = 500;
             _sldLineCaptureMinDistCm.Name = "_sldLineCaptureMinDistCm";
-            _sldLineCaptureMinDistCm.Size = new Size(194, 28);
+            _sldLineCaptureMinDistCm.Size = new Size(194, 25);
             _sldLineCaptureMinDistCm.TabIndex = 57;
             _sldLineCaptureMinDistCm.TickFrequency = 25;
             // 
             // _sldLineCaptureMinRotDeg
             // 
             _sldLineCaptureMinRotDeg.AutoSize = false;
-            _sldLineCaptureMinRotDeg.Location = new Point(9, 1843);
+            _sldLineCaptureMinRotDeg.Location = new Point(9, 746);
             _sldLineCaptureMinRotDeg.Maximum = 45;
             _sldLineCaptureMinRotDeg.Name = "_sldLineCaptureMinRotDeg";
-            _sldLineCaptureMinRotDeg.Size = new Size(194, 28);
+            _sldLineCaptureMinRotDeg.Size = new Size(194, 25);
             _sldLineCaptureMinRotDeg.TabIndex = 59;
             _sldLineCaptureMinRotDeg.TickFrequency = 5;
             // 
@@ -1298,511 +1346,575 @@ namespace HS175D.Forms
             _btnLinesSweep.FlatStyle = FlatStyle.Flat;
             _btnLinesSweep.Font = new Font("Segoe UI", 9F);
             _btnLinesSweep.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnLinesSweep.Location = new Point(9, 1879);
+            _btnLinesSweep.Location = new Point(9, 782);
             _btnLinesSweep.Name = "_btnLinesSweep";
             _btnLinesSweep.Size = new Size(194, 29);
             _btnLinesSweep.TabIndex = 60;
             _btnLinesSweep.Text = "Run settings sweep";
             _btnLinesSweep.UseVisualStyleBackColor = false;
-            //
-            // _lblSecLsd
-            //
-            _lblSecLsd.AutoSize = true;
-            _lblSecLsd.BackColor = Color.Transparent;
-            _lblSecLsd.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSecLsd.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSecLsd.Location = new Point(9, 4770);
-            _lblSecLsd.Name = "_lblSecLsd";
-            _lblSecLsd.Size = new Size(104, 15);
-            _lblSecLsd.TabIndex = 200;
-            _lblSecLsd.Text = "LSD DETECTION (RAW)";
-            //
-            // _lblLineDetectScale
-            //
-            _lblLineDetectScale.AutoSize = true;
-            _lblLineDetectScale.BackColor = Color.Transparent;
-            _lblLineDetectScale.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineDetectScale.Location = new Point(9, 4794);
-            _lblLineDetectScale.Name = "_lblLineDetectScale";
-            _lblLineDetectScale.Size = new Size(104, 17);
-            _lblLineDetectScale.TabIndex = 201;
-            _lblLineDetectScale.Text = "Detection scale";
-            //
+            // 
             // _sldLineDetectScale
-            //
+            // 
             _sldLineDetectScale.AutoSize = false;
-            _sldLineDetectScale.Location = new Point(9, 4814);
+            _sldLineDetectScale.Location = new Point(9, 64);
             _sldLineDetectScale.Maximum = 100;
             _sldLineDetectScale.Minimum = 30;
             _sldLineDetectScale.Name = "_sldLineDetectScale";
-            _sldLineDetectScale.Size = new Size(194, 28);
+            _sldLineDetectScale.Size = new Size(194, 25);
             _sldLineDetectScale.TabIndex = 202;
             _sldLineDetectScale.TickFrequency = 10;
             _sldLineDetectScale.Value = 80;
-            //
-            // _lblLineDetectAngle
-            //
-            _lblLineDetectAngle.AutoSize = true;
-            _lblLineDetectAngle.BackColor = Color.Transparent;
-            _lblLineDetectAngle.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineDetectAngle.Location = new Point(9, 4851);
-            _lblLineDetectAngle.Name = "_lblLineDetectAngle";
-            _lblLineDetectAngle.Size = new Size(104, 17);
-            _lblLineDetectAngle.TabIndex = 203;
-            _lblLineDetectAngle.Text = "Detection angle tolerance";
-            //
+            // 
             // _sldLineDetectAngle
-            //
+            // 
             _sldLineDetectAngle.AutoSize = false;
-            _sldLineDetectAngle.Location = new Point(9, 4871);
+            _sldLineDetectAngle.Location = new Point(9, 121);
             _sldLineDetectAngle.Maximum = 45;
             _sldLineDetectAngle.Minimum = 5;
             _sldLineDetectAngle.Name = "_sldLineDetectAngle";
-            _sldLineDetectAngle.Size = new Size(194, 28);
+            _sldLineDetectAngle.Size = new Size(194, 25);
             _sldLineDetectAngle.TabIndex = 204;
             _sldLineDetectAngle.TickFrequency = 5;
             _sldLineDetectAngle.Value = 23;
-            //
-            // _lblLineDetectDensity
-            //
-            _lblLineDetectDensity.AutoSize = true;
-            _lblLineDetectDensity.BackColor = Color.Transparent;
-            _lblLineDetectDensity.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineDetectDensity.Location = new Point(9, 4908);
-            _lblLineDetectDensity.Name = "_lblLineDetectDensity";
-            _lblLineDetectDensity.Size = new Size(104, 17);
-            _lblLineDetectDensity.TabIndex = 205;
-            _lblLineDetectDensity.Text = "Detection density";
-            //
+            // 
             // _sldLineDetectDensity
-            //
+            // 
             _sldLineDetectDensity.AutoSize = false;
-            _sldLineDetectDensity.Location = new Point(9, 4928);
+            _sldLineDetectDensity.Location = new Point(9, 178);
             _sldLineDetectDensity.Maximum = 95;
             _sldLineDetectDensity.Minimum = 10;
             _sldLineDetectDensity.Name = "_sldLineDetectDensity";
-            _sldLineDetectDensity.Size = new Size(194, 28);
+            _sldLineDetectDensity.Size = new Size(194, 25);
             _sldLineDetectDensity.TabIndex = 206;
             _sldLineDetectDensity.TickFrequency = 10;
             _sldLineDetectDensity.Value = 70;
-            //
-            // _lblLineDetectMinLen
-            //
-            _lblLineDetectMinLen.AutoSize = true;
-            _lblLineDetectMinLen.BackColor = Color.Transparent;
-            _lblLineDetectMinLen.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineDetectMinLen.Location = new Point(9, 4965);
-            _lblLineDetectMinLen.Name = "_lblLineDetectMinLen";
-            _lblLineDetectMinLen.Size = new Size(104, 17);
-            _lblLineDetectMinLen.TabIndex = 207;
-            _lblLineDetectMinLen.Text = "Raw min segment length";
-            //
+            // 
             // _sldLineDetectMinLen
-            //
+            // 
             _sldLineDetectMinLen.AutoSize = false;
-            _sldLineDetectMinLen.Location = new Point(9, 4985);
+            _sldLineDetectMinLen.Location = new Point(9, 235);
             _sldLineDetectMinLen.Maximum = 100;
             _sldLineDetectMinLen.Minimum = 3;
             _sldLineDetectMinLen.Name = "_sldLineDetectMinLen";
-            _sldLineDetectMinLen.Size = new Size(194, 28);
+            _sldLineDetectMinLen.Size = new Size(194, 25);
             _sldLineDetectMinLen.TabIndex = 208;
             _sldLineDetectMinLen.TickFrequency = 10;
             _sldLineDetectMinLen.Value = 20;
-            //
-            // _chkSweepMergeRadius
-            //
-            _chkSweepMergeRadius.AutoSize = true;
-            _chkSweepMergeRadius.BackColor = Color.Transparent;
-            _chkSweepMergeRadius.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepMergeRadius.Location = new Point(215, 1142);
-            _chkSweepMergeRadius.Name = "_chkSweepMergeRadius";
-            _chkSweepMergeRadius.Size = new Size(65, 19);
-            _chkSweepMergeRadius.TabIndex = 300;
-            _chkSweepMergeRadius.Text = "Sweep";
-            //
-            // _numSweepStepsMergeRadius
-            //
-            _numSweepStepsMergeRadius.Location = new Point(280, 1142);
-            _numSweepStepsMergeRadius.Maximum = 50;
-            _numSweepStepsMergeRadius.Minimum = 2;
-            _numSweepStepsMergeRadius.Name = "_numSweepStepsMergeRadius";
-            _numSweepStepsMergeRadius.Size = new Size(45, 23);
-            _numSweepStepsMergeRadius.TabIndex = 301;
-            _numSweepStepsMergeRadius.Value = 5;
-            //
-            // _chkSweepMinLength
-            //
-            _chkSweepMinLength.AutoSize = true;
-            _chkSweepMinLength.BackColor = Color.Transparent;
-            _chkSweepMinLength.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepMinLength.Location = new Point(215, 1199);
-            _chkSweepMinLength.Name = "_chkSweepMinLength";
-            _chkSweepMinLength.Size = new Size(65, 19);
-            _chkSweepMinLength.TabIndex = 302;
-            _chkSweepMinLength.Text = "Sweep";
-            //
-            // _numSweepStepsMinLength
-            //
-            _numSweepStepsMinLength.Location = new Point(280, 1199);
-            _numSweepStepsMinLength.Maximum = 50;
-            _numSweepStepsMinLength.Minimum = 2;
-            _numSweepStepsMinLength.Name = "_numSweepStepsMinLength";
-            _numSweepStepsMinLength.Size = new Size(45, 23);
-            _numSweepStepsMinLength.TabIndex = 303;
-            _numSweepStepsMinLength.Value = 5;
-            //
-            // _chkSweepCollinearTol
-            //
-            _chkSweepCollinearTol.AutoSize = true;
-            _chkSweepCollinearTol.BackColor = Color.Transparent;
-            _chkSweepCollinearTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepCollinearTol.Location = new Point(215, 1256);
-            _chkSweepCollinearTol.Name = "_chkSweepCollinearTol";
-            _chkSweepCollinearTol.Size = new Size(65, 19);
-            _chkSweepCollinearTol.TabIndex = 304;
-            _chkSweepCollinearTol.Text = "Sweep";
-            //
-            // _numSweepStepsCollinearTol
-            //
-            _numSweepStepsCollinearTol.Location = new Point(280, 1256);
-            _numSweepStepsCollinearTol.Maximum = 50;
-            _numSweepStepsCollinearTol.Minimum = 2;
-            _numSweepStepsCollinearTol.Name = "_numSweepStepsCollinearTol";
-            _numSweepStepsCollinearTol.Size = new Size(45, 23);
-            _numSweepStepsCollinearTol.TabIndex = 305;
-            _numSweepStepsCollinearTol.Value = 5;
-            //
-            // _chkSweepParallelAngleTol
-            //
-            _chkSweepParallelAngleTol.AutoSize = true;
-            _chkSweepParallelAngleTol.BackColor = Color.Transparent;
-            _chkSweepParallelAngleTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepParallelAngleTol.Location = new Point(215, 1312);
-            _chkSweepParallelAngleTol.Name = "_chkSweepParallelAngleTol";
-            _chkSweepParallelAngleTol.Size = new Size(65, 19);
-            _chkSweepParallelAngleTol.TabIndex = 306;
-            _chkSweepParallelAngleTol.Text = "Sweep";
-            //
-            // _numSweepStepsParallelAngleTol
-            //
-            _numSweepStepsParallelAngleTol.Location = new Point(280, 1312);
-            _numSweepStepsParallelAngleTol.Maximum = 50;
-            _numSweepStepsParallelAngleTol.Minimum = 2;
-            _numSweepStepsParallelAngleTol.Name = "_numSweepStepsParallelAngleTol";
-            _numSweepStepsParallelAngleTol.Size = new Size(45, 23);
-            _numSweepStepsParallelAngleTol.TabIndex = 307;
-            _numSweepStepsParallelAngleTol.Value = 5;
-            //
-            // _chkSweepParallelOffsetTol
-            //
-            _chkSweepParallelOffsetTol.AutoSize = true;
-            _chkSweepParallelOffsetTol.BackColor = Color.Transparent;
-            _chkSweepParallelOffsetTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepParallelOffsetTol.Location = new Point(215, 1369);
-            _chkSweepParallelOffsetTol.Name = "_chkSweepParallelOffsetTol";
-            _chkSweepParallelOffsetTol.Size = new Size(65, 19);
-            _chkSweepParallelOffsetTol.TabIndex = 308;
-            _chkSweepParallelOffsetTol.Text = "Sweep";
-            //
-            // _numSweepStepsParallelOffsetTol
-            //
-            _numSweepStepsParallelOffsetTol.Location = new Point(280, 1369);
-            _numSweepStepsParallelOffsetTol.Maximum = 50;
-            _numSweepStepsParallelOffsetTol.Minimum = 2;
-            _numSweepStepsParallelOffsetTol.Name = "_numSweepStepsParallelOffsetTol";
-            _numSweepStepsParallelOffsetTol.Size = new Size(45, 23);
-            _numSweepStepsParallelOffsetTol.TabIndex = 309;
-            _numSweepStepsParallelOffsetTol.Value = 5;
-            //
-            // _chkSweepParallelMaxGap
-            //
-            _chkSweepParallelMaxGap.AutoSize = true;
-            _chkSweepParallelMaxGap.BackColor = Color.Transparent;
-            _chkSweepParallelMaxGap.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepParallelMaxGap.Location = new Point(215, 1426);
-            _chkSweepParallelMaxGap.Name = "_chkSweepParallelMaxGap";
-            _chkSweepParallelMaxGap.Size = new Size(65, 19);
-            _chkSweepParallelMaxGap.TabIndex = 310;
-            _chkSweepParallelMaxGap.Text = "Sweep";
-            //
-            // _numSweepStepsParallelMaxGap
-            //
-            _numSweepStepsParallelMaxGap.Location = new Point(280, 1426);
-            _numSweepStepsParallelMaxGap.Maximum = 50;
-            _numSweepStepsParallelMaxGap.Minimum = 2;
-            _numSweepStepsParallelMaxGap.Name = "_numSweepStepsParallelMaxGap";
-            _numSweepStepsParallelMaxGap.Size = new Size(45, 23);
-            _numSweepStepsParallelMaxGap.TabIndex = 311;
-            _numSweepStepsParallelMaxGap.Value = 5;
-            //
-            // _chkSweepMaxLiftLen
-            //
-            _chkSweepMaxLiftLen.AutoSize = true;
-            _chkSweepMaxLiftLen.BackColor = Color.Transparent;
-            _chkSweepMaxLiftLen.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepMaxLiftLen.Location = new Point(215, 1482);
-            _chkSweepMaxLiftLen.Name = "_chkSweepMaxLiftLen";
-            _chkSweepMaxLiftLen.Size = new Size(65, 19);
-            _chkSweepMaxLiftLen.TabIndex = 312;
-            _chkSweepMaxLiftLen.Text = "Sweep";
-            //
-            // _numSweepStepsMaxLiftLen
-            //
-            _numSweepStepsMaxLiftLen.Location = new Point(280, 1482);
-            _numSweepStepsMaxLiftLen.Maximum = 50;
-            _numSweepStepsMaxLiftLen.Minimum = 2;
-            _numSweepStepsMaxLiftLen.Name = "_numSweepStepsMaxLiftLen";
-            _numSweepStepsMaxLiftLen.Size = new Size(45, 23);
-            _numSweepStepsMaxLiftLen.TabIndex = 313;
-            _numSweepStepsMaxLiftLen.Value = 5;
-            //
-            // _chkSweepMinLiftLen
-            //
-            _chkSweepMinLiftLen.AutoSize = true;
-            _chkSweepMinLiftLen.BackColor = Color.Transparent;
-            _chkSweepMinLiftLen.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepMinLiftLen.Location = new Point(215, 1539);
-            _chkSweepMinLiftLen.Name = "_chkSweepMinLiftLen";
-            _chkSweepMinLiftLen.Size = new Size(65, 19);
-            _chkSweepMinLiftLen.TabIndex = 314;
-            _chkSweepMinLiftLen.Text = "Sweep";
-            //
-            // _numSweepStepsMinLiftLen
-            //
-            _numSweepStepsMinLiftLen.Location = new Point(280, 1539);
-            _numSweepStepsMinLiftLen.Maximum = 50;
-            _numSweepStepsMinLiftLen.Minimum = 2;
-            _numSweepStepsMinLiftLen.Name = "_numSweepStepsMinLiftLen";
-            _numSweepStepsMinLiftLen.Size = new Size(45, 23);
-            _numSweepStepsMinLiftLen.TabIndex = 315;
-            _numSweepStepsMinLiftLen.Value = 5;
-            //
-            // _chkSweepVerticalTol
-            //
-            _chkSweepVerticalTol.AutoSize = true;
-            _chkSweepVerticalTol.BackColor = Color.Transparent;
-            _chkSweepVerticalTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepVerticalTol.Location = new Point(215, 1596);
-            _chkSweepVerticalTol.Name = "_chkSweepVerticalTol";
-            _chkSweepVerticalTol.Size = new Size(65, 19);
-            _chkSweepVerticalTol.TabIndex = 316;
-            _chkSweepVerticalTol.Text = "Sweep";
-            //
-            // _numSweepStepsVerticalTol
-            //
-            _numSweepStepsVerticalTol.Location = new Point(280, 1596);
-            _numSweepStepsVerticalTol.Maximum = 50;
-            _numSweepStepsVerticalTol.Minimum = 2;
-            _numSweepStepsVerticalTol.Name = "_numSweepStepsVerticalTol";
-            _numSweepStepsVerticalTol.Size = new Size(45, 23);
-            _numSweepStepsVerticalTol.TabIndex = 317;
-            _numSweepStepsVerticalTol.Value = 5;
-            //
-            // _chkSweepMaxWallHeight
-            //
-            _chkSweepMaxWallHeight.AutoSize = true;
-            _chkSweepMaxWallHeight.BackColor = Color.Transparent;
-            _chkSweepMaxWallHeight.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepMaxWallHeight.Location = new Point(215, 1652);
-            _chkSweepMaxWallHeight.Name = "_chkSweepMaxWallHeight";
-            _chkSweepMaxWallHeight.Size = new Size(65, 19);
-            _chkSweepMaxWallHeight.TabIndex = 318;
-            _chkSweepMaxWallHeight.Text = "Sweep";
-            //
-            // _numSweepStepsMaxWallHeight
-            //
-            _numSweepStepsMaxWallHeight.Location = new Point(280, 1652);
-            _numSweepStepsMaxWallHeight.Maximum = 50;
-            _numSweepStepsMaxWallHeight.Minimum = 2;
-            _numSweepStepsMaxWallHeight.Name = "_numSweepStepsMaxWallHeight";
-            _numSweepStepsMaxWallHeight.Size = new Size(45, 23);
-            _numSweepStepsMaxWallHeight.TabIndex = 319;
-            _numSweepStepsMaxWallHeight.Value = 5;
-            //
+            // 
+            // _grpLsdDetection
+            // 
+            _grpLsdDetection.BackColor = Color.FromArgb(45, 51, 59);
+            _grpLsdDetection.Controls.Add(_lblLineDetectScale);
+            _grpLsdDetection.Controls.Add(_sldLineDetectScale);
+            _grpLsdDetection.Controls.Add(_lblLineDetectAngle);
+            _grpLsdDetection.Controls.Add(_sldLineDetectAngle);
+            _grpLsdDetection.Controls.Add(_lblLineDetectDensity);
+            _grpLsdDetection.Controls.Add(_sldLineDetectDensity);
+            _grpLsdDetection.Controls.Add(_lblLineDetectMinLen);
+            _grpLsdDetection.Controls.Add(_sldLineDetectMinLen);
+            _grpLsdDetection.Controls.Add(_chkSweepDetectScale);
+            _grpLsdDetection.Controls.Add(_numSweepStepsDetectScale);
+            _grpLsdDetection.Controls.Add(_chkSweepDetectAngle);
+            _grpLsdDetection.Controls.Add(_numSweepStepsDetectAngle);
+            _grpLsdDetection.Controls.Add(_chkSweepDetectDensity);
+            _grpLsdDetection.Controls.Add(_numSweepStepsDetectDensity);
+            _grpLsdDetection.Controls.Add(_chkSweepDetectMinLen);
+            _grpLsdDetection.Controls.Add(_numSweepStepsDetectMinLen);
+            _grpLsdDetection.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpLsdDetection.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpLsdDetection.Location = new Point(3, 0);
+            _grpLsdDetection.Name = "_grpLsdDetection";
+            _grpLsdDetection.Size = new Size(285, 275);
+            _grpLsdDetection.TabIndex = 200;
+            _grpLsdDetection.TabStop = false;
+            _grpLsdDetection.Text = "LSD DETECTION (RAW)";
+            // 
+            // _lblLineDetectScale
+            // 
+            _lblLineDetectScale.AutoSize = true;
+            _lblLineDetectScale.BackColor = Color.Transparent;
+            _lblLineDetectScale.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblLineDetectScale.Location = new Point(9, 44);
+            _lblLineDetectScale.Name = "_lblLineDetectScale";
+            _lblLineDetectScale.Size = new Size(93, 15);
+            _lblLineDetectScale.TabIndex = 201;
+            _lblLineDetectScale.Text = "Detection scale";
+            // 
+            // _lblLineDetectAngle
+            // 
+            _lblLineDetectAngle.AutoSize = true;
+            _lblLineDetectAngle.BackColor = Color.Transparent;
+            _lblLineDetectAngle.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblLineDetectAngle.Location = new Point(9, 101);
+            _lblLineDetectAngle.Name = "_lblLineDetectAngle";
+            _lblLineDetectAngle.Size = new Size(152, 15);
+            _lblLineDetectAngle.TabIndex = 203;
+            _lblLineDetectAngle.Text = "Detection angle tolerance";
+            // 
+            // _lblLineDetectDensity
+            // 
+            _lblLineDetectDensity.AutoSize = true;
+            _lblLineDetectDensity.BackColor = Color.Transparent;
+            _lblLineDetectDensity.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblLineDetectDensity.Location = new Point(9, 158);
+            _lblLineDetectDensity.Name = "_lblLineDetectDensity";
+            _lblLineDetectDensity.Size = new Size(106, 15);
+            _lblLineDetectDensity.TabIndex = 205;
+            _lblLineDetectDensity.Text = "Detection density";
+            // 
+            // _lblLineDetectMinLen
+            // 
+            _lblLineDetectMinLen.AutoSize = true;
+            _lblLineDetectMinLen.BackColor = Color.Transparent;
+            _lblLineDetectMinLen.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblLineDetectMinLen.Location = new Point(9, 215);
+            _lblLineDetectMinLen.Name = "_lblLineDetectMinLen";
+            _lblLineDetectMinLen.Size = new Size(146, 15);
+            _lblLineDetectMinLen.TabIndex = 207;
+            _lblLineDetectMinLen.Text = "Raw min segment length";
+            // 
             // _chkSweepDetectScale
-            //
+            // 
             _chkSweepDetectScale.AutoSize = true;
             _chkSweepDetectScale.BackColor = Color.Transparent;
             _chkSweepDetectScale.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepDetectScale.Location = new Point(215, 4794);
+            _chkSweepDetectScale.Location = new Point(209, 44);
             _chkSweepDetectScale.Name = "_chkSweepDetectScale";
-            _chkSweepDetectScale.Size = new Size(65, 19);
+            _chkSweepDetectScale.Size = new Size(64, 19);
             _chkSweepDetectScale.TabIndex = 320;
             _chkSweepDetectScale.Text = "Sweep";
-            //
+            _chkSweepDetectScale.UseVisualStyleBackColor = false;
+            // 
             // _numSweepStepsDetectScale
-            //
-            _numSweepStepsDetectScale.Location = new Point(280, 4794);
-            _numSweepStepsDetectScale.Maximum = 50;
-            _numSweepStepsDetectScale.Minimum = 2;
+            // 
+            _numSweepStepsDetectScale.Location = new Point(209, 68);
+            _numSweepStepsDetectScale.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsDetectScale.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
             _numSweepStepsDetectScale.Name = "_numSweepStepsDetectScale";
             _numSweepStepsDetectScale.Size = new Size(45, 23);
             _numSweepStepsDetectScale.TabIndex = 321;
-            _numSweepStepsDetectScale.Value = 5;
-            //
+            _numSweepStepsDetectScale.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
             // _chkSweepDetectAngle
-            //
+            // 
             _chkSweepDetectAngle.AutoSize = true;
             _chkSweepDetectAngle.BackColor = Color.Transparent;
             _chkSweepDetectAngle.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepDetectAngle.Location = new Point(215, 4851);
+            _chkSweepDetectAngle.Location = new Point(209, 101);
             _chkSweepDetectAngle.Name = "_chkSweepDetectAngle";
-            _chkSweepDetectAngle.Size = new Size(65, 19);
+            _chkSweepDetectAngle.Size = new Size(64, 19);
             _chkSweepDetectAngle.TabIndex = 322;
             _chkSweepDetectAngle.Text = "Sweep";
-            //
+            _chkSweepDetectAngle.UseVisualStyleBackColor = false;
+            // 
             // _numSweepStepsDetectAngle
-            //
-            _numSweepStepsDetectAngle.Location = new Point(280, 4851);
-            _numSweepStepsDetectAngle.Maximum = 50;
-            _numSweepStepsDetectAngle.Minimum = 2;
+            // 
+            _numSweepStepsDetectAngle.Location = new Point(209, 125);
+            _numSweepStepsDetectAngle.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsDetectAngle.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
             _numSweepStepsDetectAngle.Name = "_numSweepStepsDetectAngle";
             _numSweepStepsDetectAngle.Size = new Size(45, 23);
             _numSweepStepsDetectAngle.TabIndex = 323;
-            _numSweepStepsDetectAngle.Value = 5;
-            //
+            _numSweepStepsDetectAngle.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
             // _chkSweepDetectDensity
-            //
+            // 
             _chkSweepDetectDensity.AutoSize = true;
             _chkSweepDetectDensity.BackColor = Color.Transparent;
             _chkSweepDetectDensity.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepDetectDensity.Location = new Point(215, 4908);
+            _chkSweepDetectDensity.Location = new Point(209, 158);
             _chkSweepDetectDensity.Name = "_chkSweepDetectDensity";
-            _chkSweepDetectDensity.Size = new Size(65, 19);
+            _chkSweepDetectDensity.Size = new Size(64, 19);
             _chkSweepDetectDensity.TabIndex = 324;
             _chkSweepDetectDensity.Text = "Sweep";
-            //
+            _chkSweepDetectDensity.UseVisualStyleBackColor = false;
+            // 
             // _numSweepStepsDetectDensity
-            //
-            _numSweepStepsDetectDensity.Location = new Point(280, 4908);
-            _numSweepStepsDetectDensity.Maximum = 50;
-            _numSweepStepsDetectDensity.Minimum = 2;
+            // 
+            _numSweepStepsDetectDensity.Location = new Point(209, 182);
+            _numSweepStepsDetectDensity.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsDetectDensity.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
             _numSweepStepsDetectDensity.Name = "_numSweepStepsDetectDensity";
             _numSweepStepsDetectDensity.Size = new Size(45, 23);
             _numSweepStepsDetectDensity.TabIndex = 325;
-            _numSweepStepsDetectDensity.Value = 5;
-            //
+            _numSweepStepsDetectDensity.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
             // _chkSweepDetectMinLen
-            //
+            // 
             _chkSweepDetectMinLen.AutoSize = true;
             _chkSweepDetectMinLen.BackColor = Color.Transparent;
             _chkSweepDetectMinLen.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkSweepDetectMinLen.Location = new Point(215, 4965);
+            _chkSweepDetectMinLen.Location = new Point(209, 215);
             _chkSweepDetectMinLen.Name = "_chkSweepDetectMinLen";
-            _chkSweepDetectMinLen.Size = new Size(65, 19);
+            _chkSweepDetectMinLen.Size = new Size(64, 19);
             _chkSweepDetectMinLen.TabIndex = 326;
             _chkSweepDetectMinLen.Text = "Sweep";
-            //
+            _chkSweepDetectMinLen.UseVisualStyleBackColor = false;
+            // 
             // _numSweepStepsDetectMinLen
-            //
-            _numSweepStepsDetectMinLen.Location = new Point(280, 4965);
-            _numSweepStepsDetectMinLen.Maximum = 50;
-            _numSweepStepsDetectMinLen.Minimum = 2;
+            // 
+            _numSweepStepsDetectMinLen.Location = new Point(209, 239);
+            _numSweepStepsDetectMinLen.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsDetectMinLen.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
             _numSweepStepsDetectMinLen.Name = "_numSweepStepsDetectMinLen";
             _numSweepStepsDetectMinLen.Size = new Size(45, 23);
             _numSweepStepsDetectMinLen.TabIndex = 327;
-            _numSweepStepsDetectMinLen.Value = 5;
-            //
-            // _lblSecSweep
-            //
-            _lblSecSweep.AutoSize = true;
-            _lblSecSweep.BackColor = Color.Transparent;
-            _lblSecSweep.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSecSweep.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSecSweep.Location = new Point(210, 1879);
-            _lblSecSweep.Name = "_lblSecSweep";
-            _lblSecSweep.Size = new Size(150, 15);
-            _lblSecSweep.TabIndex = 328;
-            _lblSecSweep.Text = "LIVE SWEEP";
-            //
-            // _lblSweepDelay
-            //
-            _lblSweepDelay.AutoSize = true;
-            _lblSweepDelay.BackColor = Color.Transparent;
-            _lblSweepDelay.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblSweepDelay.Location = new Point(210, 1965);
-            _lblSweepDelay.Name = "_lblSweepDelay";
-            _lblSweepDelay.Size = new Size(140, 17);
-            _lblSweepDelay.TabIndex = 329;
-            _lblSweepDelay.Text = "Delay between combos";
-            //
-            // _numSweepDelayMs
-            //
-            _numSweepDelayMs.Location = new Point(210, 1985);
-            _numSweepDelayMs.Maximum = 10000;
-            _numSweepDelayMs.Minimum = 100;
-            _numSweepDelayMs.Increment = 100;
-            _numSweepDelayMs.Name = "_numSweepDelayMs";
-            _numSweepDelayMs.Size = new Size(60, 23);
-            _numSweepDelayMs.TabIndex = 330;
-            _numSweepDelayMs.Value = 1200;
-            //
-            // _lblSweepDelayUnit
-            //
-            _lblSweepDelayUnit.AutoSize = true;
-            _lblSweepDelayUnit.BackColor = Color.Transparent;
-            _lblSweepDelayUnit.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSweepDelayUnit.Location = new Point(272, 1989);
-            _lblSweepDelayUnit.Name = "_lblSweepDelayUnit";
-            _lblSweepDelayUnit.Size = new Size(30, 17);
-            _lblSweepDelayUnit.TabIndex = 331;
-            _lblSweepDelayUnit.Text = "ms";
-            //
+            _numSweepStepsDetectMinLen.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _btnToggleLsdDetection
+            // 
+            _btnToggleLsdDetection.BackColor = Color.Transparent;
+            _btnToggleLsdDetection.FlatAppearance.BorderSize = 0;
+            _btnToggleLsdDetection.FlatStyle = FlatStyle.Flat;
+            _btnToggleLsdDetection.Font = new Font("Segoe UI", 8F);
+            _btnToggleLsdDetection.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleLsdDetection.Location = new Point(0, 0);
+            _btnToggleLsdDetection.Name = "_btnToggleLsdDetection";
+            _btnToggleLsdDetection.Size = new Size(18, 18);
+            _btnToggleLsdDetection.TabIndex = 201;
+            _btnToggleLsdDetection.Text = "▾";
+            _btnToggleLsdDetection.UseVisualStyleBackColor = false;
+            // 
+            // _chkSweepMergeRadius
+            // 
+            _chkSweepMergeRadius.AutoSize = true;
+            _chkSweepMergeRadius.BackColor = Color.Transparent;
+            _chkSweepMergeRadius.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepMergeRadius.Location = new Point(209, 45);
+            _chkSweepMergeRadius.Name = "_chkSweepMergeRadius";
+            _chkSweepMergeRadius.Size = new Size(64, 19);
+            _chkSweepMergeRadius.TabIndex = 300;
+            _chkSweepMergeRadius.Text = "Sweep";
+            _chkSweepMergeRadius.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsMergeRadius
+            // 
+            _numSweepStepsMergeRadius.Location = new Point(209, 69);
+            _numSweepStepsMergeRadius.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsMergeRadius.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsMergeRadius.Name = "_numSweepStepsMergeRadius";
+            _numSweepStepsMergeRadius.Size = new Size(45, 23);
+            _numSweepStepsMergeRadius.TabIndex = 301;
+            _numSweepStepsMergeRadius.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepMinLength
+            // 
+            _chkSweepMinLength.AutoSize = true;
+            _chkSweepMinLength.BackColor = Color.Transparent;
+            _chkSweepMinLength.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepMinLength.Location = new Point(209, 102);
+            _chkSweepMinLength.Name = "_chkSweepMinLength";
+            _chkSweepMinLength.Size = new Size(64, 19);
+            _chkSweepMinLength.TabIndex = 302;
+            _chkSweepMinLength.Text = "Sweep";
+            _chkSweepMinLength.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsMinLength
+            // 
+            _numSweepStepsMinLength.Location = new Point(209, 126);
+            _numSweepStepsMinLength.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsMinLength.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsMinLength.Name = "_numSweepStepsMinLength";
+            _numSweepStepsMinLength.Size = new Size(45, 23);
+            _numSweepStepsMinLength.TabIndex = 303;
+            _numSweepStepsMinLength.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepCollinearTol
+            // 
+            _chkSweepCollinearTol.AutoSize = true;
+            _chkSweepCollinearTol.BackColor = Color.Transparent;
+            _chkSweepCollinearTol.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepCollinearTol.Location = new Point(209, 159);
+            _chkSweepCollinearTol.Name = "_chkSweepCollinearTol";
+            _chkSweepCollinearTol.Size = new Size(64, 19);
+            _chkSweepCollinearTol.TabIndex = 304;
+            _chkSweepCollinearTol.Text = "Sweep";
+            _chkSweepCollinearTol.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsCollinearTol
+            // 
+            _numSweepStepsCollinearTol.Location = new Point(209, 183);
+            _numSweepStepsCollinearTol.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsCollinearTol.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsCollinearTol.Name = "_numSweepStepsCollinearTol";
+            _numSweepStepsCollinearTol.Size = new Size(45, 23);
+            _numSweepStepsCollinearTol.TabIndex = 305;
+            _numSweepStepsCollinearTol.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepParallelAngleTol
+            // 
+            _chkSweepParallelAngleTol.AutoSize = true;
+            _chkSweepParallelAngleTol.BackColor = Color.Transparent;
+            _chkSweepParallelAngleTol.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepParallelAngleTol.Location = new Point(209, 215);
+            _chkSweepParallelAngleTol.Name = "_chkSweepParallelAngleTol";
+            _chkSweepParallelAngleTol.Size = new Size(64, 19);
+            _chkSweepParallelAngleTol.TabIndex = 306;
+            _chkSweepParallelAngleTol.Text = "Sweep";
+            _chkSweepParallelAngleTol.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsParallelAngleTol
+            // 
+            _numSweepStepsParallelAngleTol.Location = new Point(209, 239);
+            _numSweepStepsParallelAngleTol.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsParallelAngleTol.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsParallelAngleTol.Name = "_numSweepStepsParallelAngleTol";
+            _numSweepStepsParallelAngleTol.Size = new Size(45, 23);
+            _numSweepStepsParallelAngleTol.TabIndex = 307;
+            _numSweepStepsParallelAngleTol.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepParallelOffsetTol
+            // 
+            _chkSweepParallelOffsetTol.AutoSize = true;
+            _chkSweepParallelOffsetTol.BackColor = Color.Transparent;
+            _chkSweepParallelOffsetTol.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepParallelOffsetTol.Location = new Point(209, 272);
+            _chkSweepParallelOffsetTol.Name = "_chkSweepParallelOffsetTol";
+            _chkSweepParallelOffsetTol.Size = new Size(64, 19);
+            _chkSweepParallelOffsetTol.TabIndex = 308;
+            _chkSweepParallelOffsetTol.Text = "Sweep";
+            _chkSweepParallelOffsetTol.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsParallelOffsetTol
+            // 
+            _numSweepStepsParallelOffsetTol.Location = new Point(209, 296);
+            _numSweepStepsParallelOffsetTol.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsParallelOffsetTol.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsParallelOffsetTol.Name = "_numSweepStepsParallelOffsetTol";
+            _numSweepStepsParallelOffsetTol.Size = new Size(45, 23);
+            _numSweepStepsParallelOffsetTol.TabIndex = 309;
+            _numSweepStepsParallelOffsetTol.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepParallelMaxGap
+            // 
+            _chkSweepParallelMaxGap.AutoSize = true;
+            _chkSweepParallelMaxGap.BackColor = Color.Transparent;
+            _chkSweepParallelMaxGap.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepParallelMaxGap.Location = new Point(209, 329);
+            _chkSweepParallelMaxGap.Name = "_chkSweepParallelMaxGap";
+            _chkSweepParallelMaxGap.Size = new Size(64, 19);
+            _chkSweepParallelMaxGap.TabIndex = 310;
+            _chkSweepParallelMaxGap.Text = "Sweep";
+            _chkSweepParallelMaxGap.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsParallelMaxGap
+            // 
+            _numSweepStepsParallelMaxGap.Location = new Point(209, 353);
+            _numSweepStepsParallelMaxGap.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsParallelMaxGap.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsParallelMaxGap.Name = "_numSweepStepsParallelMaxGap";
+            _numSweepStepsParallelMaxGap.Size = new Size(45, 23);
+            _numSweepStepsParallelMaxGap.TabIndex = 311;
+            _numSweepStepsParallelMaxGap.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepMaxLiftLen
+            // 
+            _chkSweepMaxLiftLen.AutoSize = true;
+            _chkSweepMaxLiftLen.BackColor = Color.Transparent;
+            _chkSweepMaxLiftLen.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepMaxLiftLen.Location = new Point(209, 385);
+            _chkSweepMaxLiftLen.Name = "_chkSweepMaxLiftLen";
+            _chkSweepMaxLiftLen.Size = new Size(64, 19);
+            _chkSweepMaxLiftLen.TabIndex = 312;
+            _chkSweepMaxLiftLen.Text = "Sweep";
+            _chkSweepMaxLiftLen.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsMaxLiftLen
+            // 
+            _numSweepStepsMaxLiftLen.Location = new Point(209, 409);
+            _numSweepStepsMaxLiftLen.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsMaxLiftLen.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsMaxLiftLen.Name = "_numSweepStepsMaxLiftLen";
+            _numSweepStepsMaxLiftLen.Size = new Size(45, 23);
+            _numSweepStepsMaxLiftLen.TabIndex = 313;
+            _numSweepStepsMaxLiftLen.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepMinLiftLen
+            // 
+            _chkSweepMinLiftLen.AutoSize = true;
+            _chkSweepMinLiftLen.BackColor = Color.Transparent;
+            _chkSweepMinLiftLen.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepMinLiftLen.Location = new Point(209, 442);
+            _chkSweepMinLiftLen.Name = "_chkSweepMinLiftLen";
+            _chkSweepMinLiftLen.Size = new Size(64, 19);
+            _chkSweepMinLiftLen.TabIndex = 314;
+            _chkSweepMinLiftLen.Text = "Sweep";
+            _chkSweepMinLiftLen.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsMinLiftLen
+            // 
+            _numSweepStepsMinLiftLen.Location = new Point(209, 466);
+            _numSweepStepsMinLiftLen.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsMinLiftLen.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsMinLiftLen.Name = "_numSweepStepsMinLiftLen";
+            _numSweepStepsMinLiftLen.Size = new Size(45, 23);
+            _numSweepStepsMinLiftLen.TabIndex = 315;
+            _numSweepStepsMinLiftLen.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepVerticalTol
+            // 
+            _chkSweepVerticalTol.AutoSize = true;
+            _chkSweepVerticalTol.BackColor = Color.Transparent;
+            _chkSweepVerticalTol.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepVerticalTol.Location = new Point(209, 499);
+            _chkSweepVerticalTol.Name = "_chkSweepVerticalTol";
+            _chkSweepVerticalTol.Size = new Size(64, 19);
+            _chkSweepVerticalTol.TabIndex = 316;
+            _chkSweepVerticalTol.Text = "Sweep";
+            _chkSweepVerticalTol.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsVerticalTol
+            // 
+            _numSweepStepsVerticalTol.Location = new Point(209, 523);
+            _numSweepStepsVerticalTol.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsVerticalTol.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsVerticalTol.Name = "_numSweepStepsVerticalTol";
+            _numSweepStepsVerticalTol.Size = new Size(45, 23);
+            _numSweepStepsVerticalTol.TabIndex = 317;
+            _numSweepStepsVerticalTol.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _chkSweepMaxWallHeight
+            // 
+            _chkSweepMaxWallHeight.AutoSize = true;
+            _chkSweepMaxWallHeight.BackColor = Color.Transparent;
+            _chkSweepMaxWallHeight.ForeColor = Color.FromArgb(201, 209, 217);
+            _chkSweepMaxWallHeight.Location = new Point(209, 555);
+            _chkSweepMaxWallHeight.Name = "_chkSweepMaxWallHeight";
+            _chkSweepMaxWallHeight.Size = new Size(64, 19);
+            _chkSweepMaxWallHeight.TabIndex = 318;
+            _chkSweepMaxWallHeight.Text = "Sweep";
+            _chkSweepMaxWallHeight.UseVisualStyleBackColor = false;
+            // 
+            // _numSweepStepsMaxWallHeight
+            // 
+            _numSweepStepsMaxWallHeight.Location = new Point(209, 579);
+            _numSweepStepsMaxWallHeight.Maximum = new decimal(new int[] { 50, 0, 0, 0 });
+            _numSweepStepsMaxWallHeight.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
+            _numSweepStepsMaxWallHeight.Name = "_numSweepStepsMaxWallHeight";
+            _numSweepStepsMaxWallHeight.Size = new Size(45, 23);
+            _numSweepStepsMaxWallHeight.TabIndex = 319;
+            _numSweepStepsMaxWallHeight.Value = new decimal(new int[] { 5, 0, 0, 0 });
+            // 
+            // _grpLiveSweep
+            // 
+            _grpLiveSweep.BackColor = Color.FromArgb(45, 51, 59);
+            _grpLiveSweep.Controls.Add(_btnLiveSweep);
+            _grpLiveSweep.Controls.Add(_btnLiveSweepPrev);
+            _grpLiveSweep.Controls.Add(_btnLiveSweepNext);
+            _grpLiveSweep.Controls.Add(_lblSweepDelay);
+            _grpLiveSweep.Controls.Add(_numSweepDelayMs);
+            _grpLiveSweep.Controls.Add(_lblSweepDelayUnit);
+            _grpLiveSweep.Controls.Add(_lblLiveSweepStatus);
+            _grpLiveSweep.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpLiveSweep.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpLiveSweep.Location = new Point(3, 0);
+            _grpLiveSweep.Name = "_grpLiveSweep";
+            _grpLiveSweep.Size = new Size(285, 170);
+            _grpLiveSweep.TabIndex = 328;
+            _grpLiveSweep.TabStop = false;
+            _grpLiveSweep.Text = "LIVE SWEEP";
+            // 
             // _btnLiveSweep
-            //
+            // 
             _btnLiveSweep.BackColor = Color.FromArgb(55, 62, 71);
             _btnLiveSweep.FlatAppearance.BorderColor = Color.FromArgb(68, 76, 86);
             _btnLiveSweep.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
             _btnLiveSweep.FlatStyle = FlatStyle.Flat;
             _btnLiveSweep.Font = new Font("Segoe UI", 9F);
             _btnLiveSweep.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnLiveSweep.Location = new Point(210, 1899);
+            _btnLiveSweep.Location = new Point(9, 20);
             _btnLiveSweep.Name = "_btnLiveSweep";
-            _btnLiveSweep.Size = new Size(150, 29);
+            _btnLiveSweep.Size = new Size(267, 29);
             _btnLiveSweep.TabIndex = 332;
             _btnLiveSweep.Text = "Start live sweep";
             _btnLiveSweep.UseVisualStyleBackColor = false;
-            //
+            // 
             // _btnLiveSweepPrev
-            //
+            // 
             _btnLiveSweepPrev.BackColor = Color.FromArgb(55, 62, 71);
             _btnLiveSweepPrev.FlatAppearance.BorderColor = Color.FromArgb(68, 76, 86);
             _btnLiveSweepPrev.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
             _btnLiveSweepPrev.FlatStyle = FlatStyle.Flat;
             _btnLiveSweepPrev.Font = new Font("Segoe UI", 9F);
             _btnLiveSweepPrev.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnLiveSweepPrev.Location = new Point(210, 1932);
+            _btnLiveSweepPrev.Location = new Point(9, 55);
             _btnLiveSweepPrev.Name = "_btnLiveSweepPrev";
-            _btnLiveSweepPrev.Size = new Size(72, 29);
+            _btnLiveSweepPrev.Size = new Size(129, 29);
             _btnLiveSweepPrev.TabIndex = 333;
             _btnLiveSweepPrev.Text = "◀ Prev";
             _btnLiveSweepPrev.UseVisualStyleBackColor = false;
-            //
+            // 
             // _btnLiveSweepNext
-            //
+            // 
             _btnLiveSweepNext.BackColor = Color.FromArgb(55, 62, 71);
             _btnLiveSweepNext.FlatAppearance.BorderColor = Color.FromArgb(68, 76, 86);
             _btnLiveSweepNext.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
             _btnLiveSweepNext.FlatStyle = FlatStyle.Flat;
             _btnLiveSweepNext.Font = new Font("Segoe UI", 9F);
             _btnLiveSweepNext.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnLiveSweepNext.Location = new Point(286, 1932);
+            _btnLiveSweepNext.Location = new Point(146, 55);
             _btnLiveSweepNext.Name = "_btnLiveSweepNext";
-            _btnLiveSweepNext.Size = new Size(72, 29);
+            _btnLiveSweepNext.Size = new Size(129, 29);
             _btnLiveSweepNext.TabIndex = 334;
             _btnLiveSweepNext.Text = "Next ▶";
             _btnLiveSweepNext.UseVisualStyleBackColor = false;
-            //
+            // 
+            // _lblSweepDelay
+            // 
+            _lblSweepDelay.AutoSize = true;
+            _lblSweepDelay.BackColor = Color.Transparent;
+            _lblSweepDelay.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblSweepDelay.Location = new Point(9, 94);
+            _lblSweepDelay.Name = "_lblSweepDelay";
+            _lblSweepDelay.Size = new Size(137, 15);
+            _lblSweepDelay.TabIndex = 329;
+            _lblSweepDelay.Text = "Delay between combos";
+            // 
+            // _numSweepDelayMs
+            // 
+            _numSweepDelayMs.Increment = new decimal(new int[] { 100, 0, 0, 0 });
+            _numSweepDelayMs.Location = new Point(9, 114);
+            _numSweepDelayMs.Maximum = new decimal(new int[] { 10000, 0, 0, 0 });
+            _numSweepDelayMs.Minimum = new decimal(new int[] { 100, 0, 0, 0 });
+            _numSweepDelayMs.Name = "_numSweepDelayMs";
+            _numSweepDelayMs.Size = new Size(60, 23);
+            _numSweepDelayMs.TabIndex = 330;
+            _numSweepDelayMs.Value = new decimal(new int[] { 1200, 0, 0, 0 });
+            // 
+            // _lblSweepDelayUnit
+            // 
+            _lblSweepDelayUnit.AutoSize = true;
+            _lblSweepDelayUnit.BackColor = Color.Transparent;
+            _lblSweepDelayUnit.ForeColor = Color.FromArgb(139, 148, 158);
+            _lblSweepDelayUnit.Location = new Point(75, 118);
+            _lblSweepDelayUnit.Name = "_lblSweepDelayUnit";
+            _lblSweepDelayUnit.Size = new Size(23, 15);
+            _lblSweepDelayUnit.TabIndex = 331;
+            _lblSweepDelayUnit.Text = "ms";
+            // 
             // _lblLiveSweepStatus
-            //
-            _lblLiveSweepStatus.AutoSize = false;
+            // 
             _lblLiveSweepStatus.BackColor = Color.Transparent;
             _lblLiveSweepStatus.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblLiveSweepStatus.Location = new Point(210, 2010);
+            _lblLiveSweepStatus.Location = new Point(9, 144);
             _lblLiveSweepStatus.Name = "_lblLiveSweepStatus";
             _lblLiveSweepStatus.Size = new Size(150, 50);
             _lblLiveSweepStatus.TabIndex = 335;
             _lblLiveSweepStatus.Text = "Sweep: idle";
+            // 
+            // _btnToggleLiveSweep
+            // 
+            _btnToggleLiveSweep.BackColor = Color.Transparent;
+            _btnToggleLiveSweep.FlatAppearance.BorderSize = 0;
+            _btnToggleLiveSweep.FlatStyle = FlatStyle.Flat;
+            _btnToggleLiveSweep.Font = new Font("Segoe UI", 8F);
+            _btnToggleLiveSweep.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleLiveSweep.Location = new Point(0, 0);
+            _btnToggleLiveSweep.Name = "_btnToggleLiveSweep";
+            _btnToggleLiveSweep.Size = new Size(18, 18);
+            _btnToggleLiveSweep.TabIndex = 329;
+            _btnToggleLiveSweep.Text = "▾";
+            _btnToggleLiveSweep.UseVisualStyleBackColor = false;
             // 
             // _btnRecordFlight
             // 
@@ -1812,7 +1924,7 @@ namespace HS175D.Forms
             _btnRecordFlight.FlatStyle = FlatStyle.Flat;
             _btnRecordFlight.Font = new Font("Segoe UI", 9F);
             _btnRecordFlight.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnRecordFlight.Location = new Point(9, 1952);
+            _btnRecordFlight.Location = new Point(9, 45);
             _btnRecordFlight.Name = "_btnRecordFlight";
             _btnRecordFlight.Size = new Size(194, 32);
             _btnRecordFlight.TabIndex = 62;
@@ -1827,7 +1939,7 @@ namespace HS175D.Forms
             _btnPlayFlight.FlatStyle = FlatStyle.Flat;
             _btnPlayFlight.Font = new Font("Segoe UI", 9F);
             _btnPlayFlight.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnPlayFlight.Location = new Point(9, 1990);
+            _btnPlayFlight.Location = new Point(9, 83);
             _btnPlayFlight.Name = "_btnPlayFlight";
             _btnPlayFlight.Size = new Size(194, 32);
             _btnPlayFlight.TabIndex = 63;
@@ -1842,7 +1954,7 @@ namespace HS175D.Forms
             _btnSaveFlight.FlatStyle = FlatStyle.Flat;
             _btnSaveFlight.Font = new Font("Segoe UI", 9F);
             _btnSaveFlight.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnSaveFlight.Location = new Point(9, 2029);
+            _btnSaveFlight.Location = new Point(9, 122);
             _btnSaveFlight.Name = "_btnSaveFlight";
             _btnSaveFlight.Size = new Size(194, 29);
             _btnSaveFlight.TabIndex = 64;
@@ -1857,7 +1969,7 @@ namespace HS175D.Forms
             _btnLoadFlight.FlatStyle = FlatStyle.Flat;
             _btnLoadFlight.Font = new Font("Segoe UI", 9F);
             _btnLoadFlight.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnLoadFlight.Location = new Point(9, 2065);
+            _btnLoadFlight.Location = new Point(9, 158);
             _btnLoadFlight.Name = "_btnLoadFlight";
             _btnLoadFlight.Size = new Size(194, 29);
             _btnLoadFlight.TabIndex = 65;
@@ -1868,7 +1980,7 @@ namespace HS175D.Forms
             // 
             _lblFlightRecStatus.BackColor = Color.Transparent;
             _lblFlightRecStatus.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblFlightRecStatus.Location = new Point(9, 2101);
+            _lblFlightRecStatus.Location = new Point(9, 194);
             _lblFlightRecStatus.MaximumSize = new Size(186, 0);
             _lblFlightRecStatus.Name = "_lblFlightRecStatus";
             _lblFlightRecStatus.Size = new Size(186, 0);
@@ -1877,16 +1989,18 @@ namespace HS175D.Forms
             // 
             // _sldWorldGridSpacingM
             // 
-            _sldWorldGridSpacingM.Location = new Point(9, 2203);
+            _sldWorldGridSpacingM.AutoSize = false;
+            _sldWorldGridSpacingM.Location = new Point(9, 65);
             _sldWorldGridSpacingM.Name = "_sldWorldGridSpacingM";
-            _sldWorldGridSpacingM.Size = new Size(194, 45);
+            _sldWorldGridSpacingM.Size = new Size(194, 25);
             _sldWorldGridSpacingM.TabIndex = 69;
             // 
             // _sldWorldGridRadiusM
             // 
-            _sldWorldGridRadiusM.Location = new Point(9, 2260);
+            _sldWorldGridRadiusM.AutoSize = false;
+            _sldWorldGridRadiusM.Location = new Point(9, 122);
             _sldWorldGridRadiusM.Name = "_sldWorldGridRadiusM";
-            _sldWorldGridRadiusM.Size = new Size(194, 45);
+            _sldWorldGridRadiusM.Size = new Size(194, 25);
             _sldWorldGridRadiusM.TabIndex = 71;
             // 
             // _chkUnifyAnimals
@@ -1894,9 +2008,9 @@ namespace HS175D.Forms
             _chkUnifyAnimals.AutoSize = true;
             _chkUnifyAnimals.BackColor = Color.Transparent;
             _chkUnifyAnimals.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkUnifyAnimals.Location = new Point(9, 780);
+            _chkUnifyAnimals.Location = new Point(9, 45);
             _chkUnifyAnimals.Name = "_chkUnifyAnimals";
-            _chkUnifyAnimals.Size = new Size(143, 21);
+            _chkUnifyAnimals.Size = new Size(135, 19);
             _chkUnifyAnimals.TabIndex = 22;
             _chkUnifyAnimals.Text = "Unify animal classes";
             _chkUnifyAnimals.UseVisualStyleBackColor = false;
@@ -1906,9 +2020,9 @@ namespace HS175D.Forms
             _chkAnimalsOnly.AutoSize = true;
             _chkAnimalsOnly.BackColor = Color.Transparent;
             _chkAnimalsOnly.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkAnimalsOnly.Location = new Point(9, 811);
+            _chkAnimalsOnly.Location = new Point(9, 76);
             _chkAnimalsOnly.Name = "_chkAnimalsOnly";
-            _chkAnimalsOnly.Size = new Size(100, 21);
+            _chkAnimalsOnly.Size = new Size(95, 19);
             _chkAnimalsOnly.TabIndex = 23;
             _chkAnimalsOnly.Text = "Animals only";
             _chkAnimalsOnly.UseVisualStyleBackColor = false;
@@ -1916,10 +2030,10 @@ namespace HS175D.Forms
             // _sldMinDetectConf
             // 
             _sldMinDetectConf.AutoSize = false;
-            _sldMinDetectConf.Location = new Point(9, 864);
+            _sldMinDetectConf.Location = new Point(9, 129);
             _sldMinDetectConf.Maximum = 95;
             _sldMinDetectConf.Name = "_sldMinDetectConf";
-            _sldMinDetectConf.Size = new Size(194, 28);
+            _sldMinDetectConf.Size = new Size(194, 25);
             _sldMinDetectConf.TabIndex = 25;
             _sldMinDetectConf.TickFrequency = 10;
             _sldMinDetectConf.Value = 35;
@@ -1927,11 +2041,11 @@ namespace HS175D.Forms
             // _sldCarveRadius
             // 
             _sldCarveRadius.AutoSize = false;
-            _sldCarveRadius.Location = new Point(9, 957);
+            _sldCarveRadius.Location = new Point(9, 66);
             _sldCarveRadius.Maximum = 500;
             _sldCarveRadius.Minimum = 50;
             _sldCarveRadius.Name = "_sldCarveRadius";
-            _sldCarveRadius.Size = new Size(194, 28);
+            _sldCarveRadius.Size = new Size(194, 25);
             _sldCarveRadius.TabIndex = 28;
             _sldCarveRadius.TickFrequency = 50;
             _sldCarveRadius.Value = 300;
@@ -1939,11 +2053,11 @@ namespace HS175D.Forms
             // _sldCarveHeight
             // 
             _sldCarveHeight.AutoSize = false;
-            _sldCarveHeight.Location = new Point(9, 1013);
+            _sldCarveHeight.Location = new Point(9, 122);
             _sldCarveHeight.Maximum = 500;
             _sldCarveHeight.Minimum = 50;
             _sldCarveHeight.Name = "_sldCarveHeight";
-            _sldCarveHeight.Size = new Size(194, 28);
+            _sldCarveHeight.Size = new Size(194, 25);
             _sldCarveHeight.TabIndex = 30;
             _sldCarveHeight.TickFrequency = 50;
             _sldCarveHeight.Value = 300;
@@ -1951,21 +2065,22 @@ namespace HS175D.Forms
             // _sldCarveVoxel
             // 
             _sldCarveVoxel.AutoSize = false;
-            _sldCarveVoxel.Location = new Point(9, 1070);
+            _sldCarveVoxel.Location = new Point(9, 179);
             _sldCarveVoxel.Maximum = 30;
             _sldCarveVoxel.Minimum = 2;
             _sldCarveVoxel.Name = "_sldCarveVoxel";
-            _sldCarveVoxel.Size = new Size(194, 28);
+            _sldCarveVoxel.Size = new Size(194, 25);
             _sldCarveVoxel.TabIndex = 32;
             _sldCarveVoxel.TickFrequency = 2;
             _sldCarveVoxel.Value = 10;
             // 
             // _detectLog
             // 
+            _detectLog.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _detectLog.AutoEllipsis = true;
             _detectLog.BackColor = Color.FromArgb(45, 51, 59);
             _detectLog.ForeColor = Color.FromArgb(139, 148, 158);
-            _detectLog.Location = new Point(12, 283);
+            _detectLog.Location = new Point(3, 473);
             _detectLog.Name = "_detectLog";
             _detectLog.Padding = new Padding(6, 3, 6, 3);
             _detectLog.Size = new Size(620, 23);
@@ -1982,6 +2097,10 @@ namespace HS175D.Forms
             _telemetry.Size = new Size(340, 133);
             _telemetry.TabIndex = 0;
             _telemetry.Text = "no telemetry yet";
+            // Data only - not rendered as a video overlay (WinForms transparent-child painting
+            // can't show a sibling PictureBox's live frames, see JoystickState.cs). Text still
+            // streams in normally via _telemetry.Text = ... ; this just skips ever painting it.
+            _telemetry.Visible = false;
             // 
             // _altCorrectionLight
             // 
@@ -2021,7 +2140,7 @@ namespace HS175D.Forms
             _btnToggleControls.FlatStyle = FlatStyle.Flat;
             _btnToggleControls.Font = new Font("Segoe UI", 9F);
             _btnToggleControls.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnToggleControls.Location = new Point(9, 2532);
+            _btnToggleControls.Location = new Point(9, 45);
             _btnToggleControls.Name = "_btnToggleControls";
             _btnToggleControls.Size = new Size(194, 29);
             _btnToggleControls.TabIndex = 79;
@@ -2035,9 +2154,9 @@ namespace HS175D.Forms
             _chkShowMiniMap.Checked = true;
             _chkShowMiniMap.CheckState = CheckState.Checked;
             _chkShowMiniMap.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkShowMiniMap.Location = new Point(9, 2568);
+            _chkShowMiniMap.Location = new Point(9, 81);
             _chkShowMiniMap.Name = "_chkShowMiniMap";
-            _chkShowMiniMap.Size = new Size(117, 21);
+            _chkShowMiniMap.Size = new Size(113, 19);
             _chkShowMiniMap.TabIndex = 80;
             _chkShowMiniMap.Text = "Show mini-map";
             _chkShowMiniMap.UseVisualStyleBackColor = false;
@@ -2050,7 +2169,7 @@ namespace HS175D.Forms
             _btnPhoto.FlatStyle = FlatStyle.Flat;
             _btnPhoto.Font = new Font("Segoe UI", 9F);
             _btnPhoto.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnPhoto.Location = new Point(9, 2332);
+            _btnPhoto.Location = new Point(9, 45);
             _btnPhoto.Name = "_btnPhoto";
             _btnPhoto.Size = new Size(194, 29);
             _btnPhoto.TabIndex = 73;
@@ -2065,7 +2184,7 @@ namespace HS175D.Forms
             _btnRecord.FlatStyle = FlatStyle.Flat;
             _btnRecord.Font = new Font("Segoe UI", 9F);
             _btnRecord.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnRecord.Location = new Point(9, 2369);
+            _btnRecord.Location = new Point(9, 82);
             _btnRecord.Name = "_btnRecord";
             _btnRecord.Size = new Size(194, 29);
             _btnRecord.TabIndex = 74;
@@ -2076,7 +2195,7 @@ namespace HS175D.Forms
             // 
             _lblCapture.BackColor = Color.Transparent;
             _lblCapture.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblCapture.Location = new Point(9, 2468);
+            _lblCapture.Location = new Point(9, 181);
             _lblCapture.Name = "_lblCapture";
             _lblCapture.Size = new Size(194, 20);
             _lblCapture.TabIndex = 77;
@@ -2087,9 +2206,9 @@ namespace HS175D.Forms
             _chkBurnBoxes.AutoSize = true;
             _chkBurnBoxes.BackColor = Color.Transparent;
             _chkBurnBoxes.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkBurnBoxes.Location = new Point(9, 2405);
+            _chkBurnBoxes.Location = new Point(9, 118);
             _chkBurnBoxes.Name = "_chkBurnBoxes";
-            _chkBurnBoxes.Size = new Size(165, 21);
+            _chkBurnBoxes.Size = new Size(160, 19);
             _chkBurnBoxes.TabIndex = 75;
             _chkBurnBoxes.Text = "Include detection boxes";
             _chkBurnBoxes.UseVisualStyleBackColor = false;
@@ -2101,9 +2220,9 @@ namespace HS175D.Forms
             _chkMp4.Checked = true;
             _chkMp4.CheckState = CheckState.Checked;
             _chkMp4.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkMp4.Location = new Point(9, 2437);
+            _chkMp4.Location = new Point(9, 150);
             _chkMp4.Name = "_chkMp4";
-            _chkMp4.Size = new Size(167, 21);
+            _chkMp4.Size = new Size(158, 19);
             _chkMp4.TabIndex = 76;
             _chkMp4.Text = "Convert to MP4 on stop";
             _chkMp4.UseVisualStyleBackColor = false;
@@ -2116,7 +2235,7 @@ namespace HS175D.Forms
             _btnResetFlight.FlatStyle = FlatStyle.Flat;
             _btnResetFlight.Font = new Font("Segoe UI", 9F);
             _btnResetFlight.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnResetFlight.Location = new Point(9, 3688);
+            _btnResetFlight.Location = new Point(9, 1097);
             _btnResetFlight.Name = "_btnResetFlight";
             _btnResetFlight.Size = new Size(194, 29);
             _btnResetFlight.TabIndex = 119;
@@ -2131,7 +2250,7 @@ namespace HS175D.Forms
             _btnResetSticks.FlatStyle = FlatStyle.Flat;
             _btnResetSticks.Font = new Font("Segoe UI", 9F);
             _btnResetSticks.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnResetSticks.Location = new Point(9, 4189);
+            _btnResetSticks.Location = new Point(9, 474);
             _btnResetSticks.Name = "_btnResetSticks";
             _btnResetSticks.Size = new Size(194, 29);
             _btnResetSticks.TabIndex = 136;
@@ -2146,7 +2265,7 @@ namespace HS175D.Forms
             _btnResetPerf.FlatStyle = FlatStyle.Flat;
             _btnResetPerf.Font = new Font("Segoe UI", 9F);
             _btnResetPerf.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnResetPerf.Location = new Point(9, 4598);
+            _btnResetPerf.Location = new Point(9, 382);
             _btnResetPerf.Name = "_btnResetPerf";
             _btnResetPerf.Size = new Size(194, 29);
             _btnResetPerf.TabIndex = 150;
@@ -2161,7 +2280,7 @@ namespace HS175D.Forms
             _btnResetAirSim.FlatStyle = FlatStyle.Flat;
             _btnResetAirSim.Font = new Font("Segoe UI", 9F);
             _btnResetAirSim.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnResetAirSim.Location = new Point(9, 4729);
+            _btnResetAirSim.Location = new Point(9, 170);
             _btnResetAirSim.Name = "_btnResetAirSim";
             _btnResetAirSim.Size = new Size(194, 29);
             _btnResetAirSim.TabIndex = 154;
@@ -2176,7 +2295,7 @@ namespace HS175D.Forms
             _btnResetCamera.FlatStyle = FlatStyle.Flat;
             _btnResetCamera.Font = new Font("Segoe UI", 9F);
             _btnResetCamera.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnResetCamera.Location = new Point(9, 573);
+            _btnResetCamera.Location = new Point(9, 222);
             _btnResetCamera.Name = "_btnResetCamera";
             _btnResetCamera.Size = new Size(194, 29);
             _btnResetCamera.TabIndex = 16;
@@ -2186,11 +2305,11 @@ namespace HS175D.Forms
             // _sldStickSize
             // 
             _sldStickSize.AutoSize = false;
-            _sldStickSize.Location = new Point(9, 4121);
+            _sldStickSize.Location = new Point(9, 406);
             _sldStickSize.Maximum = 120;
             _sldStickSize.Minimum = 30;
             _sldStickSize.Name = "_sldStickSize";
-            _sldStickSize.Size = new Size(194, 28);
+            _sldStickSize.Size = new Size(194, 25);
             _sldStickSize.TabIndex = 134;
             _sldStickSize.TickFrequency = 10;
             _sldStickSize.Value = 55;
@@ -2202,9 +2321,9 @@ namespace HS175D.Forms
             _chkShowSticks.Checked = true;
             _chkShowSticks.CheckState = CheckState.Checked;
             _chkShowSticks.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkShowSticks.Location = new Point(9, 4157);
+            _chkShowSticks.Location = new Point(9, 442);
             _chkShowSticks.Name = "_chkShowSticks";
-            _chkShowSticks.Size = new Size(155, 21);
+            _chkShowSticks.Size = new Size(150, 19);
             _chkShowSticks.TabIndex = 135;
             _chkShowSticks.Text = "Show on-screen sticks";
             _chkShowSticks.UseVisualStyleBackColor = false;
@@ -2212,10 +2331,10 @@ namespace HS175D.Forms
             // _sldStickHeight
             // 
             _sldStickHeight.AutoSize = false;
-            _sldStickHeight.Location = new Point(9, 3781);
+            _sldStickHeight.Location = new Point(9, 66);
             _sldStickHeight.Maximum = 300;
             _sldStickHeight.Name = "_sldStickHeight";
-            _sldStickHeight.Size = new Size(194, 28);
+            _sldStickHeight.Size = new Size(194, 25);
             _sldStickHeight.TabIndex = 122;
             _sldStickHeight.TickFrequency = 25;
             _sldStickHeight.Value = 24;
@@ -2223,10 +2342,10 @@ namespace HS175D.Forms
             // _sldStickSpacing
             // 
             _sldStickSpacing.AutoSize = false;
-            _sldStickSpacing.Location = new Point(9, 3837);
+            _sldStickSpacing.Location = new Point(9, 122);
             _sldStickSpacing.Maximum = 450;
             _sldStickSpacing.Name = "_sldStickSpacing";
-            _sldStickSpacing.Size = new Size(194, 28);
+            _sldStickSpacing.Size = new Size(194, 25);
             _sldStickSpacing.TabIndex = 124;
             _sldStickSpacing.TickFrequency = 45;
             _sldStickSpacing.Value = 24;
@@ -2234,11 +2353,11 @@ namespace HS175D.Forms
             // _sldRingOpacity
             // 
             _sldRingOpacity.AutoSize = false;
-            _sldRingOpacity.Location = new Point(9, 3894);
+            _sldRingOpacity.Location = new Point(9, 179);
             _sldRingOpacity.Maximum = 100;
             _sldRingOpacity.Minimum = 1;
             _sldRingOpacity.Name = "_sldRingOpacity";
-            _sldRingOpacity.Size = new Size(194, 28);
+            _sldRingOpacity.Size = new Size(194, 25);
             _sldRingOpacity.TabIndex = 126;
             _sldRingOpacity.TickFrequency = 10;
             _sldRingOpacity.Value = 100;
@@ -2246,11 +2365,11 @@ namespace HS175D.Forms
             // _sldKnobOpacity
             // 
             _sldKnobOpacity.AutoSize = false;
-            _sldKnobOpacity.Location = new Point(9, 3951);
+            _sldKnobOpacity.Location = new Point(9, 236);
             _sldKnobOpacity.Maximum = 100;
             _sldKnobOpacity.Minimum = 1;
             _sldKnobOpacity.Name = "_sldKnobOpacity";
-            _sldKnobOpacity.Size = new Size(194, 28);
+            _sldKnobOpacity.Size = new Size(194, 25);
             _sldKnobOpacity.TabIndex = 128;
             _sldKnobOpacity.TickFrequency = 10;
             _sldKnobOpacity.Value = 100;
@@ -2258,10 +2377,10 @@ namespace HS175D.Forms
             // _sldRingHue
             // 
             _sldRingHue.AutoSize = false;
-            _sldRingHue.Location = new Point(9, 4007);
+            _sldRingHue.Location = new Point(9, 292);
             _sldRingHue.Maximum = 360;
             _sldRingHue.Name = "_sldRingHue";
-            _sldRingHue.Size = new Size(194, 28);
+            _sldRingHue.Size = new Size(194, 25);
             _sldRingHue.TabIndex = 130;
             _sldRingHue.TickFrequency = 30;
             _sldRingHue.Value = 210;
@@ -2269,10 +2388,10 @@ namespace HS175D.Forms
             // _sldKnobHue
             // 
             _sldKnobHue.AutoSize = false;
-            _sldKnobHue.Location = new Point(9, 4064);
+            _sldKnobHue.Location = new Point(9, 349);
             _sldKnobHue.Maximum = 360;
             _sldKnobHue.Name = "_sldKnobHue";
-            _sldKnobHue.Size = new Size(194, 28);
+            _sldKnobHue.Size = new Size(194, 25);
             _sldKnobHue.TabIndex = 132;
             _sldKnobHue.TickFrequency = 30;
             _sldKnobHue.Value = 195;
@@ -2280,22 +2399,22 @@ namespace HS175D.Forms
             // _sldPitchTrim
             // 
             _sldPitchTrim.AutoSize = false;
-            _sldPitchTrim.Location = new Point(9, 708);
+            _sldPitchTrim.Location = new Point(9, 107);
             _sldPitchTrim.Maximum = 25;
             _sldPitchTrim.Minimum = -25;
             _sldPitchTrim.Name = "_sldPitchTrim";
-            _sldPitchTrim.Size = new Size(194, 28);
+            _sldPitchTrim.Size = new Size(194, 25);
             _sldPitchTrim.TabIndex = 20;
             _sldPitchTrim.TickFrequency = 5;
             // 
             // _sldRollTrim
             // 
             _sldRollTrim.AutoSize = false;
-            _sldRollTrim.Location = new Point(9, 673);
+            _sldRollTrim.Location = new Point(9, 72);
             _sldRollTrim.Maximum = 25;
             _sldRollTrim.Minimum = -25;
             _sldRollTrim.Name = "_sldRollTrim";
-            _sldRollTrim.Size = new Size(194, 28);
+            _sldRollTrim.Size = new Size(194, 25);
             _sldRollTrim.TabIndex = 19;
             _sldRollTrim.TickFrequency = 5;
             // 
@@ -2304,19 +2423,19 @@ namespace HS175D.Forms
             _lblTrim.AutoSize = true;
             _lblTrim.BackColor = Color.Transparent;
             _lblTrim.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblTrim.Location = new Point(9, 646);
+            _lblTrim.Location = new Point(9, 45);
             _lblTrim.Name = "_lblTrim";
-            _lblTrim.Size = new Size(33, 17);
+            _lblTrim.Size = new Size(32, 15);
             _lblTrim.TabIndex = 18;
             _lblTrim.Text = "Trim";
             // 
             // _sldTiltAggression
             // 
             _sldTiltAggression.AutoSize = false;
-            _sldTiltAggression.Location = new Point(9, 2657);
+            _sldTiltAggression.Location = new Point(9, 66);
             _sldTiltAggression.Maximum = 100;
             _sldTiltAggression.Name = "_sldTiltAggression";
-            _sldTiltAggression.Size = new Size(194, 28);
+            _sldTiltAggression.Size = new Size(194, 25);
             _sldTiltAggression.TabIndex = 83;
             _sldTiltAggression.TickFrequency = 25;
             _sldTiltAggression.Value = 20;
@@ -2324,10 +2443,10 @@ namespace HS175D.Forms
             // _sldYawAggression
             // 
             _sldYawAggression.AutoSize = false;
-            _sldYawAggression.Location = new Point(9, 2770);
+            _sldYawAggression.Location = new Point(9, 179);
             _sldYawAggression.Maximum = 100;
             _sldYawAggression.Name = "_sldYawAggression";
-            _sldYawAggression.Size = new Size(194, 28);
+            _sldYawAggression.Size = new Size(194, 25);
             _sldYawAggression.TabIndex = 87;
             _sldYawAggression.TickFrequency = 25;
             _sldYawAggression.Value = 100;
@@ -2335,10 +2454,10 @@ namespace HS175D.Forms
             // _sldDecelAggression
             // 
             _sldDecelAggression.AutoSize = false;
-            _sldDecelAggression.Location = new Point(9, 2713);
+            _sldDecelAggression.Location = new Point(9, 122);
             _sldDecelAggression.Maximum = 100;
             _sldDecelAggression.Name = "_sldDecelAggression";
-            _sldDecelAggression.Size = new Size(194, 28);
+            _sldDecelAggression.Size = new Size(194, 25);
             _sldDecelAggression.TabIndex = 85;
             _sldDecelAggression.TickFrequency = 25;
             _sldDecelAggression.Value = 100;
@@ -2346,20 +2465,20 @@ namespace HS175D.Forms
             // _sldWindSpeed
             // 
             _sldWindSpeed.AutoSize = false;
-            _sldWindSpeed.Location = new Point(9, 3393);
+            _sldWindSpeed.Location = new Point(9, 802);
             _sldWindSpeed.Maximum = 500;
             _sldWindSpeed.Name = "_sldWindSpeed";
-            _sldWindSpeed.Size = new Size(194, 28);
+            _sldWindSpeed.Size = new Size(194, 25);
             _sldWindSpeed.TabIndex = 109;
             _sldWindSpeed.TickFrequency = 50;
             // 
             // _sldWindDir
             // 
             _sldWindDir.AutoSize = false;
-            _sldWindDir.Location = new Point(9, 3450);
+            _sldWindDir.Location = new Point(9, 859);
             _sldWindDir.Maximum = 359;
             _sldWindDir.Name = "_sldWindDir";
-            _sldWindDir.Size = new Size(194, 28);
+            _sldWindDir.Size = new Size(194, 25);
             _sldWindDir.TabIndex = 111;
             _sldWindDir.TickFrequency = 45;
             _sldWindDir.Value = 270;
@@ -2369,9 +2488,9 @@ namespace HS175D.Forms
             _chkWindGusts.AutoSize = true;
             _chkWindGusts.BackColor = Color.Transparent;
             _chkWindGusts.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkWindGusts.Location = new Point(9, 3656);
+            _chkWindGusts.Location = new Point(9, 1065);
             _chkWindGusts.Name = "_chkWindGusts";
-            _chkWindGusts.Size = new Size(71, 21);
+            _chkWindGusts.Size = new Size(69, 19);
             _chkWindGusts.TabIndex = 118;
             _chkWindGusts.Text = "Gusting";
             _chkWindGusts.UseVisualStyleBackColor = false;
@@ -2379,10 +2498,10 @@ namespace HS175D.Forms
             // _sldGustTo
             // 
             _sldGustTo.AutoSize = false;
-            _sldGustTo.Location = new Point(9, 3507);
+            _sldGustTo.Location = new Point(9, 916);
             _sldGustTo.Maximum = 500;
             _sldGustTo.Name = "_sldGustTo";
-            _sldGustTo.Size = new Size(194, 28);
+            _sldGustTo.Size = new Size(194, 25);
             _sldGustTo.TabIndex = 113;
             _sldGustTo.TickFrequency = 50;
             _sldGustTo.Value = 60;
@@ -2390,11 +2509,11 @@ namespace HS175D.Forms
             // _sldGustPeriod
             // 
             _sldGustPeriod.AutoSize = false;
-            _sldGustPeriod.Location = new Point(9, 3563);
+            _sldGustPeriod.Location = new Point(9, 972);
             _sldGustPeriod.Maximum = 120;
             _sldGustPeriod.Minimum = 2;
             _sldGustPeriod.Name = "_sldGustPeriod";
-            _sldGustPeriod.Size = new Size(194, 28);
+            _sldGustPeriod.Size = new Size(194, 25);
             _sldGustPeriod.TabIndex = 115;
             _sldGustPeriod.TickFrequency = 10;
             _sldGustPeriod.Value = 12;
@@ -2402,21 +2521,21 @@ namespace HS175D.Forms
             // _sldWindWander
             // 
             _sldWindWander.AutoSize = false;
-            _sldWindWander.Location = new Point(9, 3620);
+            _sldWindWander.Location = new Point(9, 1029);
             _sldWindWander.Maximum = 180;
             _sldWindWander.Name = "_sldWindWander";
-            _sldWindWander.Size = new Size(194, 28);
+            _sldWindWander.Size = new Size(194, 25);
             _sldWindWander.TabIndex = 117;
             _sldWindWander.TickFrequency = 30;
             // 
             // _sldMaxSpeed
             // 
             _sldMaxSpeed.AutoSize = false;
-            _sldMaxSpeed.Location = new Point(9, 2883);
+            _sldMaxSpeed.Location = new Point(9, 292);
             _sldMaxSpeed.Maximum = 300;
             _sldMaxSpeed.Minimum = 1;
             _sldMaxSpeed.Name = "_sldMaxSpeed";
-            _sldMaxSpeed.Size = new Size(194, 28);
+            _sldMaxSpeed.Size = new Size(194, 25);
             _sldMaxSpeed.TabIndex = 91;
             _sldMaxSpeed.TickFrequency = 25;
             _sldMaxSpeed.Value = 75;
@@ -2424,11 +2543,11 @@ namespace HS175D.Forms
             // _sldMaxClimb
             // 
             _sldMaxClimb.AutoSize = false;
-            _sldMaxClimb.Location = new Point(9, 2940);
+            _sldMaxClimb.Location = new Point(9, 349);
             _sldMaxClimb.Maximum = 150;
             _sldMaxClimb.Minimum = 1;
             _sldMaxClimb.Name = "_sldMaxClimb";
-            _sldMaxClimb.Size = new Size(194, 28);
+            _sldMaxClimb.Size = new Size(194, 25);
             _sldMaxClimb.TabIndex = 93;
             _sldMaxClimb.TickFrequency = 25;
             _sldMaxClimb.Value = 50;
@@ -2436,11 +2555,11 @@ namespace HS175D.Forms
             // _sldOrbitRadius
             // 
             _sldOrbitRadius.AutoSize = false;
-            _sldOrbitRadius.Location = new Point(9, 3053);
+            _sldOrbitRadius.Location = new Point(9, 462);
             _sldOrbitRadius.Maximum = 40;
             _sldOrbitRadius.Minimum = 3;
             _sldOrbitRadius.Name = "_sldOrbitRadius";
-            _sldOrbitRadius.Size = new Size(194, 28);
+            _sldOrbitRadius.Size = new Size(194, 25);
             _sldOrbitRadius.TabIndex = 97;
             _sldOrbitRadius.TickFrequency = 5;
             _sldOrbitRadius.Value = 8;
@@ -2448,11 +2567,11 @@ namespace HS175D.Forms
             // _sldOrbitHeight
             // 
             _sldOrbitHeight.AutoSize = false;
-            _sldOrbitHeight.Location = new Point(9, 3110);
+            _sldOrbitHeight.Location = new Point(9, 519);
             _sldOrbitHeight.Maximum = 50;
             _sldOrbitHeight.Minimum = 2;
             _sldOrbitHeight.Name = "_sldOrbitHeight";
-            _sldOrbitHeight.Size = new Size(194, 28);
+            _sldOrbitHeight.Size = new Size(194, 25);
             _sldOrbitHeight.TabIndex = 99;
             _sldOrbitHeight.TickFrequency = 5;
             _sldOrbitHeight.Value = 6;
@@ -2460,11 +2579,11 @@ namespace HS175D.Forms
             // _sldOrbitSpeed
             // 
             _sldOrbitSpeed.AutoSize = false;
-            _sldOrbitSpeed.Location = new Point(9, 3167);
+            _sldOrbitSpeed.Location = new Point(9, 576);
             _sldOrbitSpeed.Maximum = 80;
             _sldOrbitSpeed.Minimum = 5;
             _sldOrbitSpeed.Name = "_sldOrbitSpeed";
-            _sldOrbitSpeed.Size = new Size(194, 28);
+            _sldOrbitSpeed.Size = new Size(194, 25);
             _sldOrbitSpeed.TabIndex = 101;
             _sldOrbitSpeed.TickFrequency = 5;
             _sldOrbitSpeed.Value = 25;
@@ -2472,11 +2591,11 @@ namespace HS175D.Forms
             // _sldLineDistance
             // 
             _sldLineDistance.AutoSize = false;
-            _sldLineDistance.Location = new Point(9, 3223);
+            _sldLineDistance.Location = new Point(9, 632);
             _sldLineDistance.Maximum = 200;
             _sldLineDistance.Minimum = 2;
             _sldLineDistance.Name = "_sldLineDistance";
-            _sldLineDistance.Size = new Size(194, 28);
+            _sldLineDistance.Size = new Size(194, 25);
             _sldLineDistance.TabIndex = 103;
             _sldLineDistance.TickFrequency = 20;
             _sldLineDistance.Value = 20;
@@ -2484,21 +2603,21 @@ namespace HS175D.Forms
             // _sldLineHeading
             // 
             _sldLineHeading.AutoSize = false;
-            _sldLineHeading.Location = new Point(9, 3280);
+            _sldLineHeading.Location = new Point(9, 689);
             _sldLineHeading.Maximum = 359;
             _sldLineHeading.Name = "_sldLineHeading";
-            _sldLineHeading.Size = new Size(194, 28);
+            _sldLineHeading.Size = new Size(194, 25);
             _sldLineHeading.TabIndex = 105;
             _sldLineHeading.TickFrequency = 45;
             // 
             // _sldLineSpeed
             // 
             _sldLineSpeed.AutoSize = false;
-            _sldLineSpeed.Location = new Point(9, 3337);
+            _sldLineSpeed.Location = new Point(9, 746);
             _sldLineSpeed.Maximum = 80;
             _sldLineSpeed.Minimum = 5;
             _sldLineSpeed.Name = "_sldLineSpeed";
-            _sldLineSpeed.Size = new Size(194, 28);
+            _sldLineSpeed.Size = new Size(194, 25);
             _sldLineSpeed.TabIndex = 107;
             _sldLineSpeed.TickFrequency = 5;
             _sldLineSpeed.Value = 25;
@@ -2506,11 +2625,11 @@ namespace HS175D.Forms
             // _sldMaxYawRate
             // 
             _sldMaxYawRate.AutoSize = false;
-            _sldMaxYawRate.Location = new Point(9, 2997);
+            _sldMaxYawRate.Location = new Point(9, 406);
             _sldMaxYawRate.Maximum = 500;
             _sldMaxYawRate.Minimum = 10;
             _sldMaxYawRate.Name = "_sldMaxYawRate";
-            _sldMaxYawRate.Size = new Size(194, 28);
+            _sldMaxYawRate.Size = new Size(194, 25);
             _sldMaxYawRate.TabIndex = 95;
             _sldMaxYawRate.TickFrequency = 50;
             _sldMaxYawRate.Value = 225;
@@ -2518,10 +2637,10 @@ namespace HS175D.Forms
             // _sldStickExpo
             // 
             _sldStickExpo.AutoSize = false;
-            _sldStickExpo.Location = new Point(9, 2827);
+            _sldStickExpo.Location = new Point(9, 236);
             _sldStickExpo.Maximum = 100;
             _sldStickExpo.Name = "_sldStickExpo";
-            _sldStickExpo.Size = new Size(194, 28);
+            _sldStickExpo.Size = new Size(194, 25);
             _sldStickExpo.TabIndex = 89;
             _sldStickExpo.TickFrequency = 25;
             _sldStickExpo.Value = 60;
@@ -2529,22 +2648,22 @@ namespace HS175D.Forms
             // _sldCameraTilt
             // 
             _sldCameraTilt.AutoSize = false;
-            _sldCameraTilt.Location = new Point(9, 481);
+            _sldCameraTilt.Location = new Point(9, 131);
             _sldCameraTilt.Maximum = 0;
             _sldCameraTilt.Minimum = -90;
             _sldCameraTilt.Name = "_sldCameraTilt";
-            _sldCameraTilt.Size = new Size(194, 28);
+            _sldCameraTilt.Size = new Size(194, 25);
             _sldCameraTilt.TabIndex = 13;
             _sldCameraTilt.TickFrequency = 15;
             // 
             // _sldCameraZoom
             // 
             _sldCameraZoom.AutoSize = false;
-            _sldCameraZoom.Location = new Point(9, 537);
+            _sldCameraZoom.Location = new Point(9, 185);
             _sldCameraZoom.Maximum = 120;
             _sldCameraZoom.Minimum = 20;
             _sldCameraZoom.Name = "_sldCameraZoom";
-            _sldCameraZoom.Size = new Size(194, 28);
+            _sldCameraZoom.Size = new Size(194, 25);
             _sldCameraZoom.TabIndex = 15;
             _sldCameraZoom.TickFrequency = 20;
             _sldCameraZoom.Value = 120;
@@ -2557,7 +2676,7 @@ namespace HS175D.Forms
             _btnBottomCam.FlatStyle = FlatStyle.Flat;
             _btnBottomCam.Font = new Font("Segoe UI", 9F);
             _btnBottomCam.ForeColor = Color.FromArgb(201, 209, 217);
-            _btnBottomCam.Location = new Point(9, 424);
+            _btnBottomCam.Location = new Point(9, 45);
             _btnBottomCam.Name = "_btnBottomCam";
             _btnBottomCam.Size = new Size(194, 29);
             _btnBottomCam.TabIndex = 11;
@@ -2571,9 +2690,9 @@ namespace HS175D.Forms
             _chkHideMessages.Checked = true;
             _chkHideMessages.CheckState = CheckState.Checked;
             _chkHideMessages.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkHideMessages.Location = new Point(9, 4670);
+            _chkHideMessages.Location = new Point(9, 44);
             _chkHideMessages.Name = "_chkHideMessages";
-            _chkHideMessages.Size = new Size(219, 21);
+            _chkHideMessages.Size = new Size(207, 19);
             _chkHideMessages.TabIndex = 152;
             _chkHideMessages.Text = "Hide AirSim on-screen messages";
             _chkHideMessages.UseVisualStyleBackColor = false;
@@ -2585,23 +2704,67 @@ namespace HS175D.Forms
             _chkShowTelemetry.Checked = true;
             _chkShowTelemetry.CheckState = CheckState.Checked;
             _chkShowTelemetry.ForeColor = Color.FromArgb(201, 209, 217);
-            _chkShowTelemetry.Location = new Point(9, 4700);
+            _chkShowTelemetry.Location = new Point(9, 74);
             _chkShowTelemetry.Name = "_chkShowTelemetry";
-            _chkShowTelemetry.Size = new Size(162, 21);
+            _chkShowTelemetry.Size = new Size(160, 19);
             _chkShowTelemetry.TabIndex = 153;
             _chkShowTelemetry.Text = "Show telemetry overlay";
             _chkShowTelemetry.UseVisualStyleBackColor = false;
-            // 
+            //
+            // _lblTelemetryColor
+            //
+            _lblTelemetryColor.AutoSize = true;
+            _lblTelemetryColor.BackColor = Color.Transparent;
+            _lblTelemetryColor.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblTelemetryColor.Location = new Point(9, 106);
+            _lblTelemetryColor.Name = "_lblTelemetryColor";
+            _lblTelemetryColor.Size = new Size(90, 15);
+            _lblTelemetryColor.TabIndex = 155;
+            _lblTelemetryColor.Text = "Telemetry color";
+            //
+            // _btnTelemetryColor
+            //
+            _btnTelemetryColor.BackColor = Color.Blue;
+            _btnTelemetryColor.FlatAppearance.BorderColor = Color.FromArgb(120, 120, 120);
+            _btnTelemetryColor.FlatStyle = FlatStyle.Flat;
+            _btnTelemetryColor.Location = new Point(140, 101);
+            _btnTelemetryColor.Name = "_btnTelemetryColor";
+            _btnTelemetryColor.Size = new Size(24, 24);
+            _btnTelemetryColor.TabIndex = 156;
+            _btnTelemetryColor.Text = "";
+            _btnTelemetryColor.UseVisualStyleBackColor = false;
+            //
+            // _lblTelemetryFontSize
+            //
+            _lblTelemetryFontSize.AutoSize = true;
+            _lblTelemetryFontSize.BackColor = Color.Transparent;
+            _lblTelemetryFontSize.ForeColor = Color.FromArgb(201, 209, 217);
+            _lblTelemetryFontSize.Location = new Point(9, 138);
+            _lblTelemetryFontSize.Name = "_lblTelemetryFontSize";
+            _lblTelemetryFontSize.Size = new Size(112, 15);
+            _lblTelemetryFontSize.TabIndex = 157;
+            _lblTelemetryFontSize.Text = "Telemetry font size";
+            //
+            // _numTelemetryFontSize
+            //
+            _numTelemetryFontSize.Location = new Point(140, 135);
+            _numTelemetryFontSize.Minimum = new decimal(new int[] { 6, 0, 0, 0 });
+            _numTelemetryFontSize.Maximum = new decimal(new int[] { 48, 0, 0, 0 });
+            _numTelemetryFontSize.Name = "_numTelemetryFontSize";
+            _numTelemetryFontSize.Size = new Size(50, 25);
+            _numTelemetryFontSize.TabIndex = 158;
+            _numTelemetryFontSize.Value = new decimal(new int[] { 9, 0, 0, 0 });
+            //
             // _cmbResolution
-            // 
+            //
             _cmbResolution.BackColor = Color.FromArgb(55, 62, 71);
             _cmbResolution.DropDownStyle = ComboBoxStyle.DropDownList;
             _cmbResolution.FlatStyle = FlatStyle.Flat;
             _cmbResolution.ForeColor = Color.FromArgb(201, 209, 217);
             _cmbResolution.Items.AddRange(new object[] { "640x360 (fastest)", "854x480 (default)", "1280x720 (sharpest)" });
-            _cmbResolution.Location = new Point(9, 4282);
+            _cmbResolution.Location = new Point(9, 66);
             _cmbResolution.Name = "_cmbResolution";
-            _cmbResolution.Size = new Size(194, 25);
+            _cmbResolution.Size = new Size(194, 23);
             _cmbResolution.TabIndex = 139;
             // 
             // _lblResolution
@@ -2609,9 +2772,9 @@ namespace HS175D.Forms
             _lblResolution.AutoSize = true;
             _lblResolution.BackColor = Color.Transparent;
             _lblResolution.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblResolution.Location = new Point(9, 4261);
+            _lblResolution.Location = new Point(9, 45);
             _lblResolution.Name = "_lblResolution";
-            _lblResolution.Size = new Size(146, 17);
+            _lblResolution.Size = new Size(142, 15);
             _lblResolution.TabIndex = 138;
             _lblResolution.Text = "Resolution (next launch)";
             // 
@@ -2622,9 +2785,9 @@ namespace HS175D.Forms
             _cmbPriority.FlatStyle = FlatStyle.Flat;
             _cmbPriority.ForeColor = Color.FromArgb(201, 209, 217);
             _cmbPriority.Items.AddRange(new object[] { "Normal", "Below Normal", "High" });
-            _cmbPriority.Location = new Point(9, 4337);
+            _cmbPriority.Location = new Point(9, 121);
             _cmbPriority.Name = "_cmbPriority";
-            _cmbPriority.Size = new Size(194, 25);
+            _cmbPriority.Size = new Size(194, 23);
             _cmbPriority.TabIndex = 141;
             // 
             // _lblPriority
@@ -2632,9 +2795,9 @@ namespace HS175D.Forms
             _lblPriority.AutoSize = true;
             _lblPriority.BackColor = Color.Transparent;
             _lblPriority.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblPriority.Location = new Point(9, 4317);
+            _lblPriority.Location = new Point(9, 101);
             _lblPriority.Name = "_lblPriority";
-            _lblPriority.Size = new Size(141, 17);
+            _lblPriority.Size = new Size(133, 15);
             _lblPriority.TabIndex = 140;
             _lblPriority.Text = "AirSim process priority";
             // 
@@ -2645,9 +2808,9 @@ namespace HS175D.Forms
             _cmbCaptureMethod.FlatStyle = FlatStyle.Flat;
             _cmbCaptureMethod.ForeColor = Color.FromArgb(201, 209, 217);
             _cmbCaptureMethod.Items.AddRange(new object[] { "Window capture (best quality)", "RPC - PNG", "RPC - Raw (uncompressed)" });
-            _cmbCaptureMethod.Location = new Point(9, 4393);
+            _cmbCaptureMethod.Location = new Point(9, 177);
             _cmbCaptureMethod.Name = "_cmbCaptureMethod";
-            _cmbCaptureMethod.Size = new Size(194, 25);
+            _cmbCaptureMethod.Size = new Size(194, 23);
             _cmbCaptureMethod.TabIndex = 143;
             // 
             // _lblCaptureMethod
@@ -2655,20 +2818,20 @@ namespace HS175D.Forms
             _lblCaptureMethod.AutoSize = true;
             _lblCaptureMethod.BackColor = Color.Transparent;
             _lblCaptureMethod.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblCaptureMethod.Location = new Point(9, 4372);
+            _lblCaptureMethod.Location = new Point(9, 156);
             _lblCaptureMethod.Name = "_lblCaptureMethod";
-            _lblCaptureMethod.Size = new Size(103, 17);
+            _lblCaptureMethod.Size = new Size(98, 15);
             _lblCaptureMethod.TabIndex = 142;
             _lblCaptureMethod.Text = "Capture method";
             // 
             // _sldVideoSize
             // 
             _sldVideoSize.AutoSize = false;
-            _sldVideoSize.Location = new Point(9, 4448);
+            _sldVideoSize.Location = new Point(9, 232);
             _sldVideoSize.Maximum = 100;
             _sldVideoSize.Minimum = 30;
             _sldVideoSize.Name = "_sldVideoSize";
-            _sldVideoSize.Size = new Size(194, 28);
+            _sldVideoSize.Size = new Size(194, 25);
             _sldVideoSize.TabIndex = 145;
             _sldVideoSize.TickFrequency = 10;
             _sldVideoSize.Value = 100;
@@ -2676,10 +2839,10 @@ namespace HS175D.Forms
             // _sldPollDelay
             // 
             _sldPollDelay.AutoSize = false;
-            _sldPollDelay.Location = new Point(9, 4505);
+            _sldPollDelay.Location = new Point(9, 289);
             _sldPollDelay.Maximum = 100;
             _sldPollDelay.Name = "_sldPollDelay";
-            _sldPollDelay.Size = new Size(194, 28);
+            _sldPollDelay.Size = new Size(194, 25);
             _sldPollDelay.TabIndex = 147;
             _sldPollDelay.TickFrequency = 10;
             _sldPollDelay.Value = 10;
@@ -2687,10 +2850,10 @@ namespace HS175D.Forms
             // _sldRenderQuality
             // 
             _sldRenderQuality.AutoSize = false;
-            _sldRenderQuality.Location = new Point(9, 4562);
+            _sldRenderQuality.Location = new Point(9, 346);
             _sldRenderQuality.Maximum = 3;
             _sldRenderQuality.Name = "_sldRenderQuality";
-            _sldRenderQuality.Size = new Size(194, 28);
+            _sldRenderQuality.Size = new Size(194, 25);
             _sldRenderQuality.TabIndex = 149;
             // 
             // _tip
@@ -2733,249 +2896,110 @@ namespace HS175D.Forms
             // 
             // 
             // 
-            _settingsScroll.Content.Controls.Add(_lblSec1);
-            _settingsScroll.Content.Controls.Add(_lblAirSimPath);
-            _settingsScroll.Content.Controls.Add(_airSimPath);
-            _settingsScroll.Content.Controls.Add(_btnLaunchAirSim);
-            _settingsScroll.Content.Controls.Add(_airSimStatus);
-            _settingsScroll.Content.Controls.Add(_lblHost);
-            _settingsScroll.Content.Controls.Add(_host);
-            _settingsScroll.Content.Controls.Add(_lblPort);
-            _settingsScroll.Content.Controls.Add(_port);
-            _settingsScroll.Content.Controls.Add(_btnConnect);
-            _settingsScroll.Content.Controls.Add(_lblSec2);
-            _settingsScroll.Content.Controls.Add(_btnBottomCam);
-            _settingsScroll.Content.Controls.Add(_lblSegModel);
-            _settingsScroll.Content.Controls.Add(_lblCameraTilt);
-            _settingsScroll.Content.Controls.Add(_sldCameraTilt);
-            _settingsScroll.Content.Controls.Add(_cboSegModel);
-            _settingsScroll.Content.Controls.Add(_lblCameraZoom);
-            _settingsScroll.Content.Controls.Add(_sldCameraZoom);
-            _settingsScroll.Content.Controls.Add(_btnResetCamera);
-            _settingsScroll.Content.Controls.Add(_lblSec3);
-            _settingsScroll.Content.Controls.Add(_lblTrim);
-            _settingsScroll.Content.Controls.Add(_sldRollTrim);
-            _settingsScroll.Content.Controls.Add(_sldPitchTrim);
-            _settingsScroll.Content.Controls.Add(_lblSec4);
-            _settingsScroll.Content.Controls.Add(_chkUnifyAnimals);
-            _settingsScroll.Content.Controls.Add(_chkAnimalsOnly);
-            _settingsScroll.Content.Controls.Add(_lblMinDetectConf);
-            _settingsScroll.Content.Controls.Add(_sldMinDetectConf);
-            _settingsScroll.Content.Controls.Add(_lblSec5);
-            _settingsScroll.Content.Controls.Add(_lblCarveRadius);
-            _settingsScroll.Content.Controls.Add(_sldCarveRadius);
-            _settingsScroll.Content.Controls.Add(_lblCarveHeight);
-            _settingsScroll.Content.Controls.Add(_sldCarveHeight);
-            _settingsScroll.Content.Controls.Add(_lblCarveVoxel);
-            _settingsScroll.Content.Controls.Add(_sldCarveVoxel);
-            _settingsScroll.Content.Controls.Add(_lblSec6);
-            _settingsScroll.Content.Controls.Add(_lblLineMergeRadius);
-            _settingsScroll.Content.Controls.Add(_sldLineMergeRadius);
-            _settingsScroll.Content.Controls.Add(_lblLineMinLength);
-            _settingsScroll.Content.Controls.Add(_sldLineMinLength);
-            _settingsScroll.Content.Controls.Add(_lblLineCollinearTol);
-            _settingsScroll.Content.Controls.Add(_sldLineCollinearTol);
-            _settingsScroll.Content.Controls.Add(_lblLineParallelAngleTol);
-            _settingsScroll.Content.Controls.Add(_sldLineParallelAngleTol);
-            _settingsScroll.Content.Controls.Add(_lblLineParallelOffsetTol);
-            _settingsScroll.Content.Controls.Add(_sldLineParallelOffsetTol);
-            _settingsScroll.Content.Controls.Add(_lblLineParallelMaxGap);
-            _settingsScroll.Content.Controls.Add(_sldLineParallelMaxGap);
-            _settingsScroll.Content.Controls.Add(_lblLineMaxLiftLen);
-            _settingsScroll.Content.Controls.Add(_sldLineMaxLiftLenM);
-            _settingsScroll.Content.Controls.Add(_lblLineMinLiftLen);
-            _settingsScroll.Content.Controls.Add(_sldLineMinLiftLenM);
-            _settingsScroll.Content.Controls.Add(_lblLineVerticalTol);
-            _settingsScroll.Content.Controls.Add(_sldLineVerticalTol);
-            _settingsScroll.Content.Controls.Add(_lblLineMaxWallHeight);
-            _settingsScroll.Content.Controls.Add(_sldLineMaxWallHeightM);
-            _settingsScroll.Content.Controls.Add(_lblLineCaptureMinTime);
-            _settingsScroll.Content.Controls.Add(_sldLineCaptureMinTimeMs);
-            _settingsScroll.Content.Controls.Add(_lblLineCaptureMinDist);
-            _settingsScroll.Content.Controls.Add(_sldLineCaptureMinDistCm);
-            _settingsScroll.Content.Controls.Add(_lblLineCaptureMinRot);
-            _settingsScroll.Content.Controls.Add(_sldLineCaptureMinRotDeg);
-            _settingsScroll.Content.Controls.Add(_btnLinesSweep);
-            _settingsScroll.Content.Controls.Add(_chkSweepMergeRadius);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsMergeRadius);
-            _settingsScroll.Content.Controls.Add(_chkSweepMinLength);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsMinLength);
-            _settingsScroll.Content.Controls.Add(_chkSweepCollinearTol);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsCollinearTol);
-            _settingsScroll.Content.Controls.Add(_chkSweepParallelAngleTol);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsParallelAngleTol);
-            _settingsScroll.Content.Controls.Add(_chkSweepParallelOffsetTol);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsParallelOffsetTol);
-            _settingsScroll.Content.Controls.Add(_chkSweepParallelMaxGap);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsParallelMaxGap);
-            _settingsScroll.Content.Controls.Add(_chkSweepMaxLiftLen);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsMaxLiftLen);
-            _settingsScroll.Content.Controls.Add(_chkSweepMinLiftLen);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsMinLiftLen);
-            _settingsScroll.Content.Controls.Add(_chkSweepVerticalTol);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsVerticalTol);
-            _settingsScroll.Content.Controls.Add(_chkSweepMaxWallHeight);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsMaxWallHeight);
-            _settingsScroll.Content.Controls.Add(_chkSweepDetectScale);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsDetectScale);
-            _settingsScroll.Content.Controls.Add(_chkSweepDetectAngle);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsDetectAngle);
-            _settingsScroll.Content.Controls.Add(_chkSweepDetectDensity);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsDetectDensity);
-            _settingsScroll.Content.Controls.Add(_chkSweepDetectMinLen);
-            _settingsScroll.Content.Controls.Add(_numSweepStepsDetectMinLen);
-            _settingsScroll.Content.Controls.Add(_lblSecLsd);
-            _settingsScroll.Content.Controls.Add(_lblLineDetectScale);
-            _settingsScroll.Content.Controls.Add(_sldLineDetectScale);
-            _settingsScroll.Content.Controls.Add(_lblLineDetectAngle);
-            _settingsScroll.Content.Controls.Add(_sldLineDetectAngle);
-            _settingsScroll.Content.Controls.Add(_lblLineDetectDensity);
-            _settingsScroll.Content.Controls.Add(_sldLineDetectDensity);
-            _settingsScroll.Content.Controls.Add(_lblLineDetectMinLen);
-            _settingsScroll.Content.Controls.Add(_sldLineDetectMinLen);
-            _settingsScroll.Content.Controls.Add(_lblSecSweep);
-            _settingsScroll.Content.Controls.Add(_lblSweepDelay);
-            _settingsScroll.Content.Controls.Add(_numSweepDelayMs);
-            _settingsScroll.Content.Controls.Add(_lblSweepDelayUnit);
-            _settingsScroll.Content.Controls.Add(_btnLiveSweep);
-            _settingsScroll.Content.Controls.Add(_btnLiveSweepPrev);
-            _settingsScroll.Content.Controls.Add(_btnLiveSweepNext);
-            _settingsScroll.Content.Controls.Add(_lblLiveSweepStatus);
-            _settingsScroll.Content.Controls.Add(_lblSec7);
-            _settingsScroll.Content.Controls.Add(_btnRecordFlight);
-            _settingsScroll.Content.Controls.Add(_btnPlayFlight);
-            _settingsScroll.Content.Controls.Add(_btnSaveFlight);
-            _settingsScroll.Content.Controls.Add(_btnLoadFlight);
-            _settingsScroll.Content.Controls.Add(_lblFlightRecStatus);
-            _settingsScroll.Content.Controls.Add(_lblSec8);
-            _settingsScroll.Content.Controls.Add(_lblWorldGridSpacing);
-            _settingsScroll.Content.Controls.Add(_sldWorldGridSpacingM);
-            _settingsScroll.Content.Controls.Add(_lblWorldGridRadius);
-            _settingsScroll.Content.Controls.Add(_sldWorldGridRadiusM);
-            _settingsScroll.Content.Controls.Add(_lblSec9);
-            _settingsScroll.Content.Controls.Add(_btnPhoto);
-            _settingsScroll.Content.Controls.Add(_btnRecord);
-            _settingsScroll.Content.Controls.Add(_chkBurnBoxes);
-            _settingsScroll.Content.Controls.Add(_chkMp4);
-            _settingsScroll.Content.Controls.Add(_lblCapture);
-            _settingsScroll.Content.Controls.Add(_lblSec10);
-            _settingsScroll.Content.Controls.Add(_btnToggleControls);
-            _settingsScroll.Content.Controls.Add(_chkShowMiniMap);
-            _settingsScroll.Content.Controls.Add(_lblSec11);
-            _settingsScroll.Content.Controls.Add(_lblTiltAggression);
-            _settingsScroll.Content.Controls.Add(_sldTiltAggression);
-            _settingsScroll.Content.Controls.Add(_lblDecelAggression);
-            _settingsScroll.Content.Controls.Add(_sldDecelAggression);
-            _settingsScroll.Content.Controls.Add(_lblYawAggression);
-            _settingsScroll.Content.Controls.Add(_sldYawAggression);
-            _settingsScroll.Content.Controls.Add(_lblStickExpo);
-            _settingsScroll.Content.Controls.Add(_sldStickExpo);
-            _settingsScroll.Content.Controls.Add(_lblMaxSpeed);
-            _settingsScroll.Content.Controls.Add(_sldMaxSpeed);
-            _settingsScroll.Content.Controls.Add(_lblMaxClimb);
-            _settingsScroll.Content.Controls.Add(_sldMaxClimb);
-            _settingsScroll.Content.Controls.Add(_lblMaxYawRate);
-            _settingsScroll.Content.Controls.Add(_sldMaxYawRate);
-            _settingsScroll.Content.Controls.Add(_lblOrbitRadius);
-            _settingsScroll.Content.Controls.Add(_sldOrbitRadius);
-            _settingsScroll.Content.Controls.Add(_lblOrbitHeight);
-            _settingsScroll.Content.Controls.Add(_sldOrbitHeight);
-            _settingsScroll.Content.Controls.Add(_lblOrbitSpeed);
-            _settingsScroll.Content.Controls.Add(_sldOrbitSpeed);
-            _settingsScroll.Content.Controls.Add(_lblLineDistance);
-            _settingsScroll.Content.Controls.Add(_sldLineDistance);
-            _settingsScroll.Content.Controls.Add(_lblLineHeading);
-            _settingsScroll.Content.Controls.Add(_sldLineHeading);
-            _settingsScroll.Content.Controls.Add(_lblLineSpeed);
-            _settingsScroll.Content.Controls.Add(_sldLineSpeed);
-            _settingsScroll.Content.Controls.Add(_lblWindSpeed);
-            _settingsScroll.Content.Controls.Add(_sldWindSpeed);
-            _settingsScroll.Content.Controls.Add(_lblWindDir);
-            _settingsScroll.Content.Controls.Add(_sldWindDir);
-            _settingsScroll.Content.Controls.Add(_lblGustTo);
-            _settingsScroll.Content.Controls.Add(_sldGustTo);
-            _settingsScroll.Content.Controls.Add(_lblGustPeriod);
-            _settingsScroll.Content.Controls.Add(_sldGustPeriod);
-            _settingsScroll.Content.Controls.Add(_lblWindWander);
-            _settingsScroll.Content.Controls.Add(_sldWindWander);
-            _settingsScroll.Content.Controls.Add(_chkWindGusts);
-            _settingsScroll.Content.Controls.Add(_btnResetFlight);
-            _settingsScroll.Content.Controls.Add(_lblSec12);
-            _settingsScroll.Content.Controls.Add(_lblStickHeight);
-            _settingsScroll.Content.Controls.Add(_sldStickHeight);
-            _settingsScroll.Content.Controls.Add(_lblStickSpacing);
-            _settingsScroll.Content.Controls.Add(_sldStickSpacing);
-            _settingsScroll.Content.Controls.Add(_lblRingOpacity);
-            _settingsScroll.Content.Controls.Add(_sldRingOpacity);
-            _settingsScroll.Content.Controls.Add(_lblKnobOpacity);
-            _settingsScroll.Content.Controls.Add(_sldKnobOpacity);
-            _settingsScroll.Content.Controls.Add(_lblRingHue);
-            _settingsScroll.Content.Controls.Add(_sldRingHue);
-            _settingsScroll.Content.Controls.Add(_lblKnobHue);
-            _settingsScroll.Content.Controls.Add(_sldKnobHue);
-            _settingsScroll.Content.Controls.Add(_lblStickSize);
-            _settingsScroll.Content.Controls.Add(_sldStickSize);
-            _settingsScroll.Content.Controls.Add(_chkShowSticks);
-            _settingsScroll.Content.Controls.Add(_btnResetSticks);
-            _settingsScroll.Content.Controls.Add(_lblSec13);
-            _settingsScroll.Content.Controls.Add(_lblResolution);
-            _settingsScroll.Content.Controls.Add(_cmbResolution);
-            _settingsScroll.Content.Controls.Add(_lblPriority);
-            _settingsScroll.Content.Controls.Add(_cmbPriority);
-            _settingsScroll.Content.Controls.Add(_lblCaptureMethod);
-            _settingsScroll.Content.Controls.Add(_cmbCaptureMethod);
-            _settingsScroll.Content.Controls.Add(_lblVideoSize);
-            _settingsScroll.Content.Controls.Add(_sldVideoSize);
-            _settingsScroll.Content.Controls.Add(_lblPollDelay);
-            _settingsScroll.Content.Controls.Add(_sldPollDelay);
-            _settingsScroll.Content.Controls.Add(_lblRenderQuality);
-            _settingsScroll.Content.Controls.Add(_sldRenderQuality);
-            _settingsScroll.Content.Controls.Add(_btnResetPerf);
-            _settingsScroll.Content.Controls.Add(_lblSec14);
-            _settingsScroll.Content.Controls.Add(_chkHideMessages);
-            _settingsScroll.Content.Controls.Add(_chkShowTelemetry);
-            _settingsScroll.Content.Controls.Add(_btnResetAirSim);
+            _settingsScroll.Content.Controls.Add(_grpConnection);
+            _settingsScroll.Content.Controls.Add(_btnToggleConnection);
+            _settingsScroll.Content.Controls.Add(_grpCamera);
+            _settingsScroll.Content.Controls.Add(_btnToggleCamera);
+            _settingsScroll.Content.Controls.Add(_grpTrim);
+            _settingsScroll.Content.Controls.Add(_btnToggleTrim);
+            _settingsScroll.Content.Controls.Add(_grpDetection);
+            _settingsScroll.Content.Controls.Add(_btnToggleDetection);
+            _settingsScroll.Content.Controls.Add(_grpCarve);
+            _settingsScroll.Content.Controls.Add(_btnToggleCarve);
+            _settingsScroll.Content.Controls.Add(_grpLineGraph);
+            _settingsScroll.Content.Controls.Add(_btnToggleLineGraph);
+            _settingsScroll.Content.Controls.Add(_grpLiveSweep);
+            _settingsScroll.Content.Controls.Add(_btnToggleLiveSweep);
+            _settingsScroll.Content.Controls.Add(_grpFlightRecording);
+            _settingsScroll.Content.Controls.Add(_btnToggleFlightRecording);
+            _settingsScroll.Content.Controls.Add(_grpWorldGrid);
+            _settingsScroll.Content.Controls.Add(_btnToggleWorldGrid);
+            _settingsScroll.Content.Controls.Add(_grpCapture);
+            _settingsScroll.Content.Controls.Add(_btnToggleCapture);
+            _settingsScroll.Content.Controls.Add(_grpView);
+            _settingsScroll.Content.Controls.Add(_btnToggleView);
+            _settingsScroll.Content.Controls.Add(_grpFlightWeather);
+            _settingsScroll.Content.Controls.Add(_btnToggleFlightWeather);
+            _settingsScroll.Content.Controls.Add(_grpSticks);
+            _settingsScroll.Content.Controls.Add(_btnToggleSticks);
+            _settingsScroll.Content.Controls.Add(_grpPerformance);
+            _settingsScroll.Content.Controls.Add(_btnTogglePerformance);
+            _settingsScroll.Content.Controls.Add(_grpAirSimOptions);
+            _settingsScroll.Content.Controls.Add(_btnToggleAirSimOptions);
+            _settingsScroll.Content.Controls.Add(_grpLsdDetection);
+            _settingsScroll.Content.Controls.Add(_btnToggleLsdDetection);
             _settingsScroll.Content.Location = new Point(0, 0);
             _settingsScroll.Content.Name = "";
-            _settingsScroll.Content.Size = new Size(370, 5040);
+            _settingsScroll.Content.Size = new Size(294, 5422);
             _settingsScroll.Content.TabIndex = 0;
-            _settingsScroll.Location = new Point(894, 152);
+            _settingsScroll.Location = new Point(970, 152);
             _settingsScroll.Name = "_settingsScroll";
-            _settingsScroll.Size = new Size(378, 316);
+            _settingsScroll.Size = new Size(302, 316);
             _settingsScroll.TabIndex = 20;
             // 
-            // _lblSec1
+            // _grpConnection
             // 
-            _lblSec1.AutoSize = true;
-            _lblSec1.BackColor = Color.Transparent;
-            _lblSec1.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec1.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec1.Location = new Point(9, 84);
-            _lblSec1.Name = "_lblSec1";
-            _lblSec1.Size = new Size(83, 15);
-            _lblSec1.TabIndex = 0;
-            _lblSec1.Text = "CONNECTION";
+            _grpConnection.BackColor = Color.FromArgb(45, 51, 59);
+            _grpConnection.Controls.Add(_lblAirSimPath);
+            _grpConnection.Controls.Add(_airSimPath);
+            _grpConnection.Controls.Add(_btnLaunchAirSim);
+            _grpConnection.Controls.Add(_airSimStatus);
+            _grpConnection.Controls.Add(_lblHost);
+            _grpConnection.Controls.Add(_host);
+            _grpConnection.Controls.Add(_lblPort);
+            _grpConnection.Controls.Add(_port);
+            _grpConnection.Controls.Add(_btnConnect);
+            _grpConnection.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpConnection.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpConnection.Location = new Point(3, 0);
+            _grpConnection.Name = "_grpConnection";
+            _grpConnection.Size = new Size(285, 335);
+            _grpConnection.TabIndex = 0;
+            _grpConnection.TabStop = false;
+            _grpConnection.Text = "CONNECTION";
             // 
-            // _lblSec2
+            // _btnToggleConnection
             // 
-            _lblSec2.AutoSize = true;
-            _lblSec2.BackColor = Color.Transparent;
-            _lblSec2.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec2.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec2.Location = new Point(9, 399);
-            _lblSec2.Name = "_lblSec2";
-            _lblSec2.Size = new Size(55, 15);
-            _lblSec2.TabIndex = 10;
-            _lblSec2.Text = "CAMERA";
+            _btnToggleConnection.BackColor = Color.Transparent;
+            _btnToggleConnection.FlatAppearance.BorderSize = 0;
+            _btnToggleConnection.FlatStyle = FlatStyle.Flat;
+            _btnToggleConnection.Font = new Font("Segoe UI", 8F);
+            _btnToggleConnection.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleConnection.Location = new Point(0, 0);
+            _btnToggleConnection.Name = "_btnToggleConnection";
+            _btnToggleConnection.Size = new Size(18, 18);
+            _btnToggleConnection.TabIndex = 1;
+            _btnToggleConnection.Text = "▾";
+            _btnToggleConnection.UseVisualStyleBackColor = false;
+            // 
+            // _grpCamera
+            // 
+            _grpCamera.BackColor = Color.FromArgb(45, 51, 59);
+            _grpCamera.Controls.Add(_btnBottomCam);
+            _grpCamera.Controls.Add(_lblSegModel);
+            _grpCamera.Controls.Add(_cboSegModel);
+            _grpCamera.Controls.Add(_lblCameraTilt);
+            _grpCamera.Controls.Add(_sldCameraTilt);
+            _grpCamera.Controls.Add(_lblCameraZoom);
+            _grpCamera.Controls.Add(_sldCameraZoom);
+            _grpCamera.Controls.Add(_btnResetCamera);
+            _grpCamera.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpCamera.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpCamera.Location = new Point(3, 0);
+            _grpCamera.Name = "_grpCamera";
+            _grpCamera.Size = new Size(285, 262);
+            _grpCamera.TabIndex = 10;
+            _grpCamera.TabStop = false;
+            _grpCamera.Text = "CAMERA";
             // 
             // _lblCameraTilt
             // 
             _lblCameraTilt.AutoSize = true;
             _lblCameraTilt.BackColor = Color.Transparent;
             _lblCameraTilt.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblCameraTilt.Location = new Point(9, 460);
+            _lblCameraTilt.Location = new Point(9, 110);
             _lblCameraTilt.Name = "_lblCameraTilt";
-            _lblCameraTilt.Size = new Size(25, 17);
+            _lblCameraTilt.Size = new Size(25, 15);
             _lblCameraTilt.TabIndex = 12;
             _lblCameraTilt.Text = "Tilt";
             // 
@@ -2984,67 +3008,122 @@ namespace HS175D.Forms
             _lblCameraZoom.AutoSize = true;
             _lblCameraZoom.BackColor = Color.Transparent;
             _lblCameraZoom.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblCameraZoom.Location = new Point(9, 517);
+            _lblCameraZoom.Location = new Point(9, 164);
             _lblCameraZoom.Name = "_lblCameraZoom";
-            _lblCameraZoom.Size = new Size(78, 17);
+            _lblCameraZoom.Size = new Size(73, 15);
             _lblCameraZoom.TabIndex = 14;
             _lblCameraZoom.Text = "Zoom (FOV)";
             // 
-            // _lblSec3
+            // _btnToggleCamera
             // 
-            _lblSec3.AutoSize = true;
-            _lblSec3.BackColor = Color.Transparent;
-            _lblSec3.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec3.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec3.Location = new Point(9, 621);
-            _lblSec3.Name = "_lblSec3";
-            _lblSec3.Size = new Size(37, 15);
-            _lblSec3.TabIndex = 17;
-            _lblSec3.Text = "TRIM";
+            _btnToggleCamera.BackColor = Color.Transparent;
+            _btnToggleCamera.FlatAppearance.BorderSize = 0;
+            _btnToggleCamera.FlatStyle = FlatStyle.Flat;
+            _btnToggleCamera.Font = new Font("Segoe UI", 8F);
+            _btnToggleCamera.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleCamera.Location = new Point(0, 0);
+            _btnToggleCamera.Name = "_btnToggleCamera";
+            _btnToggleCamera.Size = new Size(18, 18);
+            _btnToggleCamera.TabIndex = 11;
+            _btnToggleCamera.Text = "▾";
+            _btnToggleCamera.UseVisualStyleBackColor = false;
             // 
-            // _lblSec4
+            // _grpTrim
             // 
-            _lblSec4.AutoSize = true;
-            _lblSec4.BackColor = Color.Transparent;
-            _lblSec4.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec4.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec4.Location = new Point(9, 755);
-            _lblSec4.Name = "_lblSec4";
-            _lblSec4.Size = new Size(71, 15);
-            _lblSec4.TabIndex = 21;
-            _lblSec4.Text = "DETECTION";
+            _grpTrim.BackColor = Color.FromArgb(45, 51, 59);
+            _grpTrim.Controls.Add(_lblTrim);
+            _grpTrim.Controls.Add(_sldRollTrim);
+            _grpTrim.Controls.Add(_sldPitchTrim);
+            _grpTrim.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpTrim.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpTrim.Location = new Point(3, 0);
+            _grpTrim.Name = "_grpTrim";
+            _grpTrim.Size = new Size(285, 145);
+            _grpTrim.TabIndex = 17;
+            _grpTrim.TabStop = false;
+            _grpTrim.Text = "TRIM";
+            // 
+            // _btnToggleTrim
+            // 
+            _btnToggleTrim.BackColor = Color.Transparent;
+            _btnToggleTrim.FlatAppearance.BorderSize = 0;
+            _btnToggleTrim.FlatStyle = FlatStyle.Flat;
+            _btnToggleTrim.Font = new Font("Segoe UI", 8F);
+            _btnToggleTrim.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleTrim.Location = new Point(0, 0);
+            _btnToggleTrim.Name = "_btnToggleTrim";
+            _btnToggleTrim.Size = new Size(18, 18);
+            _btnToggleTrim.TabIndex = 18;
+            _btnToggleTrim.Text = "▾";
+            _btnToggleTrim.UseVisualStyleBackColor = false;
+            // 
+            // _grpDetection
+            // 
+            _grpDetection.BackColor = Color.FromArgb(45, 51, 59);
+            _grpDetection.Controls.Add(_chkUnifyAnimals);
+            _grpDetection.Controls.Add(_chkAnimalsOnly);
+            _grpDetection.Controls.Add(_lblMinDetectConf);
+            _grpDetection.Controls.Add(_sldMinDetectConf);
+            _grpDetection.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpDetection.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpDetection.Location = new Point(3, 0);
+            _grpDetection.Name = "_grpDetection";
+            _grpDetection.Size = new Size(285, 165);
+            _grpDetection.TabIndex = 21;
+            _grpDetection.TabStop = false;
+            _grpDetection.Text = "DETECTION";
             // 
             // _lblMinDetectConf
             // 
             _lblMinDetectConf.AutoSize = true;
             _lblMinDetectConf.BackColor = Color.Transparent;
             _lblMinDetectConf.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblMinDetectConf.Location = new Point(9, 843);
+            _lblMinDetectConf.Location = new Point(9, 108);
             _lblMinDetectConf.Name = "_lblMinDetectConf";
-            _lblMinDetectConf.Size = new Size(137, 17);
+            _lblMinDetectConf.Size = new Size(133, 15);
             _lblMinDetectConf.TabIndex = 24;
             _lblMinDetectConf.Text = "Min detect confidence";
             // 
-            // _lblSec5
+            // _btnToggleDetection
             // 
-            _lblSec5.AutoSize = true;
-            _lblSec5.BackColor = Color.Transparent;
-            _lblSec5.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec5.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec5.Location = new Point(9, 911);
-            _lblSec5.Name = "_lblSec5";
-            _lblSec5.Size = new Size(44, 15);
-            _lblSec5.TabIndex = 26;
-            _lblSec5.Text = "CARVE";
+            _btnToggleDetection.BackColor = Color.Transparent;
+            _btnToggleDetection.FlatAppearance.BorderSize = 0;
+            _btnToggleDetection.FlatStyle = FlatStyle.Flat;
+            _btnToggleDetection.Font = new Font("Segoe UI", 8F);
+            _btnToggleDetection.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleDetection.Location = new Point(0, 0);
+            _btnToggleDetection.Name = "_btnToggleDetection";
+            _btnToggleDetection.Size = new Size(18, 18);
+            _btnToggleDetection.TabIndex = 22;
+            _btnToggleDetection.Text = "▾";
+            _btnToggleDetection.UseVisualStyleBackColor = false;
+            // 
+            // _grpCarve
+            // 
+            _grpCarve.BackColor = Color.FromArgb(45, 51, 59);
+            _grpCarve.Controls.Add(_lblCarveRadius);
+            _grpCarve.Controls.Add(_sldCarveRadius);
+            _grpCarve.Controls.Add(_lblCarveHeight);
+            _grpCarve.Controls.Add(_sldCarveHeight);
+            _grpCarve.Controls.Add(_lblCarveVoxel);
+            _grpCarve.Controls.Add(_sldCarveVoxel);
+            _grpCarve.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpCarve.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpCarve.Location = new Point(3, 0);
+            _grpCarve.Name = "_grpCarve";
+            _grpCarve.Size = new Size(285, 215);
+            _grpCarve.TabIndex = 26;
+            _grpCarve.TabStop = false;
+            _grpCarve.Text = "CARVE";
             // 
             // _lblCarveRadius
             // 
             _lblCarveRadius.AutoSize = true;
             _lblCarveRadius.BackColor = Color.Transparent;
             _lblCarveRadius.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblCarveRadius.Location = new Point(9, 936);
+            _lblCarveRadius.Location = new Point(9, 45);
             _lblCarveRadius.Name = "_lblCarveRadius";
-            _lblCarveRadius.Size = new Size(107, 17);
+            _lblCarveRadius.Size = new Size(99, 15);
             _lblCarveRadius.TabIndex = 27;
             _lblCarveRadius.Text = "Carve box radius";
             // 
@@ -3053,9 +3132,9 @@ namespace HS175D.Forms
             _lblCarveHeight.AutoSize = true;
             _lblCarveHeight.BackColor = Color.Transparent;
             _lblCarveHeight.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblCarveHeight.Location = new Point(9, 993);
+            _lblCarveHeight.Location = new Point(9, 102);
             _lblCarveHeight.Name = "_lblCarveHeight";
-            _lblCarveHeight.Size = new Size(107, 17);
+            _lblCarveHeight.Size = new Size(102, 15);
             _lblCarveHeight.TabIndex = 29;
             _lblCarveHeight.Text = "Carve box height";
             // 
@@ -3064,32 +3143,93 @@ namespace HS175D.Forms
             _lblCarveVoxel.AutoSize = true;
             _lblCarveVoxel.BackColor = Color.Transparent;
             _lblCarveVoxel.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblCarveVoxel.Location = new Point(9, 1049);
+            _lblCarveVoxel.Location = new Point(9, 158);
             _lblCarveVoxel.Name = "_lblCarveVoxel";
-            _lblCarveVoxel.Size = new Size(103, 17);
+            _lblCarveVoxel.Size = new Size(98, 15);
             _lblCarveVoxel.TabIndex = 31;
             _lblCarveVoxel.Text = "Carve resolution";
             // 
-            // _lblSec6
+            // _btnToggleCarve
             // 
-            _lblSec6.AutoSize = true;
-            _lblSec6.BackColor = Color.Transparent;
-            _lblSec6.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec6.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec6.Location = new Point(9, 1117);
-            _lblSec6.Name = "_lblSec6";
-            _lblSec6.Size = new Size(76, 15);
-            _lblSec6.TabIndex = 33;
-            _lblSec6.Text = "LINE GRAPH";
+            _btnToggleCarve.BackColor = Color.Transparent;
+            _btnToggleCarve.FlatAppearance.BorderSize = 0;
+            _btnToggleCarve.FlatStyle = FlatStyle.Flat;
+            _btnToggleCarve.Font = new Font("Segoe UI", 8F);
+            _btnToggleCarve.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleCarve.Location = new Point(0, 0);
+            _btnToggleCarve.Name = "_btnToggleCarve";
+            _btnToggleCarve.Size = new Size(18, 18);
+            _btnToggleCarve.TabIndex = 27;
+            _btnToggleCarve.Text = "▾";
+            _btnToggleCarve.UseVisualStyleBackColor = false;
+            // 
+            // _grpLineGraph
+            // 
+            _grpLineGraph.BackColor = Color.FromArgb(45, 51, 59);
+            _grpLineGraph.Controls.Add(_lblLineMergeRadius);
+            _grpLineGraph.Controls.Add(_sldLineMergeRadius);
+            _grpLineGraph.Controls.Add(_lblLineMinLength);
+            _grpLineGraph.Controls.Add(_sldLineMinLength);
+            _grpLineGraph.Controls.Add(_lblLineCollinearTol);
+            _grpLineGraph.Controls.Add(_sldLineCollinearTol);
+            _grpLineGraph.Controls.Add(_lblLineParallelAngleTol);
+            _grpLineGraph.Controls.Add(_sldLineParallelAngleTol);
+            _grpLineGraph.Controls.Add(_lblLineParallelOffsetTol);
+            _grpLineGraph.Controls.Add(_sldLineParallelOffsetTol);
+            _grpLineGraph.Controls.Add(_lblLineParallelMaxGap);
+            _grpLineGraph.Controls.Add(_sldLineParallelMaxGap);
+            _grpLineGraph.Controls.Add(_lblLineMaxLiftLen);
+            _grpLineGraph.Controls.Add(_sldLineMaxLiftLenM);
+            _grpLineGraph.Controls.Add(_lblLineMinLiftLen);
+            _grpLineGraph.Controls.Add(_sldLineMinLiftLenM);
+            _grpLineGraph.Controls.Add(_lblLineVerticalTol);
+            _grpLineGraph.Controls.Add(_sldLineVerticalTol);
+            _grpLineGraph.Controls.Add(_lblLineMaxWallHeight);
+            _grpLineGraph.Controls.Add(_sldLineMaxWallHeightM);
+            _grpLineGraph.Controls.Add(_lblLineCaptureMinTime);
+            _grpLineGraph.Controls.Add(_sldLineCaptureMinTimeMs);
+            _grpLineGraph.Controls.Add(_lblLineCaptureMinDist);
+            _grpLineGraph.Controls.Add(_sldLineCaptureMinDistCm);
+            _grpLineGraph.Controls.Add(_lblLineCaptureMinRot);
+            _grpLineGraph.Controls.Add(_sldLineCaptureMinRotDeg);
+            _grpLineGraph.Controls.Add(_btnLinesSweep);
+            _grpLineGraph.Controls.Add(_chkSweepMergeRadius);
+            _grpLineGraph.Controls.Add(_numSweepStepsMergeRadius);
+            _grpLineGraph.Controls.Add(_chkSweepMinLength);
+            _grpLineGraph.Controls.Add(_numSweepStepsMinLength);
+            _grpLineGraph.Controls.Add(_chkSweepCollinearTol);
+            _grpLineGraph.Controls.Add(_numSweepStepsCollinearTol);
+            _grpLineGraph.Controls.Add(_chkSweepParallelAngleTol);
+            _grpLineGraph.Controls.Add(_numSweepStepsParallelAngleTol);
+            _grpLineGraph.Controls.Add(_chkSweepParallelOffsetTol);
+            _grpLineGraph.Controls.Add(_numSweepStepsParallelOffsetTol);
+            _grpLineGraph.Controls.Add(_chkSweepParallelMaxGap);
+            _grpLineGraph.Controls.Add(_numSweepStepsParallelMaxGap);
+            _grpLineGraph.Controls.Add(_chkSweepMaxLiftLen);
+            _grpLineGraph.Controls.Add(_numSweepStepsMaxLiftLen);
+            _grpLineGraph.Controls.Add(_chkSweepMinLiftLen);
+            _grpLineGraph.Controls.Add(_numSweepStepsMinLiftLen);
+            _grpLineGraph.Controls.Add(_chkSweepVerticalTol);
+            _grpLineGraph.Controls.Add(_numSweepStepsVerticalTol);
+            _grpLineGraph.Controls.Add(_chkSweepMaxWallHeight);
+            _grpLineGraph.Controls.Add(_numSweepStepsMaxWallHeight);
+            _grpLineGraph.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpLineGraph.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpLineGraph.Location = new Point(3, 0);
+            _grpLineGraph.Name = "_grpLineGraph";
+            _grpLineGraph.Size = new Size(285, 825);
+            _grpLineGraph.TabIndex = 33;
+            _grpLineGraph.TabStop = false;
+            _grpLineGraph.Text = "LINE GRAPH";
             // 
             // _lblLineMergeRadius
             // 
             _lblLineMergeRadius.AutoSize = true;
             _lblLineMergeRadius.BackColor = Color.Transparent;
             _lblLineMergeRadius.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineMergeRadius.Location = new Point(9, 1142);
+            _lblLineMergeRadius.Location = new Point(9, 45);
             _lblLineMergeRadius.Name = "_lblLineMergeRadius";
-            _lblLineMergeRadius.Size = new Size(142, 17);
+            _lblLineMergeRadius.Size = new Size(132, 15);
             _lblLineMergeRadius.TabIndex = 34;
             _lblLineMergeRadius.Text = "Endpoint merge radius";
             // 
@@ -3098,9 +3238,9 @@ namespace HS175D.Forms
             _lblLineMinLength.AutoSize = true;
             _lblLineMinLength.BackColor = Color.Transparent;
             _lblLineMinLength.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineMinLength.Location = new Point(9, 1199);
+            _lblLineMinLength.Location = new Point(9, 102);
             _lblLineMinLength.Name = "_lblLineMinLength";
-            _lblLineMinLength.Size = new Size(104, 17);
+            _lblLineMinLength.Size = new Size(98, 15);
             _lblLineMinLength.TabIndex = 36;
             _lblLineMinLength.Text = "Min edge length";
             // 
@@ -3109,9 +3249,9 @@ namespace HS175D.Forms
             _lblLineCollinearTol.AutoSize = true;
             _lblLineCollinearTol.BackColor = Color.Transparent;
             _lblLineCollinearTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineCollinearTol.Location = new Point(9, 1256);
+            _lblLineCollinearTol.Location = new Point(9, 159);
             _lblLineCollinearTol.Name = "_lblLineCollinearTol";
-            _lblLineCollinearTol.Size = new Size(117, 17);
+            _lblLineCollinearTol.Size = new Size(111, 15);
             _lblLineCollinearTol.TabIndex = 38;
             _lblLineCollinearTol.Text = "Collinear tolerance";
             // 
@@ -3120,9 +3260,9 @@ namespace HS175D.Forms
             _lblLineParallelAngleTol.AutoSize = true;
             _lblLineParallelAngleTol.BackColor = Color.Transparent;
             _lblLineParallelAngleTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineParallelAngleTol.Location = new Point(9, 1312);
+            _lblLineParallelAngleTol.Location = new Point(9, 215);
             _lblLineParallelAngleTol.Name = "_lblLineParallelAngleTol";
-            _lblLineParallelAngleTol.Size = new Size(144, 17);
+            _lblLineParallelAngleTol.Size = new Size(136, 15);
             _lblLineParallelAngleTol.TabIndex = 40;
             _lblLineParallelAngleTol.Text = "Parallel angle tolerance";
             // 
@@ -3131,9 +3271,9 @@ namespace HS175D.Forms
             _lblLineParallelOffsetTol.AutoSize = true;
             _lblLineParallelOffsetTol.BackColor = Color.Transparent;
             _lblLineParallelOffsetTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineParallelOffsetTol.Location = new Point(9, 1369);
+            _lblLineParallelOffsetTol.Location = new Point(9, 272);
             _lblLineParallelOffsetTol.Name = "_lblLineParallelOffsetTol";
-            _lblLineParallelOffsetTol.Size = new Size(145, 17);
+            _lblLineParallelOffsetTol.Size = new Size(140, 15);
             _lblLineParallelOffsetTol.TabIndex = 42;
             _lblLineParallelOffsetTol.Text = "Parallel offset tolerance";
             // 
@@ -3142,9 +3282,9 @@ namespace HS175D.Forms
             _lblLineParallelMaxGap.AutoSize = true;
             _lblLineParallelMaxGap.BackColor = Color.Transparent;
             _lblLineParallelMaxGap.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineParallelMaxGap.Location = new Point(9, 1426);
+            _lblLineParallelMaxGap.Location = new Point(9, 329);
             _lblLineParallelMaxGap.Name = "_lblLineParallelMaxGap";
-            _lblLineParallelMaxGap.Size = new Size(105, 17);
+            _lblLineParallelMaxGap.Size = new Size(97, 15);
             _lblLineParallelMaxGap.TabIndex = 44;
             _lblLineParallelMaxGap.Text = "Parallel max gap";
             // 
@@ -3153,9 +3293,9 @@ namespace HS175D.Forms
             _lblLineMaxLiftLen.AutoSize = true;
             _lblLineMaxLiftLen.BackColor = Color.Transparent;
             _lblLineMaxLiftLen.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineMaxLiftLen.Location = new Point(9, 1482);
+            _lblLineMaxLiftLen.Location = new Point(9, 385);
             _lblLineMaxLiftLen.Name = "_lblLineMaxLiftLen";
-            _lblLineMaxLiftLen.Size = new Size(111, 17);
+            _lblLineMaxLiftLen.Size = new Size(108, 15);
             _lblLineMaxLiftLen.TabIndex = 46;
             _lblLineMaxLiftLen.Text = "Max 3D lift length";
             // 
@@ -3164,9 +3304,9 @@ namespace HS175D.Forms
             _lblLineMinLiftLen.AutoSize = true;
             _lblLineMinLiftLen.BackColor = Color.Transparent;
             _lblLineMinLiftLen.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineMinLiftLen.Location = new Point(9, 1539);
+            _lblLineMinLiftLen.Location = new Point(9, 442);
             _lblLineMinLiftLen.Name = "_lblLineMinLiftLen";
-            _lblLineMinLiftLen.Size = new Size(108, 17);
+            _lblLineMinLiftLen.Size = new Size(105, 15);
             _lblLineMinLiftLen.TabIndex = 48;
             _lblLineMinLiftLen.Text = "Min 3D lift length";
             // 
@@ -3175,9 +3315,9 @@ namespace HS175D.Forms
             _lblLineVerticalTol.AutoSize = true;
             _lblLineVerticalTol.BackColor = Color.Transparent;
             _lblLineVerticalTol.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineVerticalTol.Location = new Point(9, 1596);
+            _lblLineVerticalTol.Location = new Point(9, 499);
             _lblLineVerticalTol.Name = "_lblLineVerticalTol";
-            _lblLineVerticalTol.Size = new Size(134, 17);
+            _lblLineVerticalTol.Size = new Size(130, 15);
             _lblLineVerticalTol.TabIndex = 50;
             _lblLineVerticalTol.Text = "Vertical wall tolerance";
             // 
@@ -3186,9 +3326,9 @@ namespace HS175D.Forms
             _lblLineMaxWallHeight.AutoSize = true;
             _lblLineMaxWallHeight.BackColor = Color.Transparent;
             _lblLineMaxWallHeight.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineMaxWallHeight.Location = new Point(9, 1652);
+            _lblLineMaxWallHeight.Location = new Point(9, 555);
             _lblLineMaxWallHeight.Name = "_lblLineMaxWallHeight";
-            _lblLineMaxWallHeight.Size = new Size(99, 17);
+            _lblLineMaxWallHeight.Size = new Size(95, 15);
             _lblLineMaxWallHeight.TabIndex = 52;
             _lblLineMaxWallHeight.Text = "Max wall height";
             // 
@@ -3197,9 +3337,9 @@ namespace HS175D.Forms
             _lblLineCaptureMinTime.AutoSize = true;
             _lblLineCaptureMinTime.BackColor = Color.Transparent;
             _lblLineCaptureMinTime.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineCaptureMinTime.Location = new Point(9, 1709);
+            _lblLineCaptureMinTime.Location = new Point(9, 612);
             _lblLineCaptureMinTime.Name = "_lblLineCaptureMinTime";
-            _lblLineCaptureMinTime.Size = new Size(166, 17);
+            _lblLineCaptureMinTime.Size = new Size(161, 15);
             _lblLineCaptureMinTime.TabIndex = 54;
             _lblLineCaptureMinTime.Text = "Min time between captures";
             // 
@@ -3208,9 +3348,9 @@ namespace HS175D.Forms
             _lblLineCaptureMinDist.AutoSize = true;
             _lblLineCaptureMinDist.BackColor = Color.Transparent;
             _lblLineCaptureMinDist.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineCaptureMinDist.Location = new Point(9, 1766);
+            _lblLineCaptureMinDist.Location = new Point(9, 669);
             _lblLineCaptureMinDist.Name = "_lblLineCaptureMinDist";
-            _lblLineCaptureMinDist.Size = new Size(189, 17);
+            _lblLineCaptureMinDist.Size = new Size(181, 15);
             _lblLineCaptureMinDist.TabIndex = 56;
             _lblLineCaptureMinDist.Text = "Min distance between captures";
             // 
@@ -3219,44 +3359,81 @@ namespace HS175D.Forms
             _lblLineCaptureMinRot.AutoSize = true;
             _lblLineCaptureMinRot.BackColor = Color.Transparent;
             _lblLineCaptureMinRot.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineCaptureMinRot.Location = new Point(9, 1822);
+            _lblLineCaptureMinRot.Location = new Point(9, 725);
             _lblLineCaptureMinRot.Name = "_lblLineCaptureMinRot";
-            _lblLineCaptureMinRot.Size = new Size(187, 17);
+            _lblLineCaptureMinRot.Size = new Size(180, 15);
             _lblLineCaptureMinRot.TabIndex = 58;
             _lblLineCaptureMinRot.Text = "Min rotation between captures";
             // 
-            // _lblSec7
+            // _btnToggleLineGraph
             // 
-            _lblSec7.AutoSize = true;
-            _lblSec7.BackColor = Color.Transparent;
-            _lblSec7.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec7.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec7.Location = new Point(9, 1927);
-            _lblSec7.Name = "_lblSec7";
-            _lblSec7.Size = new Size(120, 15);
-            _lblSec7.TabIndex = 61;
-            _lblSec7.Text = "FLIGHT RECORDING";
+            _btnToggleLineGraph.BackColor = Color.Transparent;
+            _btnToggleLineGraph.FlatAppearance.BorderSize = 0;
+            _btnToggleLineGraph.FlatStyle = FlatStyle.Flat;
+            _btnToggleLineGraph.Font = new Font("Segoe UI", 8F);
+            _btnToggleLineGraph.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleLineGraph.Location = new Point(0, 0);
+            _btnToggleLineGraph.Name = "_btnToggleLineGraph";
+            _btnToggleLineGraph.Size = new Size(18, 18);
+            _btnToggleLineGraph.TabIndex = 34;
+            _btnToggleLineGraph.Text = "▾";
+            _btnToggleLineGraph.UseVisualStyleBackColor = false;
             // 
-            // _lblSec8
+            // _grpFlightRecording
             // 
-            _lblSec8.AutoSize = true;
-            _lblSec8.BackColor = Color.Transparent;
-            _lblSec8.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec8.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec8.Location = new Point(9, 2158);
-            _lblSec8.Name = "_lblSec8";
-            _lblSec8.Size = new Size(84, 15);
-            _lblSec8.TabIndex = 67;
-            _lblSec8.Text = "WORLD GRID";
+            _grpFlightRecording.BackColor = Color.FromArgb(45, 51, 59);
+            _grpFlightRecording.Controls.Add(_btnRecordFlight);
+            _grpFlightRecording.Controls.Add(_btnPlayFlight);
+            _grpFlightRecording.Controls.Add(_btnSaveFlight);
+            _grpFlightRecording.Controls.Add(_btnLoadFlight);
+            _grpFlightRecording.Controls.Add(_lblFlightRecStatus);
+            _grpFlightRecording.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpFlightRecording.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpFlightRecording.Location = new Point(3, 0);
+            _grpFlightRecording.Name = "_grpFlightRecording";
+            _grpFlightRecording.Size = new Size(285, 225);
+            _grpFlightRecording.TabIndex = 61;
+            _grpFlightRecording.TabStop = false;
+            _grpFlightRecording.Text = "FLIGHT RECORDING";
+            // 
+            // _btnToggleFlightRecording
+            // 
+            _btnToggleFlightRecording.BackColor = Color.Transparent;
+            _btnToggleFlightRecording.FlatAppearance.BorderSize = 0;
+            _btnToggleFlightRecording.FlatStyle = FlatStyle.Flat;
+            _btnToggleFlightRecording.Font = new Font("Segoe UI", 8F);
+            _btnToggleFlightRecording.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleFlightRecording.Location = new Point(0, 0);
+            _btnToggleFlightRecording.Name = "_btnToggleFlightRecording";
+            _btnToggleFlightRecording.Size = new Size(18, 18);
+            _btnToggleFlightRecording.TabIndex = 62;
+            _btnToggleFlightRecording.Text = "▾";
+            _btnToggleFlightRecording.UseVisualStyleBackColor = false;
+            // 
+            // _grpWorldGrid
+            // 
+            _grpWorldGrid.BackColor = Color.FromArgb(45, 51, 59);
+            _grpWorldGrid.Controls.Add(_lblWorldGridSpacing);
+            _grpWorldGrid.Controls.Add(_sldWorldGridSpacingM);
+            _grpWorldGrid.Controls.Add(_lblWorldGridRadius);
+            _grpWorldGrid.Controls.Add(_sldWorldGridRadiusM);
+            _grpWorldGrid.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpWorldGrid.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpWorldGrid.Location = new Point(3, 0);
+            _grpWorldGrid.Name = "_grpWorldGrid";
+            _grpWorldGrid.Size = new Size(285, 160);
+            _grpWorldGrid.TabIndex = 67;
+            _grpWorldGrid.TabStop = false;
+            _grpWorldGrid.Text = "WORLD GRID";
             // 
             // _lblWorldGridSpacing
             // 
             _lblWorldGridSpacing.AutoSize = true;
             _lblWorldGridSpacing.BackColor = Color.Transparent;
             _lblWorldGridSpacing.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblWorldGridSpacing.Location = new Point(9, 2183);
+            _lblWorldGridSpacing.Location = new Point(9, 45);
             _lblWorldGridSpacing.Name = "_lblWorldGridSpacing";
-            _lblWorldGridSpacing.Size = new Size(82, 17);
+            _lblWorldGridSpacing.Size = new Size(75, 15);
             _lblWorldGridSpacing.TabIndex = 68;
             _lblWorldGridSpacing.Text = "Grid spacing";
             // 
@@ -3265,56 +3442,143 @@ namespace HS175D.Forms
             _lblWorldGridRadius.AutoSize = true;
             _lblWorldGridRadius.BackColor = Color.Transparent;
             _lblWorldGridRadius.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblWorldGridRadius.Location = new Point(9, 2239);
+            _lblWorldGridRadius.Location = new Point(9, 101);
             _lblWorldGridRadius.Name = "_lblWorldGridRadius";
-            _lblWorldGridRadius.Size = new Size(113, 17);
+            _lblWorldGridRadius.Size = new Size(107, 15);
             _lblWorldGridRadius.TabIndex = 70;
             _lblWorldGridRadius.Text = "Grid max distance";
             // 
-            // _lblSec9
+            // _btnToggleWorldGrid
             // 
-            _lblSec9.AutoSize = true;
-            _lblSec9.BackColor = Color.Transparent;
-            _lblSec9.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec9.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec9.Location = new Point(9, 2307);
-            _lblSec9.Name = "_lblSec9";
-            _lblSec9.Size = new Size(59, 15);
-            _lblSec9.TabIndex = 72;
-            _lblSec9.Text = "CAPTURE";
+            _btnToggleWorldGrid.BackColor = Color.Transparent;
+            _btnToggleWorldGrid.FlatAppearance.BorderSize = 0;
+            _btnToggleWorldGrid.FlatStyle = FlatStyle.Flat;
+            _btnToggleWorldGrid.Font = new Font("Segoe UI", 8F);
+            _btnToggleWorldGrid.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleWorldGrid.Location = new Point(0, 0);
+            _btnToggleWorldGrid.Name = "_btnToggleWorldGrid";
+            _btnToggleWorldGrid.Size = new Size(18, 18);
+            _btnToggleWorldGrid.TabIndex = 68;
+            _btnToggleWorldGrid.Text = "▾";
+            _btnToggleWorldGrid.UseVisualStyleBackColor = false;
             // 
-            // _lblSec10
+            // _grpCapture
             // 
-            _lblSec10.AutoSize = true;
-            _lblSec10.BackColor = Color.Transparent;
-            _lblSec10.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec10.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec10.Location = new Point(9, 2507);
-            _lblSec10.Name = "_lblSec10";
-            _lblSec10.Size = new Size(37, 15);
-            _lblSec10.TabIndex = 78;
-            _lblSec10.Text = "VIEW";
+            _grpCapture.BackColor = Color.FromArgb(45, 51, 59);
+            _grpCapture.Controls.Add(_btnPhoto);
+            _grpCapture.Controls.Add(_btnRecord);
+            _grpCapture.Controls.Add(_chkBurnBoxes);
+            _grpCapture.Controls.Add(_chkMp4);
+            _grpCapture.Controls.Add(_lblCapture);
+            _grpCapture.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpCapture.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpCapture.Location = new Point(3, 0);
+            _grpCapture.Name = "_grpCapture";
+            _grpCapture.Size = new Size(285, 215);
+            _grpCapture.TabIndex = 72;
+            _grpCapture.TabStop = false;
+            _grpCapture.Text = "CAPTURE";
             // 
-            // _lblSec11
+            // _btnToggleCapture
             // 
-            _lblSec11.AutoSize = true;
-            _lblSec11.BackColor = Color.Transparent;
-            _lblSec11.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec11.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec11.Location = new Point(9, 2611);
-            _lblSec11.Name = "_lblSec11";
-            _lblSec11.Size = new Size(109, 15);
-            _lblSec11.TabIndex = 81;
-            _lblSec11.Text = "FLIGHT & WEATHER";
+            _btnToggleCapture.BackColor = Color.Transparent;
+            _btnToggleCapture.FlatAppearance.BorderSize = 0;
+            _btnToggleCapture.FlatStyle = FlatStyle.Flat;
+            _btnToggleCapture.Font = new Font("Segoe UI", 8F);
+            _btnToggleCapture.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleCapture.Location = new Point(0, 0);
+            _btnToggleCapture.Name = "_btnToggleCapture";
+            _btnToggleCapture.Size = new Size(18, 18);
+            _btnToggleCapture.TabIndex = 73;
+            _btnToggleCapture.Text = "▾";
+            _btnToggleCapture.UseVisualStyleBackColor = false;
+            // 
+            // _grpView
+            // 
+            _grpView.BackColor = Color.FromArgb(45, 51, 59);
+            _grpView.Controls.Add(_btnToggleControls);
+            _grpView.Controls.Add(_chkShowMiniMap);
+            _grpView.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpView.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpView.Location = new Point(3, 0);
+            _grpView.Name = "_grpView";
+            _grpView.Size = new Size(285, 120);
+            _grpView.TabIndex = 78;
+            _grpView.TabStop = false;
+            _grpView.Text = "VIEW";
+            // 
+            // _btnToggleView
+            // 
+            _btnToggleView.BackColor = Color.Transparent;
+            _btnToggleView.FlatAppearance.BorderSize = 0;
+            _btnToggleView.FlatStyle = FlatStyle.Flat;
+            _btnToggleView.Font = new Font("Segoe UI", 8F);
+            _btnToggleView.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleView.Location = new Point(0, 0);
+            _btnToggleView.Name = "_btnToggleView";
+            _btnToggleView.Size = new Size(18, 18);
+            _btnToggleView.TabIndex = 79;
+            _btnToggleView.Text = "▾";
+            _btnToggleView.UseVisualStyleBackColor = false;
+            // 
+            // _grpFlightWeather
+            // 
+            _grpFlightWeather.BackColor = Color.FromArgb(45, 51, 59);
+            _grpFlightWeather.Controls.Add(_lblTiltAggression);
+            _grpFlightWeather.Controls.Add(_sldTiltAggression);
+            _grpFlightWeather.Controls.Add(_lblDecelAggression);
+            _grpFlightWeather.Controls.Add(_sldDecelAggression);
+            _grpFlightWeather.Controls.Add(_lblYawAggression);
+            _grpFlightWeather.Controls.Add(_sldYawAggression);
+            _grpFlightWeather.Controls.Add(_lblStickExpo);
+            _grpFlightWeather.Controls.Add(_sldStickExpo);
+            _grpFlightWeather.Controls.Add(_lblMaxSpeed);
+            _grpFlightWeather.Controls.Add(_sldMaxSpeed);
+            _grpFlightWeather.Controls.Add(_lblMaxClimb);
+            _grpFlightWeather.Controls.Add(_sldMaxClimb);
+            _grpFlightWeather.Controls.Add(_lblMaxYawRate);
+            _grpFlightWeather.Controls.Add(_sldMaxYawRate);
+            _grpFlightWeather.Controls.Add(_lblOrbitRadius);
+            _grpFlightWeather.Controls.Add(_sldOrbitRadius);
+            _grpFlightWeather.Controls.Add(_lblOrbitHeight);
+            _grpFlightWeather.Controls.Add(_sldOrbitHeight);
+            _grpFlightWeather.Controls.Add(_lblOrbitSpeed);
+            _grpFlightWeather.Controls.Add(_sldOrbitSpeed);
+            _grpFlightWeather.Controls.Add(_lblLineDistance);
+            _grpFlightWeather.Controls.Add(_sldLineDistance);
+            _grpFlightWeather.Controls.Add(_lblLineHeading);
+            _grpFlightWeather.Controls.Add(_sldLineHeading);
+            _grpFlightWeather.Controls.Add(_lblLineSpeed);
+            _grpFlightWeather.Controls.Add(_sldLineSpeed);
+            _grpFlightWeather.Controls.Add(_lblWindSpeed);
+            _grpFlightWeather.Controls.Add(_sldWindSpeed);
+            _grpFlightWeather.Controls.Add(_lblWindDir);
+            _grpFlightWeather.Controls.Add(_sldWindDir);
+            _grpFlightWeather.Controls.Add(_lblGustTo);
+            _grpFlightWeather.Controls.Add(_sldGustTo);
+            _grpFlightWeather.Controls.Add(_lblGustPeriod);
+            _grpFlightWeather.Controls.Add(_sldGustPeriod);
+            _grpFlightWeather.Controls.Add(_lblWindWander);
+            _grpFlightWeather.Controls.Add(_sldWindWander);
+            _grpFlightWeather.Controls.Add(_chkWindGusts);
+            _grpFlightWeather.Controls.Add(_btnResetFlight);
+            _grpFlightWeather.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpFlightWeather.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpFlightWeather.Location = new Point(3, 0);
+            _grpFlightWeather.Name = "_grpFlightWeather";
+            _grpFlightWeather.Size = new Size(285, 1140);
+            _grpFlightWeather.TabIndex = 81;
+            _grpFlightWeather.TabStop = false;
+            _grpFlightWeather.Text = "FLIGHT & WEATHER";
             // 
             // _lblTiltAggression
             // 
             _lblTiltAggression.AutoSize = true;
             _lblTiltAggression.BackColor = Color.Transparent;
             _lblTiltAggression.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblTiltAggression.Location = new Point(9, 2636);
+            _lblTiltAggression.Location = new Point(9, 45);
             _lblTiltAggression.Name = "_lblTiltAggression";
-            _lblTiltAggression.Size = new Size(118, 17);
+            _lblTiltAggression.Size = new Size(111, 15);
             _lblTiltAggression.TabIndex = 82;
             _lblTiltAggression.Text = "Tilt aggressiveness";
             // 
@@ -3323,9 +3587,9 @@ namespace HS175D.Forms
             _lblDecelAggression.AutoSize = true;
             _lblDecelAggression.BackColor = Color.Transparent;
             _lblDecelAggression.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblDecelAggression.Location = new Point(9, 2693);
+            _lblDecelAggression.Location = new Point(9, 102);
             _lblDecelAggression.Name = "_lblDecelAggression";
-            _lblDecelAggression.Size = new Size(109, 17);
+            _lblDecelAggression.Size = new Size(102, 15);
             _lblDecelAggression.TabIndex = 84;
             _lblDecelAggression.Text = "Stop smoothness";
             // 
@@ -3334,9 +3598,9 @@ namespace HS175D.Forms
             _lblYawAggression.AutoSize = true;
             _lblYawAggression.BackColor = Color.Transparent;
             _lblYawAggression.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblYawAggression.Location = new Point(9, 2749);
+            _lblYawAggression.Location = new Point(9, 158);
             _lblYawAggression.Name = "_lblYawAggression";
-            _lblYawAggression.Size = new Size(87, 17);
+            _lblYawAggression.Size = new Size(82, 15);
             _lblYawAggression.TabIndex = 86;
             _lblYawAggression.Text = "Rotation stop";
             // 
@@ -3345,9 +3609,9 @@ namespace HS175D.Forms
             _lblStickExpo.AutoSize = true;
             _lblStickExpo.BackColor = Color.Transparent;
             _lblStickExpo.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblStickExpo.Location = new Point(9, 2806);
+            _lblStickExpo.Location = new Point(9, 215);
             _lblStickExpo.Name = "_lblStickExpo";
-            _lblStickExpo.Size = new Size(67, 17);
+            _lblStickExpo.Size = new Size(66, 15);
             _lblStickExpo.TabIndex = 88;
             _lblStickExpo.Text = "Stick expo";
             // 
@@ -3356,9 +3620,9 @@ namespace HS175D.Forms
             _lblMaxSpeed.AutoSize = true;
             _lblMaxSpeed.BackColor = Color.Transparent;
             _lblMaxSpeed.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblMaxSpeed.Location = new Point(9, 2863);
+            _lblMaxSpeed.Location = new Point(9, 272);
             _lblMaxSpeed.Name = "_lblMaxSpeed";
-            _lblMaxSpeed.Size = new Size(73, 17);
+            _lblMaxSpeed.Size = new Size(67, 15);
             _lblMaxSpeed.TabIndex = 90;
             _lblMaxSpeed.Text = "Max speed";
             // 
@@ -3367,9 +3631,9 @@ namespace HS175D.Forms
             _lblMaxClimb.AutoSize = true;
             _lblMaxClimb.BackColor = Color.Transparent;
             _lblMaxClimb.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblMaxClimb.Location = new Point(9, 2919);
+            _lblMaxClimb.Location = new Point(9, 328);
             _lblMaxClimb.Name = "_lblMaxClimb";
-            _lblMaxClimb.Size = new Size(95, 17);
+            _lblMaxClimb.Size = new Size(90, 15);
             _lblMaxClimb.TabIndex = 92;
             _lblMaxClimb.Text = "Max climb rate";
             // 
@@ -3378,9 +3642,9 @@ namespace HS175D.Forms
             _lblMaxYawRate.AutoSize = true;
             _lblMaxYawRate.BackColor = Color.Transparent;
             _lblMaxYawRate.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblMaxYawRate.Location = new Point(9, 2976);
+            _lblMaxYawRate.Location = new Point(9, 385);
             _lblMaxYawRate.Name = "_lblMaxYawRate";
-            _lblMaxYawRate.Size = new Size(86, 17);
+            _lblMaxYawRate.Size = new Size(82, 15);
             _lblMaxYawRate.TabIndex = 94;
             _lblMaxYawRate.Text = "Max yaw rate";
             // 
@@ -3389,9 +3653,9 @@ namespace HS175D.Forms
             _lblOrbitRadius.AutoSize = true;
             _lblOrbitRadius.BackColor = Color.Transparent;
             _lblOrbitRadius.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblOrbitRadius.Location = new Point(9, 3033);
+            _lblOrbitRadius.Location = new Point(9, 442);
             _lblOrbitRadius.Name = "_lblOrbitRadius";
-            _lblOrbitRadius.Size = new Size(78, 17);
+            _lblOrbitRadius.Size = new Size(72, 15);
             _lblOrbitRadius.TabIndex = 96;
             _lblOrbitRadius.Text = "Orbit radius";
             // 
@@ -3400,9 +3664,9 @@ namespace HS175D.Forms
             _lblOrbitHeight.AutoSize = true;
             _lblOrbitHeight.BackColor = Color.Transparent;
             _lblOrbitHeight.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblOrbitHeight.Location = new Point(9, 3089);
+            _lblOrbitHeight.Location = new Point(9, 498);
             _lblOrbitHeight.Name = "_lblOrbitHeight";
-            _lblOrbitHeight.Size = new Size(78, 17);
+            _lblOrbitHeight.Size = new Size(75, 15);
             _lblOrbitHeight.TabIndex = 98;
             _lblOrbitHeight.Text = "Orbit height";
             // 
@@ -3411,9 +3675,9 @@ namespace HS175D.Forms
             _lblOrbitSpeed.AutoSize = true;
             _lblOrbitSpeed.BackColor = Color.Transparent;
             _lblOrbitSpeed.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblOrbitSpeed.Location = new Point(9, 3146);
+            _lblOrbitSpeed.Location = new Point(9, 555);
             _lblOrbitSpeed.Name = "_lblOrbitSpeed";
-            _lblOrbitSpeed.Size = new Size(78, 17);
+            _lblOrbitSpeed.Size = new Size(72, 15);
             _lblOrbitSpeed.TabIndex = 100;
             _lblOrbitSpeed.Text = "Orbit speed";
             // 
@@ -3422,9 +3686,9 @@ namespace HS175D.Forms
             _lblLineDistance.AutoSize = true;
             _lblLineDistance.BackColor = Color.Transparent;
             _lblLineDistance.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineDistance.Location = new Point(9, 3203);
+            _lblLineDistance.Location = new Point(9, 612);
             _lblLineDistance.Name = "_lblLineDistance";
-            _lblLineDistance.Size = new Size(114, 17);
+            _lblLineDistance.Size = new Size(105, 15);
             _lblLineDistance.TabIndex = 102;
             _lblLineDistance.Text = "Line pass distance";
             // 
@@ -3433,9 +3697,9 @@ namespace HS175D.Forms
             _lblLineHeading.AutoSize = true;
             _lblLineHeading.BackColor = Color.Transparent;
             _lblLineHeading.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineHeading.Location = new Point(9, 3259);
+            _lblLineHeading.Location = new Point(9, 668);
             _lblLineHeading.Name = "_lblLineHeading";
-            _lblLineHeading.Size = new Size(113, 17);
+            _lblLineHeading.Size = new Size(103, 15);
             _lblLineHeading.TabIndex = 104;
             _lblLineHeading.Text = "Line pass heading";
             // 
@@ -3444,9 +3708,9 @@ namespace HS175D.Forms
             _lblLineSpeed.AutoSize = true;
             _lblLineSpeed.BackColor = Color.Transparent;
             _lblLineSpeed.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblLineSpeed.Location = new Point(9, 3316);
+            _lblLineSpeed.Location = new Point(9, 725);
             _lblLineSpeed.Name = "_lblLineSpeed";
-            _lblLineSpeed.Size = new Size(102, 17);
+            _lblLineSpeed.Size = new Size(92, 15);
             _lblLineSpeed.TabIndex = 106;
             _lblLineSpeed.Text = "Line pass speed";
             // 
@@ -3455,9 +3719,9 @@ namespace HS175D.Forms
             _lblWindSpeed.AutoSize = true;
             _lblWindSpeed.BackColor = Color.Transparent;
             _lblWindSpeed.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblWindSpeed.Location = new Point(9, 3373);
+            _lblWindSpeed.Location = new Point(9, 782);
             _lblWindSpeed.Name = "_lblWindSpeed";
-            _lblWindSpeed.Size = new Size(78, 17);
+            _lblWindSpeed.Size = new Size(72, 15);
             _lblWindSpeed.TabIndex = 108;
             _lblWindSpeed.Text = "Wind speed";
             // 
@@ -3466,9 +3730,9 @@ namespace HS175D.Forms
             _lblWindDir.AutoSize = true;
             _lblWindDir.BackColor = Color.Transparent;
             _lblWindDir.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblWindDir.Location = new Point(9, 3429);
+            _lblWindDir.Location = new Point(9, 838);
             _lblWindDir.Name = "_lblWindDir";
-            _lblWindDir.Size = new Size(70, 17);
+            _lblWindDir.Size = new Size(67, 15);
             _lblWindDir.TabIndex = 110;
             _lblWindDir.Text = "Wind from";
             // 
@@ -3477,9 +3741,9 @@ namespace HS175D.Forms
             _lblGustTo.AutoSize = true;
             _lblGustTo.BackColor = Color.Transparent;
             _lblGustTo.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblGustTo.Location = new Point(9, 3486);
+            _lblGustTo.Location = new Point(9, 895);
             _lblGustTo.Name = "_lblGustTo";
-            _lblGustTo.Size = new Size(50, 17);
+            _lblGustTo.Size = new Size(48, 15);
             _lblGustTo.TabIndex = 112;
             _lblGustTo.Text = "Gust to";
             // 
@@ -3488,9 +3752,9 @@ namespace HS175D.Forms
             _lblGustPeriod.AutoSize = true;
             _lblGustPeriod.BackColor = Color.Transparent;
             _lblGustPeriod.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblGustPeriod.Location = new Point(9, 3543);
+            _lblGustPeriod.Location = new Point(9, 952);
             _lblGustPeriod.Name = "_lblGustPeriod";
-            _lblGustPeriod.Size = new Size(77, 17);
+            _lblGustPeriod.Size = new Size(72, 15);
             _lblGustPeriod.TabIndex = 114;
             _lblGustPeriod.Text = "Gust period";
             // 
@@ -3499,32 +3763,62 @@ namespace HS175D.Forms
             _lblWindWander.AutoSize = true;
             _lblWindWander.BackColor = Color.Transparent;
             _lblWindWander.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblWindWander.Location = new Point(9, 3599);
+            _lblWindWander.Location = new Point(9, 1008);
             _lblWindWander.Name = "_lblWindWander";
-            _lblWindWander.Size = new Size(107, 17);
+            _lblWindWander.Size = new Size(104, 15);
             _lblWindWander.TabIndex = 116;
             _lblWindWander.Text = "Direction wander";
             // 
-            // _lblSec12
+            // _btnToggleFlightWeather
             // 
-            _lblSec12.AutoSize = true;
-            _lblSec12.BackColor = Color.Transparent;
-            _lblSec12.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec12.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec12.Location = new Point(9, 3735);
-            _lblSec12.Name = "_lblSec12";
-            _lblSec12.Size = new Size(47, 15);
-            _lblSec12.TabIndex = 120;
-            _lblSec12.Text = "STICKS";
+            _btnToggleFlightWeather.BackColor = Color.Transparent;
+            _btnToggleFlightWeather.FlatAppearance.BorderSize = 0;
+            _btnToggleFlightWeather.FlatStyle = FlatStyle.Flat;
+            _btnToggleFlightWeather.Font = new Font("Segoe UI", 8F);
+            _btnToggleFlightWeather.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleFlightWeather.Location = new Point(0, 0);
+            _btnToggleFlightWeather.Name = "_btnToggleFlightWeather";
+            _btnToggleFlightWeather.Size = new Size(18, 18);
+            _btnToggleFlightWeather.TabIndex = 82;
+            _btnToggleFlightWeather.Text = "▾";
+            _btnToggleFlightWeather.UseVisualStyleBackColor = false;
+            // 
+            // _grpSticks
+            // 
+            _grpSticks.BackColor = Color.FromArgb(45, 51, 59);
+            _grpSticks.Controls.Add(_lblStickHeight);
+            _grpSticks.Controls.Add(_sldStickHeight);
+            _grpSticks.Controls.Add(_lblStickSpacing);
+            _grpSticks.Controls.Add(_sldStickSpacing);
+            _grpSticks.Controls.Add(_lblRingOpacity);
+            _grpSticks.Controls.Add(_sldRingOpacity);
+            _grpSticks.Controls.Add(_lblKnobOpacity);
+            _grpSticks.Controls.Add(_sldKnobOpacity);
+            _grpSticks.Controls.Add(_lblRingHue);
+            _grpSticks.Controls.Add(_sldRingHue);
+            _grpSticks.Controls.Add(_lblKnobHue);
+            _grpSticks.Controls.Add(_sldKnobHue);
+            _grpSticks.Controls.Add(_lblStickSize);
+            _grpSticks.Controls.Add(_sldStickSize);
+            _grpSticks.Controls.Add(_chkShowSticks);
+            _grpSticks.Controls.Add(_btnResetSticks);
+            _grpSticks.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpSticks.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpSticks.Location = new Point(3, 0);
+            _grpSticks.Name = "_grpSticks";
+            _grpSticks.Size = new Size(285, 515);
+            _grpSticks.TabIndex = 120;
+            _grpSticks.TabStop = false;
+            _grpSticks.Text = "STICKS";
             // 
             // _lblStickHeight
             // 
             _lblStickHeight.AutoSize = true;
             _lblStickHeight.BackColor = Color.Transparent;
             _lblStickHeight.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblStickHeight.Location = new Point(9, 3760);
+            _lblStickHeight.Location = new Point(9, 45);
             _lblStickHeight.Name = "_lblStickHeight";
-            _lblStickHeight.Size = new Size(46, 17);
+            _lblStickHeight.Size = new Size(45, 15);
             _lblStickHeight.TabIndex = 121;
             _lblStickHeight.Text = "Height";
             // 
@@ -3533,9 +3827,9 @@ namespace HS175D.Forms
             _lblStickSpacing.AutoSize = true;
             _lblStickSpacing.BackColor = Color.Transparent;
             _lblStickSpacing.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblStickSpacing.Location = new Point(9, 3817);
+            _lblStickSpacing.Location = new Point(9, 102);
             _lblStickSpacing.Name = "_lblStickSpacing";
-            _lblStickSpacing.Size = new Size(54, 17);
+            _lblStickSpacing.Size = new Size(50, 15);
             _lblStickSpacing.TabIndex = 123;
             _lblStickSpacing.Text = "Spacing";
             // 
@@ -3544,9 +3838,9 @@ namespace HS175D.Forms
             _lblRingOpacity.AutoSize = true;
             _lblRingOpacity.BackColor = Color.Transparent;
             _lblRingOpacity.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblRingOpacity.Location = new Point(9, 3874);
+            _lblRingOpacity.Location = new Point(9, 159);
             _lblRingOpacity.Name = "_lblRingOpacity";
-            _lblRingOpacity.Size = new Size(114, 17);
+            _lblRingOpacity.Size = new Size(108, 15);
             _lblRingOpacity.TabIndex = 125;
             _lblRingOpacity.Text = "Outer ring opacity";
             // 
@@ -3555,9 +3849,9 @@ namespace HS175D.Forms
             _lblKnobOpacity.AutoSize = true;
             _lblKnobOpacity.BackColor = Color.Transparent;
             _lblKnobOpacity.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblKnobOpacity.Location = new Point(9, 3930);
+            _lblKnobOpacity.Location = new Point(9, 215);
             _lblKnobOpacity.Name = "_lblKnobOpacity";
-            _lblKnobOpacity.Size = new Size(117, 17);
+            _lblKnobOpacity.Size = new Size(113, 15);
             _lblKnobOpacity.TabIndex = 127;
             _lblKnobOpacity.Text = "Inner circle opacity";
             // 
@@ -3566,9 +3860,9 @@ namespace HS175D.Forms
             _lblRingHue.AutoSize = true;
             _lblRingHue.BackColor = Color.Transparent;
             _lblRingHue.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblRingHue.Location = new Point(9, 3987);
+            _lblRingHue.Location = new Point(9, 272);
             _lblRingHue.Name = "_lblRingHue";
-            _lblRingHue.Size = new Size(109, 17);
+            _lblRingHue.Size = new Size(103, 15);
             _lblRingHue.TabIndex = 129;
             _lblRingHue.Text = "Outer ring colour";
             // 
@@ -3577,9 +3871,9 @@ namespace HS175D.Forms
             _lblKnobHue.AutoSize = true;
             _lblKnobHue.BackColor = Color.Transparent;
             _lblKnobHue.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblKnobHue.Location = new Point(9, 4044);
+            _lblKnobHue.Location = new Point(9, 329);
             _lblKnobHue.Name = "_lblKnobHue";
-            _lblKnobHue.Size = new Size(112, 17);
+            _lblKnobHue.Size = new Size(108, 15);
             _lblKnobHue.TabIndex = 131;
             _lblKnobHue.Text = "Inner circle colour";
             // 
@@ -3588,32 +3882,59 @@ namespace HS175D.Forms
             _lblStickSize.AutoSize = true;
             _lblStickSize.BackColor = Color.Transparent;
             _lblStickSize.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblStickSize.Location = new Point(9, 4100);
+            _lblStickSize.Location = new Point(9, 385);
             _lblStickSize.Name = "_lblStickSize";
-            _lblStickSize.Size = new Size(60, 17);
+            _lblStickSize.Size = new Size(59, 15);
             _lblStickSize.TabIndex = 133;
             _lblStickSize.Text = "Stick size";
             // 
-            // _lblSec13
+            // _btnToggleSticks
             // 
-            _lblSec13.AutoSize = true;
-            _lblSec13.BackColor = Color.Transparent;
-            _lblSec13.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec13.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec13.Location = new Point(9, 4236);
-            _lblSec13.Name = "_lblSec13";
-            _lblSec13.Size = new Size(92, 15);
-            _lblSec13.TabIndex = 137;
-            _lblSec13.Text = "PERFORMANCE";
+            _btnToggleSticks.BackColor = Color.Transparent;
+            _btnToggleSticks.FlatAppearance.BorderSize = 0;
+            _btnToggleSticks.FlatStyle = FlatStyle.Flat;
+            _btnToggleSticks.Font = new Font("Segoe UI", 8F);
+            _btnToggleSticks.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleSticks.Location = new Point(0, 0);
+            _btnToggleSticks.Name = "_btnToggleSticks";
+            _btnToggleSticks.Size = new Size(18, 18);
+            _btnToggleSticks.TabIndex = 121;
+            _btnToggleSticks.Text = "▾";
+            _btnToggleSticks.UseVisualStyleBackColor = false;
+            // 
+            // _grpPerformance
+            // 
+            _grpPerformance.BackColor = Color.FromArgb(45, 51, 59);
+            _grpPerformance.Controls.Add(_lblResolution);
+            _grpPerformance.Controls.Add(_cmbResolution);
+            _grpPerformance.Controls.Add(_lblPriority);
+            _grpPerformance.Controls.Add(_cmbPriority);
+            _grpPerformance.Controls.Add(_lblCaptureMethod);
+            _grpPerformance.Controls.Add(_cmbCaptureMethod);
+            _grpPerformance.Controls.Add(_lblVideoSize);
+            _grpPerformance.Controls.Add(_sldVideoSize);
+            _grpPerformance.Controls.Add(_lblPollDelay);
+            _grpPerformance.Controls.Add(_sldPollDelay);
+            _grpPerformance.Controls.Add(_lblRenderQuality);
+            _grpPerformance.Controls.Add(_sldRenderQuality);
+            _grpPerformance.Controls.Add(_btnResetPerf);
+            _grpPerformance.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpPerformance.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpPerformance.Location = new Point(3, 0);
+            _grpPerformance.Name = "_grpPerformance";
+            _grpPerformance.Size = new Size(285, 425);
+            _grpPerformance.TabIndex = 137;
+            _grpPerformance.TabStop = false;
+            _grpPerformance.Text = "PERFORMANCE";
             // 
             // _lblVideoSize
             // 
             _lblVideoSize.AutoSize = true;
             _lblVideoSize.BackColor = Color.Transparent;
             _lblVideoSize.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblVideoSize.Location = new Point(9, 4428);
+            _lblVideoSize.Location = new Point(9, 212);
             _lblVideoSize.Name = "_lblVideoSize";
-            _lblVideoSize.Size = new Size(113, 17);
+            _lblVideoSize.Size = new Size(103, 15);
             _lblVideoSize.TabIndex = 144;
             _lblVideoSize.Text = "Video display size";
             // 
@@ -3622,9 +3943,9 @@ namespace HS175D.Forms
             _lblPollDelay.AutoSize = true;
             _lblPollDelay.BackColor = Color.Transparent;
             _lblPollDelay.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblPollDelay.Location = new Point(9, 4485);
+            _lblPollDelay.Location = new Point(9, 269);
             _lblPollDelay.Name = "_lblPollDelay";
-            _lblPollDelay.Size = new Size(115, 17);
+            _lblPollDelay.Size = new Size(106, 15);
             _lblPollDelay.TabIndex = 146;
             _lblPollDelay.Text = "Capture poll delay";
             // 
@@ -3633,23 +3954,88 @@ namespace HS175D.Forms
             _lblRenderQuality.AutoSize = true;
             _lblRenderQuality.BackColor = Color.Transparent;
             _lblRenderQuality.ForeColor = Color.FromArgb(201, 209, 217);
-            _lblRenderQuality.Location = new Point(9, 4541);
+            _lblRenderQuality.Location = new Point(9, 325);
             _lblRenderQuality.Name = "_lblRenderQuality";
-            _lblRenderQuality.Size = new Size(169, 17);
+            _lblRenderQuality.Size = new Size(164, 15);
             _lblRenderQuality.TabIndex = 148;
             _lblRenderQuality.Text = "Render quality (next launch)";
             // 
-            // _lblSec14
+            // _btnTogglePerformance
             // 
-            _lblSec14.AutoSize = true;
-            _lblSec14.BackColor = Color.Transparent;
-            _lblSec14.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _lblSec14.ForeColor = Color.FromArgb(139, 148, 158);
-            _lblSec14.Location = new Point(9, 4646);
-            _lblSec14.Name = "_lblSec14";
-            _lblSec14.Size = new Size(104, 15);
-            _lblSec14.TabIndex = 151;
-            _lblSec14.Text = "AIRSIM OPTIONS";
+            _btnTogglePerformance.BackColor = Color.Transparent;
+            _btnTogglePerformance.FlatAppearance.BorderSize = 0;
+            _btnTogglePerformance.FlatStyle = FlatStyle.Flat;
+            _btnTogglePerformance.Font = new Font("Segoe UI", 8F);
+            _btnTogglePerformance.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnTogglePerformance.Location = new Point(0, 0);
+            _btnTogglePerformance.Name = "_btnTogglePerformance";
+            _btnTogglePerformance.Size = new Size(18, 18);
+            _btnTogglePerformance.TabIndex = 138;
+            _btnTogglePerformance.Text = "▾";
+            _btnTogglePerformance.UseVisualStyleBackColor = false;
+            // 
+            // _grpAirSimOptions
+            // 
+            _grpAirSimOptions.BackColor = Color.FromArgb(45, 51, 59);
+            _grpAirSimOptions.Controls.Add(_chkHideMessages);
+            _grpAirSimOptions.Controls.Add(_chkShowTelemetry);
+            _grpAirSimOptions.Controls.Add(_lblTelemetryColor);
+            _grpAirSimOptions.Controls.Add(_btnTelemetryColor);
+            _grpAirSimOptions.Controls.Add(_lblTelemetryFontSize);
+            _grpAirSimOptions.Controls.Add(_numTelemetryFontSize);
+            _grpAirSimOptions.Controls.Add(_btnResetAirSim);
+            _grpAirSimOptions.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _grpAirSimOptions.ForeColor = Color.FromArgb(139, 148, 158);
+            _grpAirSimOptions.Location = new Point(3, 0);
+            _grpAirSimOptions.Name = "_grpAirSimOptions";
+            _grpAirSimOptions.Size = new Size(285, 210);
+            _grpAirSimOptions.TabIndex = 151;
+            _grpAirSimOptions.TabStop = false;
+            _grpAirSimOptions.Text = "AIRSIM OPTIONS";
+            // 
+            // _btnToggleAirSimOptions
+            // 
+            _btnToggleAirSimOptions.BackColor = Color.Transparent;
+            _btnToggleAirSimOptions.FlatAppearance.BorderSize = 0;
+            _btnToggleAirSimOptions.FlatStyle = FlatStyle.Flat;
+            _btnToggleAirSimOptions.Font = new Font("Segoe UI", 8F);
+            _btnToggleAirSimOptions.ForeColor = Color.FromArgb(139, 148, 158);
+            _btnToggleAirSimOptions.Location = new Point(0, 0);
+            _btnToggleAirSimOptions.Name = "_btnToggleAirSimOptions";
+            _btnToggleAirSimOptions.Size = new Size(18, 18);
+            _btnToggleAirSimOptions.TabIndex = 152;
+            _btnToggleAirSimOptions.Text = "▾";
+            _btnToggleAirSimOptions.UseVisualStyleBackColor = false;
+            // 
+            // _btnSettingsExpandAll
+            // 
+            _btnSettingsExpandAll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnSettingsExpandAll.BackColor = Color.FromArgb(55, 62, 71);
+            _btnSettingsExpandAll.FlatAppearance.BorderColor = Color.FromArgb(68, 76, 86);
+            _btnSettingsExpandAll.FlatStyle = FlatStyle.Flat;
+            _btnSettingsExpandAll.Font = new Font("Segoe UI", 8F);
+            _btnSettingsExpandAll.ForeColor = Color.FromArgb(201, 209, 217);
+            _btnSettingsExpandAll.Location = new Point(1228, 130);
+            _btnSettingsExpandAll.Name = "_btnSettingsExpandAll";
+            _btnSettingsExpandAll.Size = new Size(20, 18);
+            _btnSettingsExpandAll.TabIndex = 500;
+            _btnSettingsExpandAll.Text = "▾▾";
+            _btnSettingsExpandAll.UseVisualStyleBackColor = false;
+            // 
+            // _btnSettingsCollapseAll
+            // 
+            _btnSettingsCollapseAll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnSettingsCollapseAll.BackColor = Color.FromArgb(55, 62, 71);
+            _btnSettingsCollapseAll.FlatAppearance.BorderColor = Color.FromArgb(68, 76, 86);
+            _btnSettingsCollapseAll.FlatStyle = FlatStyle.Flat;
+            _btnSettingsCollapseAll.Font = new Font("Segoe UI", 8F);
+            _btnSettingsCollapseAll.ForeColor = Color.FromArgb(201, 209, 217);
+            _btnSettingsCollapseAll.Location = new Point(1252, 130);
+            _btnSettingsCollapseAll.Name = "_btnSettingsCollapseAll";
+            _btnSettingsCollapseAll.Size = new Size(20, 18);
+            _btnSettingsCollapseAll.TabIndex = 501;
+            _btnSettingsCollapseAll.Text = "▸▸";
+            _btnSettingsCollapseAll.UseVisualStyleBackColor = false;
             // 
             // _video
             // 
@@ -3657,7 +4043,7 @@ namespace HS175D.Forms
             _video.Dock = DockStyle.Fill;
             _video.Location = new Point(0, 0);
             _video.Name = "_video";
-            _video.Size = new Size(1035, 316);
+            _video.Size = new Size(961, 316);
             _video.TabIndex = 31;
             _video.TabStop = false;
             // 
@@ -3669,12 +4055,11 @@ namespace HS175D.Forms
             _videoArea.Controls.Add(_altCorrectionLight);
             _videoArea.Controls.Add(_horizCorrectionLight);
             _videoArea.Controls.Add(_yawCorrectionLight);
-            _videoArea.Controls.Add(_detectLog);
             _videoArea.Controls.Add(_streetView);
             _videoArea.Controls.Add(_video);
             _videoArea.Location = new Point(3, 152);
             _videoArea.Name = "_videoArea";
-            _videoArea.Size = new Size(885, 316);
+            _videoArea.Size = new Size(961, 316);
             _videoArea.TabIndex = 31;
             // 
             // AirSimStreetForm
@@ -3687,6 +4072,7 @@ namespace HS175D.Forms
             Controls.Add(_btnArm);
             Controls.Add(_btnTakeoff);
             Controls.Add(_btnLand);
+            Controls.Add(_detectLog);
             Controls.Add(_btnHover);
             Controls.Add(_btnSticksLive);
             Controls.Add(_btnDetect);
@@ -3715,6 +4101,8 @@ namespace HS175D.Forms
             Controls.Add(_dotSticks);
             Controls.Add(_dotGamepad);
             Controls.Add(_settingsScroll);
+            Controls.Add(_btnSettingsExpandAll);
+            Controls.Add(_btnSettingsCollapseAll);
             Controls.Add(_menu);
             Controls.Add(_videoArea);
             MainMenuStrip = _menu;
@@ -3737,6 +4125,12 @@ namespace HS175D.Forms
             ((System.ComponentModel.ISupportInitialize)_sldLineDetectAngle).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineDetectDensity).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldLineDetectMinLen).EndInit();
+            _grpLsdDetection.ResumeLayout(false);
+            _grpLsdDetection.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectScale).EndInit();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectAngle).EndInit();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectDensity).EndInit();
+            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectMinLen).EndInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMergeRadius).EndInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMinLength).EndInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsCollinearTol).EndInit();
@@ -3747,11 +4141,10 @@ namespace HS175D.Forms
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMinLiftLen).EndInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsVerticalTol).EndInit();
             ((System.ComponentModel.ISupportInitialize)_numSweepStepsMaxWallHeight).EndInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectScale).EndInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectAngle).EndInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectDensity).EndInit();
-            ((System.ComponentModel.ISupportInitialize)_numSweepStepsDetectMinLen).EndInit();
+            _grpLiveSweep.ResumeLayout(false);
+            _grpLiveSweep.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)_numSweepDelayMs).EndInit();
+            ((System.ComponentModel.ISupportInitialize)_numTelemetryFontSize).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldWorldGridSpacingM).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldWorldGridRadiusM).EndInit();
             ((System.ComponentModel.ISupportInitialize)_sldMinDetectConf).EndInit();
@@ -3793,7 +4186,33 @@ namespace HS175D.Forms
             _menu.ResumeLayout(false);
             _menu.PerformLayout();
             _settingsScroll.Content.ResumeLayout(false);
-            _settingsScroll.Content.PerformLayout();
+            _grpConnection.ResumeLayout(false);
+            _grpConnection.PerformLayout();
+            _grpCamera.ResumeLayout(false);
+            _grpCamera.PerformLayout();
+            _grpTrim.ResumeLayout(false);
+            _grpTrim.PerformLayout();
+            _grpDetection.ResumeLayout(false);
+            _grpDetection.PerformLayout();
+            _grpCarve.ResumeLayout(false);
+            _grpCarve.PerformLayout();
+            _grpLineGraph.ResumeLayout(false);
+            _grpLineGraph.PerformLayout();
+            _grpFlightRecording.ResumeLayout(false);
+            _grpWorldGrid.ResumeLayout(false);
+            _grpWorldGrid.PerformLayout();
+            _grpCapture.ResumeLayout(false);
+            _grpCapture.PerformLayout();
+            _grpView.ResumeLayout(false);
+            _grpView.PerformLayout();
+            _grpFlightWeather.ResumeLayout(false);
+            _grpFlightWeather.PerformLayout();
+            _grpSticks.ResumeLayout(false);
+            _grpSticks.PerformLayout();
+            _grpPerformance.ResumeLayout(false);
+            _grpPerformance.PerformLayout();
+            _grpAirSimOptions.ResumeLayout(false);
+            _grpAirSimOptions.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)_video).EndInit();
             _videoArea.ResumeLayout(false);
             ResumeLayout(false);

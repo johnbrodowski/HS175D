@@ -116,6 +116,79 @@ namespace HS175D.Forms
             Update();
         }
 
+        // Collapsible-GroupBox settings sidebar. Every GroupBox/toggle Button here is a real
+        // Designer field (AirSimStreetForm.Designer.cs) with a baked Location relative to its own
+        // box - this class only repositions/shows/hides those pre-existing fields, mirroring
+        // AirSimPanel.cs's SidebarSection/RelayoutSidebar (the proven pattern for driving
+        // FlatScrollHost.Content from a list of collapsible sections).
+        sealed class SettingsGroup
+        {
+            public GroupBox Box = null!;
+            public Button Toggle = null!;
+            public int ExpandedHeight;
+            public bool Expanded = true;
+        }
+        readonly List<SettingsGroup> _settingsGroups = new();
+
+        void InitSettingsGroups()
+        {
+            void Reg(GroupBox box, Button toggle) =>
+                _settingsGroups.Add(new SettingsGroup { Box = box, Toggle = toggle, ExpandedHeight = box.Height });
+
+            Reg(_grpConnection, _btnToggleConnection);
+            Reg(_grpCamera, _btnToggleCamera);
+            Reg(_grpTrim, _btnToggleTrim);
+            Reg(_grpDetection, _btnToggleDetection);
+            Reg(_grpCarve, _btnToggleCarve);
+            Reg(_grpLineGraph, _btnToggleLineGraph);
+            Reg(_grpLiveSweep, _btnToggleLiveSweep);
+            Reg(_grpFlightRecording, _btnToggleFlightRecording);
+            Reg(_grpWorldGrid, _btnToggleWorldGrid);
+            Reg(_grpCapture, _btnToggleCapture);
+            Reg(_grpView, _btnToggleView);
+            Reg(_grpFlightWeather, _btnToggleFlightWeather);
+            Reg(_grpSticks, _btnToggleSticks);
+            Reg(_grpPerformance, _btnTogglePerformance);
+            Reg(_grpAirSimOptions, _btnToggleAirSimOptions);
+            Reg(_grpLsdDetection, _btnToggleLsdDetection);
+
+            foreach (var g in _settingsGroups)
+                g.Toggle.Click += (s, e) => { g.Expanded = !g.Expanded; ApplySettingsGroup(g); RelayoutSettingsGroups(); };
+
+            _btnSettingsExpandAll.Click += (s, e) => SetAllSettingsGroups(true);
+            _btnSettingsCollapseAll.Click += (s, e) => SetAllSettingsGroups(false);
+
+            RelayoutSettingsGroups();
+        }
+
+        static void ApplySettingsGroup(SettingsGroup g)
+        {
+            g.Toggle.Text = g.Expanded ? "▾" : "▸";
+            foreach (Control c in g.Box.Controls) c.Visible = g.Expanded;
+            g.Box.Height = g.Expanded ? g.ExpandedHeight : 22;
+        }
+
+        void SetAllSettingsGroups(bool expanded)
+        {
+            foreach (var g in _settingsGroups) { g.Expanded = expanded; ApplySettingsGroup(g); }
+            RelayoutSettingsGroups();
+        }
+
+        void RelayoutSettingsGroups()
+        {
+            int y = 6;
+            foreach (var g in _settingsGroups)
+            {
+                g.Box.Top = y;
+                g.Toggle.Top = y + 3;
+                g.Toggle.Left = g.Box.Right - g.Toggle.Width - 4;
+                g.Toggle.BringToFront();
+                y += g.Box.Height + 6;
+            }
+            _settingsScroll.Content.Height = y + 8;
+            _settingsScroll.ContentChanged();
+        }
+
         // Single-slider colour control: hue only, held at a moderate saturation so every position on
         // the slider lands somewhere readable over video rather than on a screaming primary. Standard
         // HSV->RGB; hue wraps at 360 so the slider's two ends meet.
@@ -1210,6 +1283,8 @@ namespace HS175D.Forms
             // AirSimStreetForm.Designer.cs was rewritten to be actually VS-Designer-openable; the real
             // Designer grammar can't express method calls, conditionals, loops, or closures.)
 
+            InitSettingsGroups();
+
             DiscoverSegModels();
 
             // Restore any previously-saved LINE GRAPH values (AppSettings persists these across
@@ -1613,7 +1688,19 @@ namespace HS175D.Forms
                     Task.Run(() => { try { _videoClient.SimRunConsoleCommand(cmd); } catch { } });
                 }
             };
-            _chkShowTelemetry.CheckedChanged += (s, e) => _telemetry.Visible = _chkShowTelemetry.Checked;
+            // _telemetry is data-only now (see its Designer Visible=false) - no longer wired to
+            // this checkbox's Checked state, which used to flash it visible for a frame on startup
+            // while _settings.Register below applied the persisted Checked value.
+
+            _btnTelemetryColor.Click += (s, e) =>
+            {
+                using var dlg = new ColorDialog { Color = _telemetry.ForeColor, FullOpen = true };
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                _telemetry.ForeColor = dlg.Color;
+                _btnTelemetryColor.BackColor = dlg.Color;
+                RecomposeVideo();
+            };
+            _numTelemetryFontSize.ValueChanged += (s, e) => RecomposeVideo();
 
             BindValueLabel(_lblVideoSize, _sldVideoSize, "Video display size", "%");
             BindValueLabel(_lblPollDelay, _sldPollDelay, "Capture poll delay", "ms");
@@ -1684,7 +1771,7 @@ namespace HS175D.Forms
                         _stickRight.Center = new Point(_videoArea.ClientSize.Width - _stickSideMargin - half, _videoArea.ClientSize.Height - _stickBottomMargin - half);
                         _telemetry.Location = new Point(12, 12);
                         RepositionCorrectionLights();
-                        _detectLog.Location = new Point(12, _videoArea.ClientSize.Height - _detectLog.Height - 10);
+                      //  _detectLog.Location = new Point(12, _videoArea.ClientSize.Height - _detectLog.Height - 10);
                         if (!_repositionPending) break;
                     }
                     // Skipped mid-drag. This is the expensive call on the UI thread (full frame + grid
@@ -2305,6 +2392,17 @@ namespace HS175D.Forms
                         _stickLeft.Draw(g);
                         _stickRight.Draw(g);
                     }
+
+                    // Telemetry readout - drawn straight onto the composite, not as a separate Label:
+                    // WinForms "transparent" Controls only composite against their immediate parent's
+                    // paint, not a sibling PictureBox's continuously-updating frames (see
+                    // JoystickState.cs's doc comment for the same issue with the stick overlays), so a
+                    // transparent-background Label here just shows a stale, ghosted snapshot instead of
+                    // live video. _telemetry.Text still holds the latest string (kept updated wherever
+                    // telemetry arrives - see UiInvoke callback); _telemetry itself stays Visible=false
+                    // and is never painted - this is what actually puts it on screen.
+                    if (_chkShowTelemetry.Checked && !string.IsNullOrEmpty(_telemetry.Text))
+                        DrawTelemetryOverlay(g);
                 }
 
                 // Same-size frames just repaint - .Image keeps its identity, so its layout-triggering
@@ -2320,6 +2418,17 @@ namespace HS175D.Forms
                 else _video.Invalidate();
             }
             finally { _recomposing = false; Monitor.Exit(WindowCapture.GdiLock); }
+        }
+
+        // Same Location/Size/Padding/ForeColor _telemetry was configured with in the Designer -
+        // genuinely transparent background here since it's drawn as part of the same bitmap paint
+        // as the video frame, not a separate composited Control.
+        void DrawTelemetryOverlay(Graphics g)
+        {
+            using var font = new Font("Segoe UI", (float)_numTelemetryFontSize.Value);
+            using var brush = new SolidBrush(_telemetry.ForeColor);
+            var rect = new RectangleF(12 + 8, 12 + 9, 340 - 16, 133 - 18);
+            g.DrawString(_telemetry.Text, font, brush, rect);
         }
 
         // Same aspect-fit math as ScaleToFit's internal `dest` rectangle, but returning the mapping
