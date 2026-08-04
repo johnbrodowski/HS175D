@@ -701,17 +701,24 @@ namespace HS175D.StreetView
                             WpfMedia.ImageSource? src = results[i];
                             if (src != null) SetTile(order[i].X, order[i].Y, src);
                         }
-                        // Deferred rather than called inline: RenderTexture composites the full tile
-                        // grid into one RenderTargetBitmap (up to 8192x4096px for a 16x8 grid) - a real,
-                        // synchronous chunk of work that, called here, blocks THIS WinForms-dispatched
-                        // callback (and therefore the whole shared UI thread) until it finishes. Any
-                        // host embedding this panel's WPF surface directly (AirSimStreetForm's StreetHud
-                        // stick, driven by mouse-move on the SAME thread) visibly locks up for that
-                        // whole duration. Posting the composite as its own WPF Dispatcher item lets this
-                        // callback return immediately, so already-queued input (a stick mid-drag) gets
-                        // processed before the composite's own turn comes up, instead of being stuck
-                        // behind it.
-                        _viewer.Dispatcher.BeginInvoke(WpfThreading.DispatcherPriority.Background, new Action(RenderTexture));
+                        // Composited on a throwaway background thread instead of via RenderTexture()
+                        // (still used by SetTile's placeholder grid above, and left untouched) - the
+                        // composite is real, synchronous WPF render work (up to 8192x4096px for a 16x8
+                        // grid), and deferring WHEN it runs on the main thread (an earlier fix) only
+                        // controls scheduling order, not how long it blocks once it starts: WPF's
+                        // Dispatcher can't preempt a Render() call mid-execution. Building a SEPARATE,
+                        // disposable tile grid on its OWN STA thread (never touching _tileGrid, which the
+                        // main thread also uses) means this can't race a later hop's own composite the
+                        // way rendering the SHARED _tileGrid across multiple deferred turns did - each
+                        // load gets its own private copy of `results`/`order` (already local to this
+                        // LoadAsync call) and its own thread, nothing shared to corrupt. The finished
+                        // bitmap is Frozen before crossing back, which is what makes it safe to read from
+                        // the main thread at all.
+                        int generation = ++_renderGeneration;
+                        ComposeTextureOnBackgroundThread(meta.Cols, meta.Rows, results, order, bmp =>
+                        {
+                            BeginInvoke(() => { if (generation == _renderGeneration) _viewer.PanoramaImage = bmp; });
+                        });
                         SetStatus(failed == 0
                             ? $"{meta.Links.Count} link(s) nearby."
                             : $"{meta.Links.Count} link(s) nearby ({failed} tile(s) failed - see StreetViewCache/log.txt).");
@@ -782,6 +789,61 @@ namespace HS175D.StreetView
             var row = (WpfControls.StackPanel)_tileGrid.Children[y];
             if (x >= row.Children.Count) return;
             ((WpfControls.Image)row.Children[x]).Source = src;
+        }
+
+        // Bumped each time a new composite is kicked off (see ComposeTextureOnBackgroundThread's
+        // caller) - guards against a slower-finishing OLDER hop's background composite overwriting a
+        // newer one that happened to finish first, purely an ordering race (unlike the shared-state
+        // corruption a previous, since-reverted attempt hit): both composites are independently correct,
+        // this just makes sure the freshest one wins.
+        int _renderGeneration;
+
+        // Builds and renders a completely SEPARATE, throwaway tile-grid visual tree on its own STA
+        // thread, rather than touching _tileGrid (which the main thread also owns and displays via
+        // ReWorkbench's Street View tab). `results`/`order` are already local to the calling LoadAsync
+        // invocation, so two overlapping loads each get their own private copies and their own thread -
+        // nothing shared between them to race or corrupt. WPF elements are safe to construct and render
+        // entirely within one background thread's own execution as long as nothing crosses back to
+        // another thread while still mutable; Freeze() on the finished bitmap is what makes handing it
+        // back to the UI thread (via onComplete) safe.
+        static void ComposeTextureOnBackgroundThread(int cols, int rows, WpfMedia.ImageSource?[] results,
+            List<(int X, int Y)> order, Action<WpfImaging.BitmapSource> onComplete)
+        {
+            var thread = new System.Threading.Thread(() =>
+            {
+                var tileGrid = new WpfControls.StackPanel { Orientation = WpfControls.Orientation.Vertical };
+                for (int y = 0; y < rows; y++)
+                {
+                    var row = new WpfControls.StackPanel { Orientation = WpfControls.Orientation.Horizontal };
+                    for (int x = 0; x < cols; x++) row.Children.Add(new WpfControls.Image());
+                    tileGrid.Children.Add(row);
+                }
+                for (int i = 0; i < order.Count && i < results.Length; i++)
+                {
+                    WpfMedia.ImageSource? src = results[i];
+                    if (src == null) continue;
+                    (int x, int y) = order[i];
+                    if (y >= tileGrid.Children.Count) continue;
+                    var row = (WpfControls.StackPanel)tileGrid.Children[y];
+                    if (x >= row.Children.Count) continue;
+                    ((WpfControls.Image)row.Children[x]).Source = src;
+                }
+
+                int w = cols * TileSizePx, h = rows * TileSizePx;
+                var canvas = new WpfControls.Canvas { Width = w, Height = h };
+                canvas.Children.Add(tileGrid);
+                canvas.Measure(new System.Windows.Size(w, h));
+                canvas.Arrange(new System.Windows.Rect(new System.Windows.Size(w, h)));
+                tileGrid.UpdateLayout();
+
+                var bmp = new WpfImaging.RenderTargetBitmap(w, h, 96, 96, WpfMedia.PixelFormats.Pbgra32);
+                bmp.Render(tileGrid);
+                bmp.Freeze();
+                onComplete(bmp);
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
         }
 
         void RenderTexture()

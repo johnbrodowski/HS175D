@@ -32,8 +32,22 @@ namespace HS175D
         /// they ever reach a caller, since a wireframe pass only cares about edges long enough to be
         /// structural. Never throws - returns empty on any failure so a bad/disposed frame can't take
         /// down whatever loop is polling this every tick; check LastError to tell that apart from
-        /// "ran fine, found nothing above threshold".</summary>
-        public static List<LineSeg> Detect(Bitmap frame, float minLengthPx = 20f)
+        /// "ran fine, found nothing above threshold".
+        ///
+        /// scale/angleThresholdDeg/densityThreshold are LSD's OWN detection-sensitivity parameters
+        /// (previously hardcoded to LineSegmentDetector.Create()'s stock defaults, scale=0.8,
+        /// ang_th=22.5, density_th=0.7 - i.e. never exposed at all): scale is how much LSD downsamples
+        /// the image before detecting (lower = faster/smoother but loses fine edges; 1.0 = full
+        /// resolution, most detail). angleThresholdDeg is how much adjacent pixel gradients are allowed
+        /// to vary and still be grouped into the same line region (higher = more permissive merging,
+        /// can bridge across real corners; lower = stricter, can fragment one straight edge into
+        /// several). densityThreshold is the minimum fraction of aligned pixels a candidate region needs
+        /// to be kept (higher = fewer, more solid lines; lower = more lines, more noise). These are
+        /// upstream of every graph-cleanup slider in LineGraph.Build - no amount of merge/collinear/
+        /// parallel tuning there can recover an edge LSD itself never found, or filter out fragments it
+        /// over-detected, as cleanly as tuning detection sensitivity at the source.</summary>
+        public static List<LineSeg> Detect(Bitmap frame, float minLengthPx = 20f, double scale = 0.8,
+            double angleThresholdDeg = 22.5, double densityThreshold = 0.7)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             LastError = null;
@@ -43,7 +57,7 @@ namespace HS175D
                 using var gray = new Mat();
                 Cv2.CvtColor(mat, gray, ColorConversionCodes.BGR2GRAY);
 
-                using var lsd = LineSegmentDetector.Create();
+                using var lsd = LineSegmentDetector.Create(scale: scale, angTh: angleThresholdDeg, densityTh: densityThreshold);
                 lsd.Detect(gray, out Vec4f[] lines, out _, out _, out _);
                 LastRawCount = lines.Length;
 

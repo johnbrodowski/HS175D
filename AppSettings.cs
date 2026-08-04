@@ -37,6 +37,12 @@ namespace HS175D
         public static int? LineCaptureMinTimeMs { get; set; }
         public static int? LineCaptureMinDistCm { get; set; }
         public static int? LineCaptureMinRotDeg { get; set; }
+        // LSD's OWN detection-sensitivity parameters (CvLineDetector.Detect), previously hardcoded to
+        // OpenCV's stock defaults and never exposed - see CvLineDetector.cs's own doc comment.
+        public static int? LineDetectScale { get; set; }
+        public static int? LineDetectAngleDeg { get; set; }
+        public static int? LineDetectDensity { get; set; }
+        public static int? LineDetectMinLenPx { get; set; }
 
         // AirSim tab's WORLD GRID overlay (DrawWorldGrid in AirSimPanel.cs).
         public static int? WorldGridSpacingM { get; set; }
@@ -64,6 +70,10 @@ namespace HS175D
                 LineCaptureMinTimeMs = s.LineCaptureMinTimeMs;
                 LineCaptureMinDistCm = s.LineCaptureMinDistCm;
                 LineCaptureMinRotDeg = s.LineCaptureMinRotDeg;
+                LineDetectScale = s.LineDetectScale;
+                LineDetectAngleDeg = s.LineDetectAngleDeg;
+                LineDetectDensity = s.LineDetectDensity;
+                LineDetectMinLenPx = s.LineDetectMinLenPx;
                 WorldGridSpacingM = s.WorldGridSpacingM;
                 WorldGridRadiusM = s.WorldGridRadiusM;
             }
@@ -92,6 +102,10 @@ namespace HS175D
                         LineCaptureMinTimeMs = LineCaptureMinTimeMs,
                         LineCaptureMinDistCm = LineCaptureMinDistCm,
                         LineCaptureMinRotDeg = LineCaptureMinRotDeg,
+                        LineDetectScale = LineDetectScale,
+                        LineDetectAngleDeg = LineDetectAngleDeg,
+                        LineDetectDensity = LineDetectDensity,
+                        LineDetectMinLenPx = LineDetectMinLenPx,
                         WorldGridSpacingM = WorldGridSpacingM,
                         WorldGridRadiusM = WorldGridRadiusM
                     }, new JsonSerializerOptions { WriteIndented = true }));
@@ -119,6 +133,10 @@ namespace HS175D
             public int? LineCaptureMinTimeMs { get; set; }
             public int? LineCaptureMinDistCm { get; set; }
             public int? LineCaptureMinRotDeg { get; set; }
+            public int? LineDetectScale { get; set; }
+            public int? LineDetectAngleDeg { get; set; }
+            public int? LineDetectDensity { get; set; }
+            public int? LineDetectMinLenPx { get; set; }
             public int? WorldGridSpacingM { get; set; }
             public int? WorldGridRadiusM { get; set; }
         }

@@ -825,7 +825,7 @@ namespace HS175D.Forms
         // produced the CURRENTLY-shown result, so a stationary drone with untouched sliders doesn't
         // pay for a fresh LSD/graph/lift pass every ~250ms tick just to reproduce the same thing.
         FramePose? _lastLineProcessedPose;
-        (int, int, int, int, int, int, int, int, int, int)? _lastLineSliderSnapshot;
+        (int, int, int, int, int, int, int, int, int, int, int, int, int, int)? _lastLineSliderSnapshot;
         string _lastLineStatus = "";
         // Live tunables for LineGraph.Build (see its own doc comment for what each one does) - read
         // directly off these sliders every DetectionLoop pass, so the effect of a change shows up on
@@ -1229,6 +1229,10 @@ namespace HS175D.Forms
             if (AppSettings.LineCaptureMinTimeMs is { } v10) _sldLineCaptureMinTimeMs.Value = Math.Clamp(v10, _sldLineCaptureMinTimeMs.Minimum, _sldLineCaptureMinTimeMs.Maximum);
             if (AppSettings.LineCaptureMinDistCm is { } v11) _sldLineCaptureMinDistCm.Value = Math.Clamp(v11, _sldLineCaptureMinDistCm.Minimum, _sldLineCaptureMinDistCm.Maximum);
             if (AppSettings.LineCaptureMinRotDeg is { } v12) _sldLineCaptureMinRotDeg.Value = Math.Clamp(v12, _sldLineCaptureMinRotDeg.Minimum, _sldLineCaptureMinRotDeg.Maximum);
+            if (AppSettings.LineDetectScale is { } v13) _sldLineDetectScale.Value = Math.Clamp(v13, _sldLineDetectScale.Minimum, _sldLineDetectScale.Maximum);
+            if (AppSettings.LineDetectAngleDeg is { } v14) _sldLineDetectAngle.Value = Math.Clamp(v14, _sldLineDetectAngle.Minimum, _sldLineDetectAngle.Maximum);
+            if (AppSettings.LineDetectDensity is { } v15) _sldLineDetectDensity.Value = Math.Clamp(v15, _sldLineDetectDensity.Minimum, _sldLineDetectDensity.Maximum);
+            if (AppSettings.LineDetectMinLenPx is { } v16) _sldLineDetectMinLen.Value = Math.Clamp(v16, _sldLineDetectMinLen.Minimum, _sldLineDetectMinLen.Maximum);
             if (AppSettings.WorldGridSpacingM is { } wg1) _sldWorldGridSpacingM.Value = Math.Clamp(wg1, _sldWorldGridSpacingM.Minimum, _sldWorldGridSpacingM.Maximum);
             if (AppSettings.WorldGridRadiusM is { } wg2) _sldWorldGridRadiusM.Value = Math.Clamp(wg2, _sldWorldGridRadiusM.Minimum, _sldWorldGridRadiusM.Maximum);
 
@@ -1465,7 +1469,15 @@ namespace HS175D.Forms
             BindValueLabel(_lblLineCaptureMinTime, _sldLineCaptureMinTimeMs, "Min time between captures", " ms");
             BindValueLabel(_lblLineCaptureMinDist, _sldLineCaptureMinDistCm, "Min distance between captures", " cm");
             BindValueLabel(_lblLineCaptureMinRot, _sldLineCaptureMinRotDeg, "Min rotation between captures", "°");
+            BindValueLabel(_lblLineDetectScale, _sldLineDetectScale, "Detection scale", "%");
+            BindValueLabel(_lblLineDetectAngle, _sldLineDetectAngle, "Detection angle tolerance", "°");
+            BindValueLabel(_lblLineDetectDensity, _sldLineDetectDensity, "Detection density", "%");
+            BindValueLabel(_lblLineDetectMinLen, _sldLineDetectMinLen, "Raw min segment length", " px");
             _btnLinesSweep.Click += (s, e) => ToggleLinesSweep();
+            _btnLiveSweep.Click += (s, e) => ToggleLiveSweep();
+            _btnLiveSweepPrev.Click += (s, e) => StepLiveSweep(-1);
+            _btnLiveSweepNext.Click += (s, e) => StepLiveSweep(1);
+            _liveSweepTimer.Tick += (s, e) => { _liveSweepIndex = (_liveSweepIndex + 1) % _liveSweepCombos.Count; ApplyLiveSweepCombo(); };
 
             _sldLineMergeRadius.ValueChanged += (s, e) => { AppSettings.LineMergeRadiusPx = _sldLineMergeRadius.Value; _appSettingsDirty = true; };
             _sldLineMinLength.ValueChanged += (s, e) => { AppSettings.LineMinLengthPx = _sldLineMinLength.Value; _appSettingsDirty = true; };
@@ -1480,6 +1492,10 @@ namespace HS175D.Forms
             _sldLineCaptureMinTimeMs.ValueChanged += (s, e) => { AppSettings.LineCaptureMinTimeMs = _sldLineCaptureMinTimeMs.Value; _appSettingsDirty = true; };
             _sldLineCaptureMinDistCm.ValueChanged += (s, e) => { AppSettings.LineCaptureMinDistCm = _sldLineCaptureMinDistCm.Value; _appSettingsDirty = true; };
             _sldLineCaptureMinRotDeg.ValueChanged += (s, e) => { AppSettings.LineCaptureMinRotDeg = _sldLineCaptureMinRotDeg.Value; _appSettingsDirty = true; };
+            _sldLineDetectScale.ValueChanged += (s, e) => { AppSettings.LineDetectScale = _sldLineDetectScale.Value; _appSettingsDirty = true; };
+            _sldLineDetectAngle.ValueChanged += (s, e) => { AppSettings.LineDetectAngleDeg = _sldLineDetectAngle.Value; _appSettingsDirty = true; };
+            _sldLineDetectDensity.ValueChanged += (s, e) => { AppSettings.LineDetectDensity = _sldLineDetectDensity.Value; _appSettingsDirty = true; };
+            _sldLineDetectMinLen.ValueChanged += (s, e) => { AppSettings.LineDetectMinLenPx = _sldLineDetectMinLen.Value; _appSettingsDirty = true; };
 
             _btnRecordFlight.Click += (s, e) => { if (_recordingFlight) StopRecordingFlight(); else StartRecordingFlight(); };
             _btnPlayFlight.Click += (s, e) => { if (_flightPlaying) StopFlightPlayback("Playback stopped by operator"); else StartFlightPlayback(); };
@@ -1985,6 +2001,7 @@ namespace HS175D.Forms
             {
                 _shuttingDown = true;   // stop any queued RecomposeVideo from touching frames we're about to dispose
                 _settingsFlush.Stop(); _settingsFlush.Dispose();
+                _liveSweepTimer.Stop(); _liveSweepTimer.Dispose();
                 _settings.Save();
                 if (_appSettingsDirty) AppSettings.Save();
                 lock (_recordGate) { _recorder?.Dispose(); _recorder = null; }
@@ -3899,6 +3916,117 @@ namespace HS175D.Forms
             return $"merge={best.Merge} angle={best.Angle} offset={best.Offset} minLift={best.MinLift} ({best.M.ObjectCount} objects, {best.M.AboveGroundPct}% above ground)";
         }
 
+        // --- Live Sweep: no-flight settings preview ------------------------------------------------
+        // Distinct from RunLinesSweep above (which flies a real pass per combo and logs CSV metrics):
+        // this cycles the CHECKED sliders' cross-product against whatever frame is already captured,
+        // relying entirely on LinePassLoop's existing sliderSnapshot check (see its own comment) to
+        // force an immediate reprocess on every value change - no motion, no flight, nothing else
+        // needed. Each checked slider gets its OWN step count (NumericUpDown next to its checkbox) so a
+        // 0-100 slider can be sampled at 5 points one run and 20 the next, per the operator's own call
+        // on how coarse a look they want.
+        readonly System.Windows.Forms.Timer _liveSweepTimer = new();
+        List<(TrackBar Slider, int[] Values, string Name)> _liveSweepActiveAxes = new();
+        List<int[]> _liveSweepCombos = new();
+        int _liveSweepIndex = -1;
+        bool _liveSweepRunning;
+
+        (TrackBar Slider, CheckBox Include, NumericUpDown Steps, string Name)[] LiveSweepAxes => new[]
+        {
+            (_sldLineMergeRadius, _chkSweepMergeRadius, _numSweepStepsMergeRadius, "Merge radius"),
+            (_sldLineMinLength, _chkSweepMinLength, _numSweepStepsMinLength, "Min edge length"),
+            (_sldLineCollinearTol, _chkSweepCollinearTol, _numSweepStepsCollinearTol, "Collinear tol"),
+            (_sldLineParallelAngleTol, _chkSweepParallelAngleTol, _numSweepStepsParallelAngleTol, "Parallel angle"),
+            (_sldLineParallelOffsetTol, _chkSweepParallelOffsetTol, _numSweepStepsParallelOffsetTol, "Parallel offset"),
+            (_sldLineParallelMaxGap, _chkSweepParallelMaxGap, _numSweepStepsParallelMaxGap, "Parallel gap"),
+            (_sldLineMaxLiftLenM, _chkSweepMaxLiftLen, _numSweepStepsMaxLiftLen, "Max lift len"),
+            (_sldLineMinLiftLenM, _chkSweepMinLiftLen, _numSweepStepsMinLiftLen, "Min lift len"),
+            (_sldLineVerticalTol, _chkSweepVerticalTol, _numSweepStepsVerticalTol, "Vertical tol"),
+            (_sldLineMaxWallHeightM, _chkSweepMaxWallHeight, _numSweepStepsMaxWallHeight, "Max wall height"),
+            (_sldLineDetectScale, _chkSweepDetectScale, _numSweepStepsDetectScale, "Detect scale"),
+            (_sldLineDetectAngle, _chkSweepDetectAngle, _numSweepStepsDetectAngle, "Detect angle"),
+            (_sldLineDetectDensity, _chkSweepDetectDensity, _numSweepStepsDetectDensity, "Detect density"),
+            (_sldLineDetectMinLen, _chkSweepDetectMinLen, _numSweepStepsDetectMinLen, "Detect min len"),
+        };
+
+        void ToggleLiveSweep()
+        {
+            if (_liveSweepRunning) { StopLiveSweep(); return; }
+            if (!_linesEnabled) { _lblLiveSweepStatus.Text = "Sweep: turn Lines ON first - otherwise there's nothing to watch change."; return; }
+
+            var active = LiveSweepAxes.Where(a => a.Include.Checked).ToList();
+            if (active.Count == 0) { _lblLiveSweepStatus.Text = "Sweep: check at least one slider below first."; return; }
+
+            _liveSweepActiveAxes = active.Select(a =>
+            {
+                int steps = (int)a.Steps.Value;
+                var values = new int[steps];
+                for (int i = 0; i < steps; i++)
+                    values[i] = steps == 1
+                        ? a.Slider.Minimum
+                        : a.Slider.Minimum + (int)Math.Round((a.Slider.Maximum - a.Slider.Minimum) * i / (double)(steps - 1));
+                return (a.Slider, values, a.Name);
+            }).ToList();
+
+            _liveSweepCombos = new List<int[]>();
+            void Recurse(int axisIdx, int[] current)
+            {
+                if (axisIdx == _liveSweepActiveAxes.Count) { _liveSweepCombos.Add((int[])current.Clone()); return; }
+                foreach (int v in _liveSweepActiveAxes[axisIdx].Values)
+                {
+                    current[axisIdx] = v;
+                    Recurse(axisIdx + 1, current);
+                }
+            }
+            Recurse(0, new int[_liveSweepActiveAxes.Count]);
+
+            // Not a hard cap - just a heads-up before committing to a run that'll take a while at
+            // whatever delay is set (e.g. 500 combos * 1.2s delay = 10 minutes of watching).
+            if (_liveSweepCombos.Count > 500)
+            {
+                _lblLiveSweepStatus.Text = $"Sweep: {_liveSweepCombos.Count} combos - that's a lot. Lower step counts or uncheck some, then Start again to confirm.";
+                return;
+            }
+
+            _liveSweepIndex = 0;
+            ApplyLiveSweepCombo();
+            _liveSweepTimer.Interval = Math.Max(100, (int)_numSweepDelayMs.Value);
+            _liveSweepTimer.Start();
+            _liveSweepRunning = true;
+            _btnLiveSweep.Text = "Stop live sweep";
+            SetActive(_btnLiveSweep, true);
+        }
+
+        void StopLiveSweep()
+        {
+            _liveSweepTimer.Stop();
+            _liveSweepRunning = false;
+            _btnLiveSweep.Text = "Start live sweep";
+            SetActive(_btnLiveSweep, false);
+        }
+
+        // Prev/Next always stop any running auto-cycle first - stepping manually while the timer is
+        // also advancing would just fight itself.
+        void StepLiveSweep(int direction)
+        {
+            if (_liveSweepRunning) StopLiveSweep();
+            if (_liveSweepCombos.Count == 0) { _lblLiveSweepStatus.Text = "Sweep: run it at least once before stepping through combos."; return; }
+            _liveSweepIndex = ((_liveSweepIndex + direction) % _liveSweepCombos.Count + _liveSweepCombos.Count) % _liveSweepCombos.Count;
+            ApplyLiveSweepCombo();
+        }
+
+        void ApplyLiveSweepCombo()
+        {
+            if (_liveSweepIndex < 0 || _liveSweepIndex >= _liveSweepCombos.Count) return;
+            int[] combo = _liveSweepCombos[_liveSweepIndex];
+            var parts = new List<string>(combo.Length);
+            for (int i = 0; i < _liveSweepActiveAxes.Count; i++)
+            {
+                _liveSweepActiveAxes[i].Slider.Value = combo[i];
+                parts.Add($"{_liveSweepActiveAxes[i].Name}={combo[i]}");
+            }
+            _lblLiveSweepStatus.Text = $"Sweep {_liveSweepIndex + 1}/{_liveSweepCombos.Count}: {string.Join(", ", parts)}";
+        }
+
         // --- Altitude-hold auto-tune (🎯 Auto-Tune > Altitude Hold) --------------------------------
         // Iterative characterization: climb to a test altitude, confirm a stable baseline, apply a KNOWN
         // fixed-throttle OPEN-LOOP step (deliberately NOT the live _altitudePid for the FIRST iteration's
@@ -5205,7 +5333,8 @@ namespace HS175D.Forms
                         lock (_fullFrameLock) linePoseCheck = _latestFramePose;
                         var sliderSnapshot = (_sldLineMergeRadius.Value, _sldLineMinLength.Value, _sldLineCollinearTol.Value,
                             _sldLineParallelAngleTol.Value, _sldLineParallelOffsetTol.Value, _sldLineParallelMaxGap.Value,
-                            _sldLineMaxLiftLenM.Value, _sldLineMinLiftLenM.Value, _sldLineVerticalTol.Value, _sldLineMaxWallHeightM.Value);
+                            _sldLineMaxLiftLenM.Value, _sldLineMinLiftLenM.Value, _sldLineVerticalTol.Value, _sldLineMaxWallHeightM.Value,
+                            _sldLineDetectScale.Value, _sldLineDetectAngle.Value, _sldLineDetectDensity.Value, _sldLineDetectMinLen.Value);
                         bool unchanged = _lastLineProcessedPose is { } lp && PoseRoughlyEqual(lp, linePoseCheck)
                             && _lastLineSliderSnapshot == sliderSnapshot;
 
@@ -5251,7 +5380,11 @@ namespace HS175D.Forms
                         if (lineSnapshot != null)
                         {
                             var size = lineSnapshot.Size;
-                            var segs = CvLineDetector.Detect(lineSnapshot);
+                            var segs = CvLineDetector.Detect(lineSnapshot,
+                                minLengthPx: _sldLineDetectMinLen.Value,
+                                scale: _sldLineDetectScale.Value / 100.0,
+                                angleThresholdDeg: _sldLineDetectAngle.Value,
+                                densityThreshold: _sldLineDetectDensity.Value / 100.0);
                             lineSnapshot.Dispose();
                             // Cluster before handing to the UI thread - this is real CPU work (O(n^2) over
                             // endpoints) and has no business blocking RecomposeVideo.
