@@ -92,6 +92,25 @@ namespace HS175D
                 tanH, tanV, imageW / 2.0, imageH / 2.0);
         }
 
+        /// <summary>Builds directly from the camera world pose embedded in an AirSim image response.
+        /// Unlike <see cref="Build"/>, this does not infer the camera from vehicle telemetry, mount
+        /// offsets, or commanded tilt.</summary>
+        public static CameraModel BuildFromAirSimPose(AirSim.AirSimCameraPose pose, double hFovDeg, int imageW, int imageH)
+        {
+            double w = pose.W, x = pose.Qx, y = pose.Qy, z = pose.Qz;
+            double norm = Math.Sqrt(w * w + x * x + y * y + z * z);
+            if (norm < 1e-9) throw new ArgumentException("AirSim camera orientation is invalid.", nameof(pose));
+            w /= norm; x /= norm; y /= norm; z /= norm;
+            double m00 = 1 - 2 * (y * y + z * z), m01 = 2 * (x * y - w * z), m02 = 2 * (x * z + w * y);
+            double m10 = 2 * (x * y + w * z), m11 = 1 - 2 * (x * x + z * z), m12 = 2 * (y * z - w * x);
+            double m20 = 2 * (x * z - w * y), m21 = 2 * (y * z + w * x), m22 = 1 - 2 * (x * x + y * y);
+            double tanH = Math.Tan(hFovDeg * Math.PI / 360.0);
+            double tanV = tanH * (imageW > 0 ? (double)imageH / imageW : 1.0);
+            return new CameraModel(new Vec3(pose.X, pose.Y, pose.Z),
+                m00, m01, m02, m10, m11, m12, m20, m21, m22,
+                tanH, tanV, imageW / 2.0, imageH / 2.0);
+        }
+
         /// <summary>Line of sight through image pixel (u,v) - u right, v down, origin at the top-left,
         /// same pixel convention YOLO boxes/masks use. Direction is a unit vector in NED.</summary>
         public Ray3D Ray(double u, double v)
@@ -142,6 +161,19 @@ namespace HS175D
             if (Math.Abs(denom) < 1e-6) denom = denom < 0 ? -1e-6 : 1e-6;
             double t = depthAlongBoresight / denom;
             return ray.Origin + ray.Dir * t;
+        }
+
+        /// <summary>Deprojects AirSim DepthPlanar: the value is forward camera-axis depth, not radial
+        /// ray length. This keeps off-centre pixels metrically correct.</summary>
+        public Vec3 ProjectPlanarDepth(double u, double v, double depthForwardM)
+        {
+            double xn = (u - _halfW) / _halfW;
+            double yn = (v - _halfH) / _halfH;
+            double cf = depthForwardM, cr = xn * _tanH * depthForwardM, cd = yn * _tanV * depthForwardM;
+            return new Vec3(
+                _origin.X + _m00 * cf + _m01 * cr + _m02 * cd,
+                _origin.Y + _m10 * cf + _m11 * cr + _m12 * cd,
+                _origin.Z + _m20 * cf + _m21 * cr + _m22 * cd);
         }
 
         /// <summary>Rough real-world width and height of a detection box, in metres, at a known depth

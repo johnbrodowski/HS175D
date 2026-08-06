@@ -73,6 +73,7 @@ namespace HS175D
 
         sealed class CloudPoint
         {
+            public VoxelKey Key;
             public int ClassId;
             public string Label = "";
             public int Observations;
@@ -200,13 +201,15 @@ namespace HS175D
                 if (!_labels.ContainsKey(classId)) _labels[classId] = label;
                 var p = FindNear(x, y, z, classId) ?? NewPoint(x, y, z, classId, when);
                 Fold(p, x, y, z, detConf, when, elevated);
+                ReindexOrMerge(p);
             }
         }
 
         CloudPoint NewPoint(double x, double y, double z, int classId, DateTime when)
         {
-            var p = new CloudPoint { ClassId = classId, Label = _labels[classId], FirstSeen = when, MeanX = x, MeanY = y, MeanZ = z };
-            _points[KeyOf(x, y, z, classId)] = p;
+            var key = KeyOf(x, y, z, classId);
+            var p = new CloudPoint { Key = key, ClassId = classId, Label = _labels[classId], FirstSeen = when, MeanX = x, MeanY = y, MeanZ = z };
+            _points[key] = p;
             return p;
         }
 
@@ -236,6 +239,53 @@ namespace HS175D
             p.LastSeen = when;
             if (elevated) p.Elevated = true;
             p.Confidence = ComputeConfidence(p);
+        }
+
+        // The running mean can move across a grid boundary. Keep the spatial index with it so later
+        // observations still find the point instead of creating a parallel fragment.
+        void ReindexOrMerge(CloudPoint p)
+        {
+            var newKey = KeyOf(p.MeanX, p.MeanY, p.MeanZ, p.ClassId);
+            if (newKey == p.Key) return;
+            if (_points.TryGetValue(newKey, out var existing) && !ReferenceEquals(existing, p))
+            {
+                MergeInto(existing, p);
+                _points.Remove(p.Key);
+                return;
+            }
+            _points.Remove(p.Key);
+            p.Key = newKey;
+            _points[newKey] = p;
+        }
+
+        static void MergeInto(CloudPoint target, CloudPoint source)
+        {
+            if (source.Observations == 0) return;
+            if (target.Observations == 0)
+            {
+                target.Observations = source.Observations; target.SumConf = source.SumConf;
+                target.FirstSeen = source.FirstSeen; target.LastSeen = source.LastSeen;
+                target.MeanX = source.MeanX; target.MeanY = source.MeanY; target.MeanZ = source.MeanZ;
+                target.M2X = source.M2X; target.M2Y = source.M2Y; target.M2Z = source.M2Z;
+                target.Elevated = source.Elevated; target.Confidence = source.Confidence;
+                return;
+            }
+            int n1 = target.Observations, n2 = source.Observations, n = n1 + n2;
+            void Combine(ref double mean, ref double m2, double otherMean, double otherM2)
+            {
+                double delta = otherMean - mean;
+                mean += delta * n2 / n;
+                m2 += otherM2 + delta * delta * n1 * n2 / n;
+            }
+            Combine(ref target.MeanX, ref target.M2X, source.MeanX, source.M2X);
+            Combine(ref target.MeanY, ref target.M2Y, source.MeanY, source.M2Y);
+            Combine(ref target.MeanZ, ref target.M2Z, source.MeanZ, source.M2Z);
+            target.Observations = n;
+            target.SumConf += source.SumConf;
+            target.FirstSeen = target.FirstSeen <= source.FirstSeen ? target.FirstSeen : source.FirstSeen;
+            target.LastSeen = target.LastSeen >= source.LastSeen ? target.LastSeen : source.LastSeen;
+            target.Elevated |= source.Elevated;
+            target.Confidence = ComputeConfidence(target);
         }
 
         // Confidence blends: how many times we've seen it (saturating), the detector's own confidence,
@@ -281,6 +331,41 @@ namespace HS175D
                 foreach (var (k, p) in _points)
                     if (string.Equals(p.Label, label, StringComparison.OrdinalIgnoreCase)) dead.Add(k);
                 foreach (var k in dead) _points.Remove(k);
+                return dead.Count;
+            }
+        }
+
+        /// <summary>Atomically replaces one locked target's local region with a carved shell. Matching
+        /// the label alone is unsafe because a scene may contain many instances of the same class.</summary>
+        public int ReplaceRegionWithShell(string label, int classId, double centerX, double centerY, double radiusM,
+            IReadOnlyList<Vec3> shellPoints, float detConf, DateTime when)
+        {
+            lock (_gate)
+            {
+                if (!_labels.ContainsKey(classId)) _labels[classId] = label;
+                double limit = Math.Max(0.1, radiusM) * 1.25;
+                var dead = new List<VoxelKey>();
+                foreach (var (key, point) in _points)
+                {
+                    if (point.ClassId != classId || !string.Equals(point.Label, label, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (RayGeometry.Distance(point.MeanX, point.MeanY, centerX, centerY) <= limit) dead.Add(key);
+                }
+                foreach (var key in dead) _points.Remove(key);
+
+                // Use the carve grid as fixed keys while inserting. This is private to this locked
+                // operation, so no live capture observes a temporary global merge setting.
+                double carveVoxel = Math.Max(0.01, radiusM / Math.Max(1, Math.Ceiling(radiusM / VoxelSizeM)));
+                foreach (var ned in shellPoints)
+                {
+                    double x = ned.X, y = ned.Y, z = -ned.Z;
+                    var key = new VoxelKey((int)Math.Floor(x / carveVoxel), (int)Math.Floor(y / carveVoxel), (int)Math.Floor(z / carveVoxel), classId);
+                    if (!_points.TryGetValue(key, out var point))
+                    {
+                        point = new CloudPoint { Key = key, ClassId = classId, Label = label, FirstSeen = when, MeanX = x, MeanY = y, MeanZ = z };
+                        _points[key] = point;
+                    }
+                    Fold(point, x, y, z, detConf, when, elevated: true);
+                }
                 return dead.Count;
             }
         }

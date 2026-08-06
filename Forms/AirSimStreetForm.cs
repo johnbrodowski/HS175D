@@ -961,6 +961,11 @@ namespace HS175D.Forms
         AutoTuneForm? _autoTuneForm;       // modeless singleton - reused across opens
         bool _cloudEnabled;
         readonly PointCloudModel _pointCloud = new();
+        // RGB-D dense reconstruction (AirSimReconstructionSession.cs / DenseSceneCloud.cs) - shares the
+        // _cloudEnabled toggle with the semantic point cloud above, fed independently by ReconstructionLoop
+        // rather than DetectionLoop so it never depends on YOLO/segmentation being available.
+        readonly DenseSceneCloud _denseSceneCloud = new();
+        readonly AirSimReconstructionSession _reconstructionSession;
         // Live rough "world model" (WorldObjectRegistry.cs / WorldMapForm.cs): one primitive per detected
         // real object, fed passively from the same ProjectDetectionToCloud path the point cloud uses.
         readonly WorldObjectRegistry _worldObjects = new();
@@ -1158,6 +1163,7 @@ namespace HS175D.Forms
         // overlay never depends on the (separate, older) triangulation subsystem being in any particular
         // state.
         readonly List<(float X, float Y)> _miniMapTrail = new();
+        readonly object _miniMapTrailLock = new();
         const int MiniMapTrailCap = 3000;
 
         // Stick position/spacing/opacity, tablet-adjustable (mirrors DronePage.xaml.cs's
@@ -1268,6 +1274,7 @@ namespace HS175D.Forms
         public AirSimStreetForm()
         {
             InitializeComponent();
+            _reconstructionSession = new AirSimReconstructionSession(_denseSceneCloud);
 
             // The modern .NET WinForms Designer instantiates this class for real to render it - there
             // is no separate "design-time-only" construction path - so everything below (background
@@ -2072,6 +2079,7 @@ namespace HS175D.Forms
             _ = Task.Run(() => ControlLoop(_lifetimeCts.Token));
             _ = Task.Run(() => TelemetryLoop(_lifetimeCts.Token));
             _ = Task.Run(() => VideoLoop(_lifetimeCts.Token));
+            _ = Task.Run(() => ReconstructionLoop(_lifetimeCts.Token));
             _ = Task.Run(() => AirSimProcessWatchLoop(_lifetimeCts.Token));
             _ = Task.Run(() => GamepadLoop(_lifetimeCts.Token));
             _ = Task.Run(() => DetectionLoop(_lifetimeCts.Token));
@@ -2221,8 +2229,8 @@ namespace HS175D.Forms
             double lat = _streetView.CurrentLat, lng = _streetView.CurrentLng;
             _streetOriginLat ??= lat;
             _streetOriginLng ??= lng;
-            float x = (float)((lng - _streetOriginLng.Value) * 111320.0 * Math.Cos(lat * Math.PI / 180.0));
-            float y = (float)((lat - _streetOriginLat.Value) * 110540.0);
+            float x = (float)((lat - _streetOriginLat.Value) * 110540.0); // north
+            float y = (float)((lng - _streetOriginLng.Value) * 111320.0 * Math.Cos(lat * Math.PI / 180.0)); // east
             return new FramePose(x, y, 0f, (float)_streetView.TrueHeadingDeg, (float)_streetView.RotationX, 0f, 0f,
                 (float)_streetView.FieldOfViewDeg, DateTime.UtcNow);
         }
@@ -2926,8 +2934,11 @@ namespace HS175D.Forms
             using (var bg = new SolidBrush(Color.FromArgb(175, 20, 24, 28))) g.FillRectangle(bg, rect);
             using (var border = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawRectangle(border, rect);
 
+            (float X, float Y)[] trail;
+            lock (_miniMapTrailLock) trail = _miniMapTrail.ToArray();
+
             double halfSpanM = 8;   // metres from centre to the box edge, before the floor/ceiling clamp
-            foreach (var (tx, ty) in _miniMapTrail)
+            foreach (var (tx, ty) in trail)
                 halfSpanM = Math.Max(halfSpanM, Math.Max(Math.Abs(tx - _droneX), Math.Abs(ty - _droneY)) * 1.15);
             halfSpanM = Math.Clamp(halfSpanM, 5, 200);
             float scale = (MiniMapSize / 2f - 10f) / (float)halfSpanM;   // px per metre
@@ -2936,10 +2947,10 @@ namespace HS175D.Forms
             // screen "right" - same compass convention Ray2D/AzimuthDeg already use everywhere else.
             PointF Proj(double wx, double wy) => new(cx + (float)((wy - _droneY) * scale), cy - (float)((wx - _droneX) * scale));
 
-            if (_miniMapTrail.Count > 1)
+            if (trail.Length > 1)
             {
                 using var trailPen = new Pen(Color.FromArgb(150, 90, 170, 255), 1.4f);
-                var pts = _miniMapTrail.Select(p => Proj(p.X, p.Y)).ToArray();
+                var pts = trail.Select(p => Proj(p.X, p.Y)).ToArray();
                 g.DrawLines(trailPen, pts);
             }
 
@@ -3254,7 +3265,7 @@ namespace HS175D.Forms
         void ShowWorkspace(int paneIndex)
         {
             if (_workspace == null || _workspace.IsDisposed)
-                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _lineCloud3D, _waypoints, w => StartAlign(w.X, w.Y, w.Number));
+                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _denseSceneCloud, _lineCloud3D, _waypoints, w => StartAlign(w.X, w.Y, w.Number), _reconstructionSession);
             _workspace.Show();
             _workspace.SetMaximized(paneIndex);
             _workspace.Focus();
@@ -5247,10 +5258,13 @@ namespace HS175D.Forms
                             // TriangulationStore.UpdateDronePosition already uses, so a long hover
                             // doesn't pad the list with thousands of identical points. Capped so an
                             // all-day session can't grow this unbounded; oldest points drop first.
-                            if (_miniMapTrail.Count == 0 || RayGeometry.Distance(_droneX, _droneY, _miniMapTrail[^1].X, _miniMapTrail[^1].Y) > 0.5)
+                            lock (_miniMapTrailLock)
                             {
-                                _miniMapTrail.Add((_droneX, _droneY));
-                                if (_miniMapTrail.Count > MiniMapTrailCap) _miniMapTrail.RemoveAt(0);
+                                if (_miniMapTrail.Count == 0 || RayGeometry.Distance(_droneX, _droneY, _miniMapTrail[^1].X, _miniMapTrail[^1].Y) > 0.5)
+                                {
+                                    _miniMapTrail.Add((_droneX, _droneY));
+                                    if (_miniMapTrail.Count > MiniMapTrailCap) _miniMapTrail.RemoveAt(0);
+                                }
                             }
                             _droneVzMps = (float)-t.VzMps;   // climb-rate convention (+ = climbing), matching _droneAltM's own sign flip - ControlLoop's idle-hold needs the REAL measured rate, not just our own commanded _curVz easing toward zero
                             _droneHorizSpeedMps = (float)Math.Sqrt(t.VxMps * t.VxMps + t.VyMps * t.VyMps);
@@ -5441,6 +5455,34 @@ namespace HS175D.Forms
                         catch { /* transient RPC hiccup - next tick retries */ }
                     }
                     await Task.Delay(_videoPollDelayMs, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        // Feeds the shared RGB-D reconstruction core (AirSimReconstructionSession.cs). A synchronized
+        // colour+depth capture is a second, separate simGetImages call from VideoLoop's display frame
+        // above, so this runs on its own ~3Hz cadence (matching the session's own accept throttle)
+        // rather than every VideoLoop tick, to avoid doubling AirSim's render load for frames the
+        // session would just drop anyway. Gated on _cloudEnabled - same toggle as the semantic point
+        // cloud - but independent of DetectionLoop/YOLO, per the reconstruction plan.
+        async Task ReconstructionLoop(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (_cloudEnabled && !_streetViewMode && _videoClient.Connected)
+                    {
+                        try
+                        {
+                            var frame = _videoClient.SimGetRgbdFrame(_cameraFovDeg, out string? failReason);
+                            if (frame != null) _reconstructionSession.Submit(frame);
+                            else _reconstructionSession.RecordCaptureFailure(failReason ?? "unknown capture failure");
+                        }
+                        catch (Exception ex) { _reconstructionSession.RecordCaptureFailure(ex.Message); }
+                    }
+                    await Task.Delay(350, ct);
                 }
             }
             catch (OperationCanceledException) { }

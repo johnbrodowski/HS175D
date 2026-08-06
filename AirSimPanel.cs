@@ -911,6 +911,7 @@ namespace HS175D
         };
         bool _cloudEnabled;
         readonly PointCloudModel _pointCloud = new();
+        readonly DenseSceneCloud _denseSceneCloud = new();
         // Live rough "world model" (WorldObjectRegistry.cs / WorldMapForm.cs): one primitive per detected
         // real object, fed passively from the same ProjectDetectionToCloud path the point cloud uses.
         readonly WorldObjectRegistry _worldObjects = new();
@@ -3477,7 +3478,7 @@ namespace HS175D
         void ShowWorkspace(int paneIndex)
         {
             if (_workspace == null || _workspace.IsDisposed)
-                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _lineCloud3D, _waypoints, w => StartAlign(w.X, w.Y, w.Number));
+                _workspace = new AnalysisWorkspaceForm(_triangulation, _pointCloud, _denseSceneCloud, _lineCloud3D, _waypoints, w => StartAlign(w.X, w.Y, w.Number));
             _workspace.Show();
             _workspace.SetMaximized(paneIndex);
             _workspace.Focus();

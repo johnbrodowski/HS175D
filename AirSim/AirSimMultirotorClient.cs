@@ -17,6 +17,25 @@ namespace HS175D.AirSim
         double VxMps, double VyMps, double VzMps,
         double Lat = 0, double Lon = 0, double GpsAltM = 0);
 
+    /// <summary>Camera pose returned by AirSim alongside an image. It is already a world-space NED
+    /// pose for the exact rendered frame, so reconstruction must prefer it to a later vehicle-state
+    /// query or locally cached telemetry.</summary>
+    public readonly record struct AirSimCameraPose(
+        double X, double Y, double Z,
+        double W, double Qx, double Qy, double Qz,
+        long TimestampNs);
+
+    /// <summary>One synchronized colour/depth capture from <c>simGetImages</c>. SceneBgr is BGR24 and
+    /// DepthPlanarM holds one metre value per pixel. Both images and the camera pose are from the same
+    /// server-side capture batch.</summary>
+    public sealed record AirSimRgbdFrame(
+        byte[] SceneBgr,
+        float[] DepthPlanarM,
+        int Width,
+        int Height,
+        AirSimCameraPose CameraPose,
+        double HorizontalFovDeg);
+
     /// <summary>
     /// Everything this app needs from AirSim's multirotor RPC API, built directly against the
     /// method names/param shapes in AirSim's own C++ source (MultirotorRpcLibClient.cpp,
@@ -425,6 +444,149 @@ namespace HS175D.AirSim
             int width = map.TryGetValue("width", out var wv) ? Convert.ToInt32(wv) : 0;
             int height = map.TryGetValue("height", out var hv) ? Convert.ToInt32(hv) : 0;
             return (pixels, width, height);
+        }
+
+        /// <summary>Captures aligned RGB and metric planar depth in one AirSim RPC. Returning null is a
+        /// deliberate signal that this simulator/camera cannot provide a safe dense reconstruction
+        /// frame; callers must not fall back to guessed depth or stale telemetry.</summary>
+        public AirSimRgbdFrame? SimGetRgbdFrame(double horizontalFovDeg, out string? failureReason, string cameraName = "0", bool external = false)
+        {
+            failureReason = null;
+            var result = _rpc.Call("simGetImages", (ref MessagePackWriter w) =>
+            {
+                w.WriteArrayHeader(3);
+                w.WriteArrayHeader(2);
+                WriteImageRequest(ref w, cameraName, imageType: 0, pixelsAsFloat: false); // Scene
+                WriteImageRequest(ref w, cameraName, imageType: 1, pixelsAsFloat: true);  // DepthPlanar
+                w.Write(VehicleName);
+                w.Write(external);
+            }, timeoutMs: 5000);
+
+            if (result is not object[] responses || responses.Length < 2 ||
+                responses[0] is not IDictionary<object, object> scene ||
+                responses[1] is not IDictionary<object, object> depth)
+            {
+                failureReason = $"unexpected simGetImages response shape ({result?.GetType().Name ?? "null"})";
+                return null;
+            }
+
+            byte[] bgr = scene.TryGetValue("image_data_uint8", out var bgrValue) && bgrValue is byte[] bytes
+                ? bytes : Array.Empty<byte>();
+            float[] depths = depth.TryGetValue("image_data_float", out var depthValue)
+                ? ToFloatArray(depthValue) : Array.Empty<float>();
+            int width = scene.TryGetValue("width", out var widthValue) ? Convert.ToInt32(widthValue) : 0;
+            int height = scene.TryGetValue("height", out var heightValue) ? Convert.ToInt32(heightValue) : 0;
+            int depthWidth = depth.TryGetValue("width", out var depthWidthValue) ? Convert.ToInt32(depthWidthValue) : 0;
+            int depthHeight = depth.TryGetValue("height", out var depthHeightValue) ? Convert.ToInt32(depthHeightValue) : 0;
+            if (width <= 0 || height <= 0)
+            {
+                failureReason = $"invalid scene dimensions {width}x{height}";
+                return null;
+            }
+            if (depthWidth <= 0 || depthHeight <= 0)
+            {
+                failureReason = $"invalid depth dimensions {depthWidth}x{depthHeight}";
+                return null;
+            }
+            if (bgr.Length != width * height * 3)
+            {
+                failureReason = $"scene byte length {bgr.Length} != expected {width * height * 3} (image_data_uint8 present: {bgrValue != null})";
+                return null;
+            }
+            if (depths.Length != depthWidth * depthHeight)
+            {
+                failureReason = $"depth float length {depths.Length} != expected {depthWidth * depthHeight} (image_data_float present: {depthValue != null}, raw type: {depthValue?.GetType().Name ?? "null"})";
+                return null;
+            }
+            // AirSim's settings.json lets Scene and DepthPlanar be configured at different capture
+            // resolutions per camera - a genuine mismatch, not an error. Resample depth (nearest -
+            // it's already coarser than colour in practice, so this is an upscale) onto the scene's
+            // pixel grid so the rest of the pipeline can keep indexing both arrays by the same (u,v).
+            if (depthWidth != width || depthHeight != height)
+                depths = ResampleNearest(depths, depthWidth, depthHeight, width, height);
+
+            if (!TryReadCameraPose(scene, out var scenePose))
+            {
+                failureReason = "scene response missing/invalid camera_position or camera_orientation";
+                return null;
+            }
+            if (!TryReadCameraPose(depth, out var depthPose))
+            {
+                failureReason = "depth response missing/invalid camera_position or camera_orientation";
+                return null;
+            }
+            if (!SameCapture(scenePose, depthPose))
+            {
+                failureReason = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"scene/depth pose mismatch - scene ts={scenePose.TimestampNs} pos=({scenePose.X:F4},{scenePose.Y:F4},{scenePose.Z:F4}) vs depth ts={depthPose.TimestampNs} pos=({depthPose.X:F4},{depthPose.Y:F4},{depthPose.Z:F4})");
+                return null;
+            }
+
+            return new AirSimRgbdFrame(bgr, depths, width, height, scenePose, horizontalFovDeg);
+        }
+
+        static void WriteImageRequest(ref MessagePackWriter w, string cameraName, int imageType, bool pixelsAsFloat)
+        {
+            w.WriteMapHeader(4);
+            w.Write("camera_name"); w.Write(cameraName);
+            w.Write("image_type"); w.Write(imageType);
+            w.Write("pixels_as_float"); w.Write(pixelsAsFloat);
+            w.Write("compress"); w.Write(false);
+        }
+
+        static bool TryReadCameraPose(IDictionary<object, object> map, out AirSimCameraPose pose)
+        {
+            pose = default;
+            if (!map.TryGetValue("camera_position", out var positionValue) ||
+                !map.TryGetValue("camera_orientation", out var orientationValue))
+                return false;
+            try
+            {
+                var position = AsMap(positionValue);
+                var orientation = AsMap(orientationValue);
+                long timestamp = map.TryGetValue("time_stamp", out var timestampValue) ? Convert.ToInt64(timestampValue) : 0;
+                pose = new AirSimCameraPose(
+                    ToDouble(position["x_val"]), ToDouble(position["y_val"]), ToDouble(position["z_val"]),
+                    ToDouble(orientation["w_val"]), ToDouble(orientation["x_val"]),
+                    ToDouble(orientation["y_val"]), ToDouble(orientation["z_val"]), timestamp);
+                return double.IsFinite(pose.X) && double.IsFinite(pose.Y) && double.IsFinite(pose.Z) &&
+                       double.IsFinite(pose.W) && double.IsFinite(pose.Qx) && double.IsFinite(pose.Qy) && double.IsFinite(pose.Qz);
+            }
+            catch { return false; }
+        }
+
+        static bool SameCapture(AirSimCameraPose a, AirSimCameraPose b)
+        {
+            const double eps = 1e-4;
+            return a.TimestampNs == b.TimestampNs &&
+                   Math.Abs(a.X - b.X) < eps && Math.Abs(a.Y - b.Y) < eps && Math.Abs(a.Z - b.Z) < eps &&
+                   Math.Abs(a.W - b.W) < eps && Math.Abs(a.Qx - b.Qx) < eps && Math.Abs(a.Qy - b.Qy) < eps && Math.Abs(a.Qz - b.Qz) < eps;
+        }
+
+        static float[] ResampleNearest(float[] src, int srcW, int srcH, int dstW, int dstH)
+        {
+            var dst = new float[dstW * dstH];
+            for (int y = 0; y < dstH; y++)
+            {
+                int sy = Math.Min(srcH - 1, y * srcH / dstH);
+                int rowSrc = sy * srcW, rowDst = y * dstW;
+                for (int x = 0; x < dstW; x++)
+                    dst[rowDst + x] = src[rowSrc + Math.Min(srcW - 1, x * srcW / dstW)];
+            }
+            return dst;
+        }
+
+        static float[] ToFloatArray(object? value)
+        {
+            if (value is float[] floats) return floats;
+            if (value is not Array values) return Array.Empty<float>();
+            var result = new float[values.Length];
+            for (int i = 0; i < values.Length; i++)
+            {
+                try { result[i] = Convert.ToSingle(values.GetValue(i)); }
+                catch { return Array.Empty<float>(); }
+            }
+            return result;
         }
 
         static void WritePose(ref MessagePackWriter w, float x, float y, float z, float pitchRad, float rollRad, float yawRad)

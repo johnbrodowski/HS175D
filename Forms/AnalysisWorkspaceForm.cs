@@ -14,13 +14,14 @@ namespace HS175D
         int _maximized = -1;   // -1 = tiled 2x2; 0=Map, 1=3D, 2=Cloud, 3=Waypoints
 
         public AnalysisWorkspaceForm(TriangulationStore triangulation, PointCloudModel pointCloud,
-            LineCloud3D lineCloud, WaypointList waypoints, Action<Waypoint> onFlyTo)
+            DenseSceneCloud sceneCloud, LineCloud3D lineCloud, WaypointList waypoints, Action<Waypoint> onFlyTo,
+            AirSimReconstructionSession? reconstructionSession = null)
         {
             InitializeComponent();
 
             var map = new TriangulationMapForm(triangulation) { Dock = DockStyle.Fill };
             var survey3D = new Survey3DForm(triangulation) { Dock = DockStyle.Fill };
-            var cloud = new PointCloudForm(pointCloud, lineCloud) { Dock = DockStyle.Fill };
+            var cloud = new DenseSceneCloudForm(sceneCloud, pointCloud, lineCloud, reconstructionSession) { Dock = DockStyle.Fill };
             var wpts = new WaypointListForm(waypoints, onFlyTo) { Dock = DockStyle.Fill };
 
             paneMapHost.Controls.Add(map);
@@ -46,6 +47,11 @@ namespace HS175D
             grid.ColumnStyles[1].Width = paneIndex == -1 ? 50f : fullCol1 ? 100f : 0f;
             grid.RowStyles[0].Height = paneIndex == -1 ? 50f : fullRow0 ? 100f : 0f;
             grid.RowStyles[1].Height = paneIndex == -1 ? 50f : fullRow1 ? 100f : 0f;
+            // Style changes alone don't reliably repaint every pane's newly-exposed/vacated screen
+            // area (a plain PerformLayout doesn't force GDI to redraw), which is what left stale
+            // pixels/ghosted text from the previous tile arrangement behind after switching panes.
+            grid.PerformLayout();
+            grid.Invalidate(true);
         }
 
         void btnTileAll_Click(object? sender, EventArgs e) => SetMaximized(-1);

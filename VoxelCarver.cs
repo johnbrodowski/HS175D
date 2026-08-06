@@ -69,17 +69,21 @@ namespace HS175D
                     {
                         var c = Center(i, j, k);
                         bool carved = false;
+                        int visibleViews = 0;
                         foreach (var f in frames)
                         {
                             var p = f.Camera.Project(c);
                             if (p is not { } px) continue;                                             // behind this camera - no info, don't carve
                             if (px.X < 0 || px.Y < 0 || px.X >= f.FrameW || px.Y >= f.FrameH) continue; // outside this frame's FOV - no info
+                            visibleViews++;
                             if (!f.Mask.Box.Contains((int)px.X, (int)px.Y)) { carved = true; break; }   // in frame, outside detected box = definitely background
                             int mx = Math.Clamp((int)Math.Round((px.X - f.Mask.Box.Left) / f.Mask.Box.Width * f.Mask.MaskW - 0.5), 0, f.Mask.MaskW - 1);
                             int my = Math.Clamp((int)Math.Round((px.Y - f.Mask.Box.Top) / f.Mask.Box.Height * f.Mask.MaskH - 0.5), 0, f.Mask.MaskH - 1);
                             if (f.Mask.Mask[my * f.Mask.MaskW + mx] == 0) { carved = true; break; }      // in box, outside the actual silhouette
                         }
-                        if (!carved) { survived[Idx(i, j, k)] = true; survivedCount++; }
+                        // A voxel never visible in any frame is unknown, not evidence of solid matter.
+                        // Requiring several views prevents a missed/off-frame carve box becoming a full cube.
+                        if (!carved && visibleViews >= Math.Min(3, frames.Count)) { survived[Idx(i, j, k)] = true; survivedCount++; }
                     }
 
             // --- Surface shell extraction: a naive carve keeps every surviving INTERIOR voxel too,
