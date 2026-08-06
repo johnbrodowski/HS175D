@@ -50,10 +50,20 @@
   until it's fixed. <span class="badge act-red">🔴 open — see ATTENTION.md A1</span>
 </p>
 <p>
-  Bind/pairing itself (drone-side of the handshake) is still not directly observed — the working
-  impersonator relays the steady-state control link, not a captured bind exchange; a dual-node
-  promiscuous capture of the drone's half of pairing was planned (<code>esp32_nrf24_pair_sniff</code>,
-  see inventory below) but its result isn't recorded as resolved.
+  <span class="badge conf-good">✅ partial resolution 2026-08-04</span> The drone's exact bind-reply
+  payload is still not captured, but a simpler approach worked: an ESP32 opening the bind address
+  (<code>AB AC AD AE AF</code>, both byte orders) as an RX pipe with Auto-Ack ON, then <em>echoing
+  the RC's own received bind packet straight back</em> on the same address/channel, was sufficient
+  to flip the RC from its placeholder pre-pair state to live paired data — with no real drone
+  present at all. The RC's own control-link stream (not the bind band) is the confirmed way to
+  detect this at the RF level: pre-pair it sends a stuck placeholder
+  <code>00 00 00 00 00 20 00 00 00 75</code> (byte0 pinned at <code>0x00</code>, checksum
+  <code>0x75</code>); once "paired" it switches to the normal alternating heartbeat
+  <code>7E/7F 00 00 00 00 20 00 00 00 B3/B4</code>. That transition — not a physical LED — is the
+  cleanest bind-success signal available. The real drone's own bind-reply protocol remains
+  unknown; the dual-node promiscuous capture aimed at it (<code>esp32_nrf24_pair_sniff</code>, see
+  inventory below) had a channel-coverage bug that's since been fixed, but the echo-reply approach
+  above made a dedicated drone-side capture unnecessary for RC-free control.
 </p>
 
 <h2 id="link-parameters">Link parameters (confirmed over the air)</h2>
@@ -76,6 +86,39 @@
   the toggle edge (~17 frames / ~75 ms per the source capture, an earlier writeup's "~1.75 s" figure
   is unreconciled); the impersonator instead <em>holds</em> it continuously and the drone accepts
   both. <span class="badge conf-good">✅ reconciled 2026-07-11</span>
+</p>
+
+<h3 id="full-byte-map">Full control-frame byte map (confirmed 2026-08-04)</h3>
+<p>
+  Every packet carries the complete state of both gimbals plus flags together — <strong>one
+  combined frame, not one packet per axis</strong> — confirmed by the fact that moving a single
+  stick only ever changes that stick's byte(s) while every other field holds its resting value in
+  the very same packet. Derived from a full guided capture session across both sticks (all four
+  diagonals, held + tapped), every discovered button, and trim mode.
+</p>
+<table>
+<thead><tr><th>Byte</th><th>Field</th><th>Values</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>b0</code></td><td>Throttle</td><td><code>0x00</code> down .. <code>0xFF</code> up</td><td>continuous analog range; rest dithers <code>~0x7E/0x7F</code> unarmed, settles to <code>0x00</code> once armed. Pushing to max fires the same bytes as the ARM/motor-idle flag frame — full-up throttle <em>is</em> the arm gesture on this link, not just on WiFi.</td></tr>
+<tr><td><code>b1</code></td><td>Pitch</td><td>rest <code>0x00</code>, forward→<code>0x7F</code>, back→<code>0xFF</code></td><td>continuous, but <strong>asymmetric</strong> — the two directions scale toward two different ceilings, not a signed range around a shared center.</td></tr>
+<tr><td><code>b2</code></td><td>Yaw</td><td>rest <code>0x00</code>, left→<code>0x7F</code>, right→<code>0xFF</code></td><td>same asymmetric scheme as pitch/roll.</td></tr>
+<tr><td><code>b3</code></td><td>Roll</td><td>rest <code>0x00</code>, left→<code>0x7F</code>, right→<code>0xFF</code></td><td>same asymmetric scheme.</td></tr>
+<tr><td><code>b4</code></td><td>Camera</td><td><code>0x00</code> idle, <code>0x40</code> take photo, <code>0x80</code> start/stop video</td><td>momentary pulse, reverts to <code>0x00</code>.</td></tr>
+<tr><td><code>b5</code></td><td>Flags</td><td><code>0x20</code> baseline (always set), <code>+0x80</code> = trim mode active</td><td>trim is a persistent <em>mode toggle</em> (right-stick-click) layered on top of otherwise-unchanged stick data — pitch/roll bytes are byte-for-byte identical in and out of trim mode; only this flag differs. The receiver reinterprets, the transmitter doesn't re-encode.</td></tr>
+<tr><td><code>b6</code></td><td>CMD</td><td><code>0x00</code> normal, <code>0x40</code> = OPTICAL / no-GPS RTH-fallback / compass-cal</td><td><span class="badge conf-warn">🔶 ambiguous</span> — the same value was captured for both the optical-mode/RTH button (no GPS lock) and a long-press compass-calibration gesture; never disambiguated. The impersonator holds this continuously as the confirmed RC-free bypass (see arm-gate section above).</td></tr>
+<tr><td><code>b7</code></td><td>One-shot commands</td><td><code>0x00</code> idle, <code>0x01</code> arm-flag (inside the ARM burst only), <code>0x40</code> takeoff/land, <code>0x80</code> headless toggle</td><td>also carries a secondary, incompletely-characterized behavior: during active stick motion it appears to mirror whichever of pitch(<code>b1</code>)/yaw(<code>b2</code>) is currently changing (masked to 7 bits), dropping to <code>0x00</code> once that axis settles — never reflects throttle/roll. Formula not fully nailed down, likely a delta/transition indicator rather than a fixed value.</td></tr>
+<tr><td><code>b8</code></td><td>Camera tilt</td><td><code>0x00</code> idle, <code>0x40</code> tilt down, <code>0x80</code> tilt up</td><td>momentary pulse.</td></tr>
+<tr><td><code>b9</code></td><td>Checksum</td><td><code>CK = (XOR of bytes 0–8) + 0x55, mod 256</code></td><td><span class="badge conf-good">✅ confirmed</span> — fits all 24 known frames captured this session, including the odd-shaped ARM-burst frames. First time this checksum has been solved as a formula rather than only known for a handful of hardcoded captures.</td></tr>
+</tbody>
+</table>
+<p>
+  For how this compares to the drone's other control path, see
+  <a href="wifi-protocol.html#stick-frame" onclick="return hubNav('wifi-protocol.html', 'stick-frame')">WiFi Control Protocol — Stick frame</a>:
+  the two are genuinely different wire designs, not the same protocol at two transports — WiFi uses
+  a uniform axis order (roll/pitch/throttle/yaw) all centered at <code>0x80</code>, while this RF
+  link uses a different axis order (throttle/pitch/yaw/roll) with the odd per-direction-asymmetric
+  encoding above. Each was reverse-engineered independently and nobody had reconciled them until
+  this comparison.
 </p>
 <p>
   This SPI frame decode was originally captured by tapping the MM32⇄BK2425 bus with a Raspberry Pi
@@ -162,10 +205,11 @@
 </tr>
 <tr>
   <td><code>esp32_nrf24_pair_sniff/</code></td>
-  <td><span class="badge conf-bad">❓ likely unfinished</span> — dual-node capture meant to catch
-  the drone's half of the bind handshake, but the actual code gives NODE 1 the <strong>same</strong>
-  <code>CHANS[]</code> as NODE 0 (bind channels only) despite the header comment claiming hop-channel
-  coverage — only the preamble differs. Looks like an unfinished edit.</td>
+  <td><span class="badge conf-good">✅ channel bug fixed 2026-08-04</span> — dual-node capture meant
+  to catch the drone's half of the bind handshake; NODE 1 previously had the same bind-only
+  <code>CHANS[]</code> as NODE 0 instead of the hop channels the header comment claimed, now
+  corrected. Superseded in practice by <code>esp32_nrf24_bind_ack</code>'s echo-reply approach (see
+  arm-gate section above), which got RC-free pairing working without needing this capture.</td>
   <td><a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">ESP32 — Pair Sniff →</a></td>
 </tr>
 <tr>
