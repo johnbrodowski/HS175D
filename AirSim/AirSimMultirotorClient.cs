@@ -555,12 +555,19 @@ namespace HS175D.AirSim
             catch { return false; }
         }
 
+        // AirSim doesn't guarantee bit-identical position/orientation between the Scene and DepthPlanar
+        // sub-captures inside one simGetImages batch - the sim clock can advance a tick between them
+        // while the vehicle is moving, so an exact-equality check (the original eps=1e-4/timestamp==
+        // version) rejected essentially every in-flight frame. Reject a real desync instead of bit-exact
+        // equality: same real-world tolerance (position distance + quaternion angle) the reconstruction
+        // session's own ShouldAccept already uses to decide "meaningfully different pose".
         static bool SameCapture(AirSimCameraPose a, AirSimCameraPose b)
         {
-            const double eps = 1e-4;
-            return a.TimestampNs == b.TimestampNs &&
-                   Math.Abs(a.X - b.X) < eps && Math.Abs(a.Y - b.Y) < eps && Math.Abs(a.Z - b.Z) < eps &&
-                   Math.Abs(a.W - b.W) < eps && Math.Abs(a.Qx - b.Qx) < eps && Math.Abs(a.Qy - b.Qy) < eps && Math.Abs(a.Qz - b.Qz) < eps;
+            const double maxPositionDriftM = 0.05, maxAngleDriftDeg = 1.0;
+            double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+            if (Math.Sqrt(dx * dx + dy * dy + dz * dz) > maxPositionDriftM) return false;
+            double dot = Math.Clamp(Math.Abs(a.W * b.W + a.Qx * b.Qx + a.Qy * b.Qy + a.Qz * b.Qz), -1.0, 1.0);
+            return 2.0 * Math.Acos(dot) * 180.0 / Math.PI <= maxAngleDriftDeg;
         }
 
         static float[] ResampleNearest(float[] src, int srcW, int srcH, int dstW, int dstH)
