@@ -221,8 +221,26 @@ switch — no single SRAM byte is a usable *input* lever; the nested RC-gated st
 be tripped by one write, only held. That's exactly the limitation the RC-link work in §6 set out
 to remove.
 
-Full method including the exact hold-loop script, the three-confounds pitfalls, and firmware
-acquisition status: this README's companion [`docs/SWD_REREAD_PROCEDURE.md`](docs/SWD_REREAD_PROCEDURE.md)
+> **Other candidates observed, not promoted into the hold set.** `0x20000bad` was originally read
+> as a clean flight-state counter (`00`=RC off → `02`=RC on → `04`=armed), but a later boot showed
+> `01→02` instead — per-boot variance means it's held as part of the set but not trusted as a clean
+> enum. `0x2000021C` logged a clean `0→1` arm latch fired on the throttle-down gesture — crisper
+> than `0xbad`'s fuzzy counter, but never cross-checked across boots or added to the hold set. Also
+> observed: the stick array at `0x200001B8..0x1BF` (throttle = `0x200001BE`, confirmed µs values),
+> a takeoff motor-ramp float at `0x200001C8/0x1CC`, and several unlabeled button-pulse addresses
+> (`0x2000023C`, `0x2000043C`, `0x200004D4`, `0x20000738`) still awaiting a targeted pinning pass.
+> Full list: [`dumps/control_map_2026-07-01.txt`](dumps/control_map_2026-07-01.txt).
+
+The real, tested hold script — not just the inline sketch above — is
+[`tools/hold_optical.cfg`](tools/hold_optical.cfg). The app's own one-click "SWD: Hold Optical"
+button (`SwdHold.cs`) runs this exact file, but it looks for an `openocd-bin/` folder next to the
+app containing the [xPack OpenOCD 0.12.0](https://github.com/xpack-dev-tools/openocd-xpack/releases)
+distribution at `openocd-bin/xpack-openocd-0.12.0-7/` — that folder isn't vendored here (same
+reasoning as the other external tools below), so download it and drop it in place, or just run the
+command by hand as shown above with `-f tools/hold_optical.cfg -c init -c hold_optical` appended.
+
+Full method including the three-confounds pitfalls and firmware acquisition status: this README's
+companion [`docs/SWD_REREAD_PROCEDURE.md`](docs/SWD_REREAD_PROCEDURE.md)
 and the original hardware bench notes in [`Bench_Plan_2026-06-28.md`](Bench_Plan_2026-06-28.md),
 [`PLAN_TOMORROW.md`](PLAN_TOMORROW.md), and [`PROJECT_STATUS.md`](PROJECT_STATUS.md).
 
@@ -261,6 +279,25 @@ scratch on commodity hardware.
   gesture), mode select, and full stick control, all reproduced from a live bus tap with no
   existing protocol reference to copy from. The whole sequence is then driven end-to-end from the
   desktop app, with no manual keypresses.
+- **The full 10-byte control frame is now mapped** (throttle/pitch/yaw/roll/camera/flags/CMD/
+  one-shot-commands/camera-tilt/checksum, confirmed 2026-08-04) — not just arm+mode. The bind step
+  also no longer needs a real drone present at all: an ESP32 can complete the RC's pairing by
+  simply echoing its own bind packet back. See [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md)
+  §12 for both.
+
+**The firmware itself** — the actual ESP32/Arduino `.ino` sketches, not just the writeup — is
+included at the repo root: [`esp32_nrf24_optical_tx/`](esp32_nrf24_optical_tx/) is the working
+impersonator; [`esp32_nrf24_rc_listen/`](esp32_nrf24_rc_listen/) is the sketch that resolved the
+byte-order bug; [`esp32_nrf24_bind_ack/`](esp32_nrf24_bind_ack/) does the no-drone-needed bind
+echo; the rest of the sniffing/bench-test/EEPROM tools (`esp32_nrf24_pair_sniff/`,
+`esp32_nrf24_promiscuous/`, `esp32_nrf24_channel_scanner/`, `esp32_nrf24_antenna_test/`,
+`esp32_nrf24_addr_listen/`, `esp32_nrf24_button_capture/`, `esp32_nrf24_loopback/`,
+`esp32_nrf24_linktest/`, `esp32_24c02_dump/`, `arduino_nano_24c02_dump/`) are each one folder,
+one sketch — see `docs/RC_LINK_SNIFF.md` §12.4 for what each one actually does (and its known
+bugs/caveats, found from a full source read). The raw SPI/I²C sigrok captures these were built
+from are in [`scan_logs/`](scan_logs/); the raw RC-link evidence files `docs/RC_LINK_SNIFF.md`
+itself cites by name (boot-config burst, control-byte map, SWD re-read results) are in
+[`dumps/`](dumps/).
 
 The polished, portfolio-style writeup of this whole bypass (method, lessons, honest scope of the
 claim, and why it generalizes to the rest of the Holy Stone/Syma GPS family) is
@@ -307,8 +344,9 @@ USB-UART adapter and a CH341A + SOP8 clip.
    OpenOCD session, no watchpoints), then drive throttle over WiFi. Props **off**.
 5. **Tap the RC's SPI bus** (§6) — drop CE, add the 1 kΩ on CSN, capture at ≥6 MHz, decode the
    steady-state frame and the power-on boot-config burst.
-6. **Rebuild the link on an ESP32 + nRF24L01+** — match the radio config, reproduce the bind
-   exchange from cold, follow the hop schedule, and replay arm/mode/stick frames.
+6. **Rebuild the link on an ESP32 + nRF24L01+** — flash [`esp32_nrf24_optical_tx/`](esp32_nrf24_optical_tx/)
+   (or match its radio config/hop schedule/frame format from scratch): reproduce the bind exchange
+   from cold, follow the hop schedule, and replay arm/mode/stick frames.
 7. **(Optional) Bring up the NPU** (§7) for on-device object detection.
 
 Pitfalls that will waste your time if ignored: the idle-off timer (§3), a second SWD session
@@ -327,6 +365,13 @@ directly reusable for this project. The photogrammetry/3D-reconstruction and fli
 subsystems from the original working repo (`AirSim`, point-cloud/triangulation/waypoint-mapping)
 are **not** part of this release — they're a separate project built on the same app and unrelated
 to the RE work here.
+
+The app's one-click "SWD: Hold Optical" and "⚙ Start NPU" buttons, and the "RC-Link (nRF24)" /
+"ESP32" tabs, expect certain external tools/evidence to sit alongside it at runtime —
+[`tools/hold_optical.cfg`](tools/hold_optical.cfg) + a separately-downloaded OpenOCD for the SWD
+button (§5); [`npu_runtime/`](npu_runtime/), included here, for the NPU button; and the firmware
+in `esp32_nrf24_optical_tx/`/`WiFiClientBasic/` flashed onto actual hardware for the two serial
+tabs. None of this is required to read the code or the docs — only to drive the live hardware.
 
 **One more piece worth knowing about:** a rooted **NETGEAR AirCard 797S** LTE hotspot is used on
 the bench as a WiFi router/repeater — each Holy Stone drone ships as its own fixed-IP AP
@@ -355,5 +400,8 @@ from this side.
 - [`docs/NPU.md`](docs/NPU.md) — on-device NPU bring-up and live object detection
 - [`docs/RESEARCH.md`](docs/RESEARCH.md) — OEM lineage, app family, protocol heritage
 - [`docs/STATUS_2026-07-07.md`](docs/STATUS_2026-07-07.md) — a dated correlation review cross-checking captures against the docs
-- [`drone_protocol/`](drone_protocol/) — the `img_trans_app` binary, firmware descriptors, and disassembly tooling
+- [`drone_protocol/`](drone_protocol/) — the `img_trans_app` binary, firmware descriptors, disassembly tooling, and `docs/PCAPdroid_*.pcap`/`docs/jadx_out`/`docs/extract_cmds.py`/`docs/pcap_*.py` for re-deriving the WiFi protocol and command tables from scratch
+- [`esp32_nrf24_optical_tx/`](esp32_nrf24_optical_tx/) and its sibling `esp32_nrf24_*/`, `esp32_24c02_dump/`, `arduino_nano_24c02_dump/`, `esp32_xbox_*/`, and `WiFiClientBasic/` folders — every ESP32/Arduino sketch built for the RC-link and bench work (see `docs/RC_LINK_SNIFF.md` §12.4 for what each one does)
+- [`tools/`](tools/) — the actual OpenOCD configs/scripts for the SWD hold loop and UART inject/hook helpers (minus the vendored Zig toolchain used to cross-compile `ttyhook.so`/`ttyinject.so` — those two `.so` files are included prebuilt)
+- [`dumps/`](dumps/) and [`scan_logs/`](scan_logs/) — the raw SRAM/SPI/I²C capture evidence `docs/RC_LINK_SNIFF.md`, `docs/SWD_REREAD_PROCEDURE.md`, and `docs/WRITEUP.md` cite by filename
 - [`Bench_Plan_2026-06-28.md`](Bench_Plan_2026-06-28.md) / [`PLAN_TOMORROW.md`](PLAN_TOMORROW.md) / [`PROJECT_STATUS.md`](PROJECT_STATUS.md) — the original hardware bench plan and day-by-day project history

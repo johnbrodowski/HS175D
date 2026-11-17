@@ -1,0 +1,6 @@
+﻿Rebuild started at 8:54 pm...
+1>------ Rebuild All started: Project: HS175D, Configuration: Debug Any CPU ------
+Restored E:\repo\HS175D\HS175D_release\HS175D.csproj (in 195 ms).
+1>  HS175D -> E:\repo\HS175D\HS175D_release\bin\Debug\net10.0-windows10.0.19041.0\HS175D.dll
+========== Rebuild All: 1 succeeded, 0 failed, 0 skipped ==========
+========== Rebuild completed at 8:54 pm and took 06.443 seconds ==========

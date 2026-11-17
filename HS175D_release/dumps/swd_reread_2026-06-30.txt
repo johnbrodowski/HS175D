@@ -1,0 +1,73 @@
+SWD controlled re-read — 2026-06-30 (per docs/SWD_REREAD_PROCEDURE.md)
+Probe: Pico debugprobe CMSIS-DAP v2 (VID 2E8A/PID 000C, serial E66141040363152D), UART COM7
+OpenOCD 0.12.0 xpack. Target: stm32f1x.cpu Cortex-M3 r2p1, DPIDR 0x2ba01477.
+
+GOAL: settle whether the flash "lock" is a measurement/timing artifact or real silicon.
+
+--- SRAM control (link sanity) ---
+0x20000000: 0baa02ef 00000c64 002e9235 000022ff 0000252c 00010000 00000001 00000300
+=> real, varied, stable. Link is GOOD.
+
+--- FLASH 0x08000000 clock sweep (V1) ---
+@25kHz : bb16725f 5939f14b b916705f 5b39f34b bb16725f 5939f14b b916705f 5b39f34b
+         bb12765a 5d3cf54e b912745a 5f3cf74e bb12765a 5d3cf54e b912745a 5f3cf74e
+@50kHz : (identical to 25kHz, byte-for-byte)
+@100kHz: (identical)
+@500kHz: (identical)
+=> CLOCK-INVARIANT. Timing hypothesis RULED OUT.
+=> Pattern: 8-byte period, adjacent words differ by ~1-2 bits = deterministic
+   address-keyed lossy scrambler. (Differs from prior session's 819c.. / 02ff.. =
+   inter-session seed varies at connect, but intra-session is fully deterministic.)
+
+--- Option bytes (V5) ---
+0x1FFFF800: 00ff5aa5 00ff00ff 00ff00ff 00ff00ff ffffffff ffffffff ffffffff ffffffff
+  => RDP byte = 0xA5 (ST "UNPROTECTED"), complement 0x5A. WRP words 0xFF (unprotected).
+--- FLASH controller regs 0x40022000 ---
+  FLASH_ACR  (0x...000) = 0x0000003b  (prefetch on, latency set)
+  FLASH_CR   (0x...010) = 0x00000080  (LOCK=1, FPEC write-locked — normal)
+  FLASH_OBR  (0x...01C) = 0x03fffc1c  (RDPRT bit1 = 0 => ST readout protection OFF)
+
+CONCLUSION: The ST RDP byte says UNPROTECTED yet data reads are scrambled =>
+protection is a NON-ST clone silicon scrambler, decoupled from the ST RDP byte,
+below the debug AHB (also corrupts CPU LDR data-reads per 2026-06-28; instruction
+fetch stays clean so the drone runs). Deterministic + clock-invariant + clean SRAM
+control => NOT a measurement/timing/power/halt artifact. Real per-batch hardware
+delta vs the Florida Tech unit. No standard option bit to clear.
+
+--- CLEAN-POWER RE-TEST (probe moved off shared hub -> dedicated USB 3.0 port) ---
+L1 MM32 product ID 0x40007080 = 0xcc888047 (real, non-scrambled peripheral read;
+   0x40013400 = 0 = M0 location, N/A for our M3). Use to pin exact MM32 variant.
+SRAM control 0x20000000: 0be502ea 00000cab 002e3f80 000023b2 ... (clean, live, varied).
+FLASH 0x08000000 clean power: 613dc000 9000081d 633dc200 92000a1d (repeats, 8-byte period).
+  vs hub-session bb16725f.. vs older 819c../02ff.. = SEED CHANGED AGAIN on clean power.
+  KEY INVARIANT: 8-byte-stride XOR delta = 0x02000200 in EVERY session
+    (bb16725f^b916705f = 613dc000^633dc200 = 02000200).
+  => scrambler = (per-session base seed) XOR (fixed address-keyed mask); structure constant,
+     only base re-rolls per SWD session. Heavy info loss (adjacent words ~2 bits apart) stands.
+CONCLUSION (power): USB hub was NOT corrupting flash reads — scramble is deterministic-within
+  and varies-between on CLEAN power too => inter-session variance is an intrinsic per-session
+  scrambler key, NOT USB noise. Power fix does NOT change the flash-read story (as predicted).
+  Still must re-test the WRITE path + optical-mode SRAM diffs (those ran under WiFi-adapter load).
+
+--- SIGNAL-INTEGRITY RAMP (clean USB 3.0, double-read-per-speed = bit-error detector) ---
+Flash 0x08000000 read TWICE at 1/2/4/6/8/12 MHz: BYTE-IDENTICAL at every speed, both reads
+agree, zero DAP retries/WAIT/FAULT, no drops. Value 613dc000.. == the 100kHz clean read =>
+clock-invariant AND link clean to >=12 MHz.
+  vs OLD shared-hub rig (memory): flash "unstable at 1000 kHz".
+  => max stable SWD clock improved from <1 MHz (unstable@1M) to >=12 MHz = ~10x+ margin gain.
+  Measures the host->Pico->SWD link (not the drone 3.3V rail directly), but writes/flag-holds
+  ride this same link => write path should now be far more reliable. Bonus: dump/diff at 8-12 MHz
+  = ~100x faster than 100 kHz, less chance running firmware mutates mid-capture.
+
+--- SRAM WRITE-INTEGRITY (clean USB 3.0, @8MHz, core halted, save/restore) ---
+Wrote walking patterns deadbeef/12345678/ffffffff/00000000/a5a5a5a5/5a5a5a5a/0f0f0f0f/f0f0f0f0
+to 0x20004f00 (8 words); read-back = PASS 8/8; originals restored OK (orig0 dbb3ce03 ->
+wrote deadbeef -> back deadbeef -> restored dbb3ce03). Write path electrically sound on clean
+power = the flag-hold lever's foundation is good. CAVEAT: tested HALTED, single region; the
+flag-hold writes a running target (write races firmware, firmware may revert = expected behavior,
+NOT a link fault). Next: re-run optical-mode SRAM diffs on clean power.
+
+REMAINING LONG SHOT: V4 = repeat with a real ST-Link (different host AHB path).
+Low probability of differing since the scrambler is on the flash data path, but the
+only untested method variable. SRAM-write lever (optical-mode-gate) remains the
+primary route into FC behavior; author's MM32 dump remains the route to the image.

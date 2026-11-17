@@ -314,34 +314,37 @@ namespace HS175D
             grpConn.Controls.Add(_btnConsole);
             grpConn.Controls.Add(_btnWorkbench);
             grpConn.Controls.Add(_btnLiveDebug);
-            grpConn.Location = new Point(6, 10);
+            grpConn.Location = new Point(7, 13);
+            grpConn.Margin = new Padding(3, 4, 3, 4);
             grpConn.Name = "grpConn";
-            grpConn.Size = new Size(1356, 52);
+            grpConn.Size = new Size(1550, 69);
             grpConn.TabIndex = 0;
             grpConn.Text = "Connection";
             // 
             // lblIpCaption
             // 
             lblIpCaption.AutoSize = true;
-            lblIpCaption.Location = new Point(12, 26);
+            lblIpCaption.Location = new Point(14, 35);
             lblIpCaption.Name = "lblIpCaption";
-            lblIpCaption.Size = new Size(55, 15);
+            lblIpCaption.Size = new Size(69, 20);
             lblIpCaption.TabIndex = 0;
             lblIpCaption.Text = "Drone IP:";
             // 
             // _txtIp
             // 
-            _txtIp.Location = new Point(78, 23);
+            _txtIp.Location = new Point(89, 31);
+            _txtIp.Margin = new Padding(3, 4, 3, 4);
             _txtIp.Name = "_txtIp";
-            _txtIp.Size = new Size(120, 23);
+            _txtIp.Size = new Size(137, 27);
             _txtIp.TabIndex = 1;
             _txtIp.Text = "192.168.100.1";
             // 
             // _btnConnect
             // 
-            _btnConnect.Location = new Point(210, 21);
+            _btnConnect.Location = new Point(240, 28);
+            _btnConnect.Margin = new Padding(3, 4, 3, 4);
             _btnConnect.Name = "_btnConnect";
-            _btnConnect.Size = new Size(90, 23);
+            _btnConnect.Size = new Size(103, 31);
             _btnConnect.TabIndex = 2;
             _btnConnect.Text = "Connect";
             _btnConnect.Click += OnConnectClick;
@@ -350,17 +353,18 @@ namespace HS175D
             // 
             _lblStatus.AutoSize = true;
             _lblStatus.ForeColor = Color.Firebrick;
-            _lblStatus.Location = new Point(312, 26);
+            _lblStatus.Location = new Point(357, 35);
             _lblStatus.Name = "_lblStatus";
-            _lblStatus.Size = new Size(79, 15);
+            _lblStatus.Size = new Size(99, 20);
             _lblStatus.TabIndex = 3;
             _lblStatus.Text = "Disconnected";
             // 
             // _btnMenu
             // 
-            _btnMenu.Location = new Point(410, 14);
+            _btnMenu.Location = new Point(469, 19);
+            _btnMenu.Margin = new Padding(3, 4, 3, 4);
             _btnMenu.Name = "_btnMenu";
-            _btnMenu.Size = new Size(84, 24);
+            _btnMenu.Size = new Size(96, 32);
             _btnMenu.TabIndex = 7;
             _btnMenu.Text = "☰ Menu";
             _btnMenu.Click += BtnMenu_Click;
@@ -368,9 +372,10 @@ namespace HS175D
             // _btnConsole
             // 
             _btnConsole.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnConsole.Location = new Point(800, 21);
+            _btnConsole.Location = new Point(914, 28);
+            _btnConsole.Margin = new Padding(3, 4, 3, 4);
             _btnConsole.Name = "_btnConsole";
-            _btnConsole.Size = new Size(132, 23);
+            _btnConsole.Size = new Size(151, 31);
             _btnConsole.TabIndex = 4;
             _btnConsole.Text = "Drone Console…";
             _btnConsole.Click += BtnConsole_Click;
@@ -378,9 +383,10 @@ namespace HS175D
             // _btnWorkbench
             // 
             _btnWorkbench.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnWorkbench.Location = new Point(660, 21);
+            _btnWorkbench.Location = new Point(754, 28);
+            _btnWorkbench.Margin = new Padding(3, 4, 3, 4);
             _btnWorkbench.Name = "_btnWorkbench";
-            _btnWorkbench.Size = new Size(132, 23);
+            _btnWorkbench.Size = new Size(151, 31);
             _btnWorkbench.TabIndex = 5;
             _btnWorkbench.Text = "RE Workbench…";
             _btnWorkbench.Click += BtnWorkbench_Click;
@@ -388,9 +394,10 @@ namespace HS175D
             // _btnLiveDebug
             // 
             _btnLiveDebug.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnLiveDebug.Location = new Point(520, 21);
+            _btnLiveDebug.Location = new Point(594, 28);
+            _btnLiveDebug.Margin = new Padding(3, 4, 3, 4);
             _btnLiveDebug.Name = "_btnLiveDebug";
-            _btnLiveDebug.Size = new Size(132, 23);
+            _btnLiveDebug.Size = new Size(151, 31);
             _btnLiveDebug.TabIndex = 6;
             _btnLiveDebug.Text = "Live Debug ▶";
             _btnLiveDebug.Click += BtnLiveDebug_Click;
@@ -412,114 +419,118 @@ namespace HS175D
             grpTel.Controls.Add(_lblRaw);
             grpTel.Controls.Add(lblTelRate);
             grpTel.Controls.Add(cboTelRate);
-            grpTel.Location = new Point(6, 70);
+            grpTel.Location = new Point(7, 93);
+            grpTel.Margin = new Padding(3, 4, 3, 4);
             grpTel.Name = "grpTel";
-            grpTel.Size = new Size(448, 168);
+            grpTel.Size = new Size(512, 224);
             grpTel.TabIndex = 1;
             grpTel.Text = "Telemetry (UDP 58xx)";
             // 
             // _lblModel
             // 
             _lblModel.AutoSize = true;
-            _lblModel.Location = new Point(12, 24);
+            _lblModel.Location = new Point(14, 32);
             _lblModel.Name = "_lblModel";
-            _lblModel.Size = new Size(59, 15);
+            _lblModel.Size = new Size(74, 20);
             _lblModel.TabIndex = 0;
             _lblModel.Text = "Model: —";
             // 
             // _lblFirmware
             // 
             _lblFirmware.AutoSize = true;
-            _lblFirmware.Location = new Point(12, 48);
+            _lblFirmware.Location = new Point(14, 64);
             _lblFirmware.Name = "_lblFirmware";
-            _lblFirmware.Size = new Size(74, 15);
+            _lblFirmware.Size = new Size(92, 20);
             _lblFirmware.TabIndex = 1;
             _lblFirmware.Text = "Firmware: —";
             // 
             // _lblGps
             // 
             _lblGps.AutoSize = true;
-            _lblGps.Location = new Point(12, 72);
+            _lblGps.Location = new Point(14, 96);
             _lblGps.Name = "_lblGps";
-            _lblGps.Size = new Size(46, 15);
+            _lblGps.Size = new Size(57, 20);
             _lblGps.TabIndex = 2;
             _lblGps.Text = "GPS: —";
             // 
             // _lblSats
             // 
             _lblSats.AutoSize = true;
-            _lblSats.Location = new Point(12, 96);
+            _lblSats.Location = new Point(14, 128);
             _lblSats.Name = "_lblSats";
-            _lblSats.Size = new Size(87, 15);
+            _lblSats.Size = new Size(110, 20);
             _lblSats.TabIndex = 3;
             _lblSats.Text = "Sats: —   Fix: —";
             // 
             // _lblBattery
             // 
             _lblBattery.AutoSize = true;
-            _lblBattery.Location = new Point(220, 96);
+            _lblBattery.Location = new Point(251, 128);
             _lblBattery.Name = "_lblBattery";
-            _lblBattery.Size = new Size(46, 15);
+            _lblBattery.Size = new Size(58, 20);
             _lblBattery.TabIndex = 6;
             _lblBattery.Text = "Batt: —";
             // 
             // _lblYaw
             // 
             _lblYaw.AutoSize = true;
-            _lblYaw.Location = new Point(220, 72);
+            _lblYaw.Location = new Point(251, 96);
             _lblYaw.Name = "_lblYaw";
-            _lblYaw.Size = new Size(46, 15);
+            _lblYaw.Size = new Size(57, 20);
             _lblYaw.TabIndex = 7;
             _lblYaw.Text = "Yaw: —";
             // 
             // _lblRoll
             // 
             _lblRoll.AutoSize = true;
-            _lblRoll.Location = new Point(220, 24);
+            _lblRoll.Location = new Point(251, 32);
             _lblRoll.Name = "_lblRoll";
-            _lblRoll.Size = new Size(45, 15);
+            _lblRoll.Size = new Size(57, 20);
             _lblRoll.TabIndex = 8;
             _lblRoll.Text = "Roll: —";
             // 
             // _lblPitch
             // 
             _lblPitch.AutoSize = true;
-            _lblPitch.Location = new Point(220, 48);
+            _lblPitch.Location = new Point(251, 64);
             _lblPitch.Name = "_lblPitch";
-            _lblPitch.Size = new Size(52, 15);
+            _lblPitch.Size = new Size(63, 20);
             _lblPitch.TabIndex = 9;
             _lblPitch.Text = "Pitch: —";
             // 
             // _dialYaw
             // 
-            _dialYaw.Location = new Point(290, 70);
+            _dialYaw.Location = new Point(331, 93);
+            _dialYaw.Margin = new Padding(3, 4, 3, 4);
             _dialYaw.Name = "_dialYaw";
-            _dialYaw.Size = new Size(20, 20);
+            _dialYaw.Size = new Size(23, 27);
             _dialYaw.TabIndex = 12;
             _dialYaw.Paint += DialYaw_Paint;
             // 
             // _dialRoll
             // 
-            _dialRoll.Location = new Point(290, 22);
+            _dialRoll.Location = new Point(331, 29);
+            _dialRoll.Margin = new Padding(3, 4, 3, 4);
             _dialRoll.Name = "_dialRoll";
-            _dialRoll.Size = new Size(20, 20);
+            _dialRoll.Size = new Size(23, 27);
             _dialRoll.TabIndex = 10;
             _dialRoll.Paint += DialRoll_Paint;
             // 
             // _dialPitch
             // 
-            _dialPitch.Location = new Point(290, 46);
+            _dialPitch.Location = new Point(331, 61);
+            _dialPitch.Margin = new Padding(3, 4, 3, 4);
             _dialPitch.Name = "_dialPitch";
-            _dialPitch.Size = new Size(20, 20);
+            _dialPitch.Size = new Size(23, 27);
             _dialPitch.TabIndex = 11;
             _dialPitch.Paint += DialPitch_Paint;
             // 
             // _lblMode
             // 
             _lblMode.AutoSize = true;
-            _lblMode.Location = new Point(12, 120);
+            _lblMode.Location = new Point(14, 160);
             _lblMode.Name = "_lblMode";
-            _lblMode.Size = new Size(56, 15);
+            _lblMode.Size = new Size(70, 20);
             _lblMode.TabIndex = 4;
             _lblMode.Text = "Mode: —";
             // 
@@ -527,18 +538,18 @@ namespace HS175D
             // 
             _lblRaw.AutoSize = true;
             _lblRaw.ForeColor = Color.Gray;
-            _lblRaw.Location = new Point(12, 144);
+            _lblRaw.Location = new Point(14, 192);
             _lblRaw.Name = "_lblRaw";
-            _lblRaw.Size = new Size(43, 15);
+            _lblRaw.Size = new Size(54, 20);
             _lblRaw.TabIndex = 5;
             _lblRaw.Text = "last: —";
             // 
             // lblTelRate
             // 
             lblTelRate.AutoSize = true;
-            lblTelRate.Location = new Point(250, 24);
+            lblTelRate.Location = new Point(286, 32);
             lblTelRate.Name = "lblTelRate";
-            lblTelRate.Size = new Size(44, 15);
+            lblTelRate.Size = new Size(56, 20);
             lblTelRate.TabIndex = 13;
             lblTelRate.Text = "UI rate:";
             // 
@@ -546,9 +557,10 @@ namespace HS175D
             // 
             cboTelRate.DropDownStyle = ComboBoxStyle.DropDownList;
             cboTelRate.Items.AddRange(new object[] { "10 Hz", "5 Hz", "2 Hz", "1 Hz" });
-            cboTelRate.Location = new Point(304, 20);
+            cboTelRate.Location = new Point(347, 27);
+            cboTelRate.Margin = new Padding(3, 4, 3, 4);
             cboTelRate.Name = "cboTelRate";
-            cboTelRate.Size = new Size(90, 23);
+            cboTelRate.Size = new Size(102, 28);
             cboTelRate.TabIndex = 7;
             cboTelRate.SelectedIndexChanged += cboTelRate_Changed;
             // 
@@ -569,44 +581,49 @@ namespace HS175D
             grpCam.Controls.Add(_txtSweepTo);
             grpCam.Controls.Add(_btnSweep);
             grpCam.Controls.Add(_btnInfo);
-            grpCam.Location = new Point(460, 318);
+            grpCam.Location = new Point(526, 424);
+            grpCam.Margin = new Padding(3, 4, 3, 4);
             grpCam.Name = "grpCam";
-            grpCam.Size = new Size(448, 150);
+            grpCam.Size = new Size(512, 200);
             grpCam.TabIndex = 2;
             grpCam.Text = "Camera / JSON (TCP 4646)";
             // 
             // _btnTime
             // 
-            _btnTime.Location = new Point(12, 24);
+            _btnTime.Location = new Point(14, 32);
+            _btnTime.Margin = new Padding(3, 4, 3, 4);
             _btnTime.Name = "_btnTime";
-            _btnTime.Size = new Size(90, 23);
+            _btnTime.Size = new Size(103, 31);
             _btnTime.TabIndex = 0;
             _btnTime.Text = "Time Sync";
             _btnTime.Click += BtnTime_Click;
             // 
             // _btnRecOn
             // 
-            _btnRecOn.Location = new Point(108, 24);
+            _btnRecOn.Location = new Point(123, 32);
+            _btnRecOn.Margin = new Padding(3, 4, 3, 4);
             _btnRecOn.Name = "_btnRecOn";
-            _btnRecOn.Size = new Size(80, 23);
+            _btnRecOn.Size = new Size(91, 31);
             _btnRecOn.TabIndex = 1;
             _btnRecOn.Text = "Rec Start";
             _btnRecOn.Click += BtnRecOn_Click;
             // 
             // _btnRecOff
             // 
-            _btnRecOff.Location = new Point(194, 24);
+            _btnRecOff.Location = new Point(222, 32);
+            _btnRecOff.Margin = new Padding(3, 4, 3, 4);
             _btnRecOff.Name = "_btnRecOff";
-            _btnRecOff.Size = new Size(80, 23);
+            _btnRecOff.Size = new Size(91, 31);
             _btnRecOff.TabIndex = 2;
             _btnRecOff.Text = "Rec Stop";
             _btnRecOff.Click += BtnRecOff_Click;
             // 
             // _btnVideo
             // 
-            _btnVideo.Location = new Point(284, 24);
+            _btnVideo.Location = new Point(325, 32);
+            _btnVideo.Margin = new Padding(3, 4, 3, 4);
             _btnVideo.Name = "_btnVideo";
-            _btnVideo.Size = new Size(150, 23);
+            _btnVideo.Size = new Size(171, 31);
             _btnVideo.TabIndex = 3;
             _btnVideo.Text = "Open Video (RTSP)";
             _btnVideo.Click += BtnVideo_Click;
@@ -614,42 +631,45 @@ namespace HS175D
             // lblCustomCmd
             // 
             lblCustomCmd.AutoSize = true;
-            lblCustomCmd.Location = new Point(12, 64);
+            lblCustomCmd.Location = new Point(14, 85);
             lblCustomCmd.Name = "lblCustomCmd";
-            lblCustomCmd.Size = new Size(82, 15);
+            lblCustomCmd.Size = new Size(99, 20);
             lblCustomCmd.TabIndex = 4;
             lblCustomCmd.Text = "Custom CMD:";
             // 
             // _txtCustomCmd
             // 
-            _txtCustomCmd.Location = new Point(92, 61);
+            _txtCustomCmd.Location = new Point(105, 81);
+            _txtCustomCmd.Margin = new Padding(3, 4, 3, 4);
             _txtCustomCmd.Name = "_txtCustomCmd";
-            _txtCustomCmd.Size = new Size(50, 23);
+            _txtCustomCmd.Size = new Size(57, 27);
             _txtCustomCmd.TabIndex = 5;
             _txtCustomCmd.Text = "0";
             // 
             // lblCustomParam
             // 
             lblCustomParam.AutoSize = true;
-            lblCustomParam.Location = new Point(150, 64);
+            lblCustomParam.Location = new Point(171, 85);
             lblCustomParam.Name = "lblCustomParam";
-            lblCustomParam.Size = new Size(50, 15);
+            lblCustomParam.Size = new Size(61, 20);
             lblCustomParam.TabIndex = 6;
             lblCustomParam.Text = "PARAM:";
             // 
             // _txtCustomParam
             // 
-            _txtCustomParam.Location = new Point(200, 61);
+            _txtCustomParam.Location = new Point(229, 81);
+            _txtCustomParam.Margin = new Padding(3, 4, 3, 4);
             _txtCustomParam.Name = "_txtCustomParam";
-            _txtCustomParam.Size = new Size(150, 23);
+            _txtCustomParam.Size = new Size(171, 27);
             _txtCustomParam.TabIndex = 7;
             _txtCustomParam.Text = "-1";
             // 
             // _btnSendCustom
             // 
-            _btnSendCustom.Location = new Point(356, 59);
+            _btnSendCustom.Location = new Point(407, 79);
+            _btnSendCustom.Margin = new Padding(3, 4, 3, 4);
             _btnSendCustom.Name = "_btnSendCustom";
-            _btnSendCustom.Size = new Size(86, 23);
+            _btnSendCustom.Size = new Size(98, 31);
             _btnSendCustom.TabIndex = 8;
             _btnSendCustom.Text = "Send";
             _btnSendCustom.Click += BtnSendCustom_Click;
@@ -658,51 +678,55 @@ namespace HS175D
             // 
             lblParamHint.AutoSize = true;
             lblParamHint.ForeColor = Color.Gray;
-            lblParamHint.Location = new Point(12, 92);
+            lblParamHint.Location = new Point(14, 123);
             lblParamHint.Name = "lblParamHint";
-            lblParamHint.Size = new Size(242, 15);
+            lblParamHint.Size = new Size(303, 20);
             lblParamHint.TabIndex = 9;
             lblParamHint.Text = "PARAM is raw JSON, e.g.  -1  or  {\"camera\":0}";
             // 
             // lblSweep
             // 
             lblSweep.AutoSize = true;
-            lblSweep.Location = new Point(12, 118);
+            lblSweep.Location = new Point(14, 157);
             lblSweep.Name = "lblSweep";
-            lblSweep.Size = new Size(71, 15);
+            lblSweep.Size = new Size(90, 20);
             lblSweep.TabIndex = 10;
             lblSweep.Text = "Sweep CMD";
             // 
             // _txtSweepFrom
             // 
-            _txtSweepFrom.Location = new Point(92, 115);
+            _txtSweepFrom.Location = new Point(105, 153);
+            _txtSweepFrom.Margin = new Padding(3, 4, 3, 4);
             _txtSweepFrom.Name = "_txtSweepFrom";
-            _txtSweepFrom.Size = new Size(44, 23);
+            _txtSweepFrom.Size = new Size(50, 27);
             _txtSweepFrom.TabIndex = 11;
             _txtSweepFrom.Text = "0";
             // 
             // _txtSweepTo
             // 
-            _txtSweepTo.Location = new Point(160, 115);
+            _txtSweepTo.Location = new Point(183, 153);
+            _txtSweepTo.Margin = new Padding(3, 4, 3, 4);
             _txtSweepTo.Name = "_txtSweepTo";
-            _txtSweepTo.Size = new Size(44, 23);
+            _txtSweepTo.Size = new Size(50, 27);
             _txtSweepTo.TabIndex = 12;
             _txtSweepTo.Text = "200";
             // 
             // _btnSweep
             // 
-            _btnSweep.Location = new Point(212, 113);
+            _btnSweep.Location = new Point(242, 151);
+            _btnSweep.Margin = new Padding(3, 4, 3, 4);
             _btnSweep.Name = "_btnSweep";
-            _btnSweep.Size = new Size(110, 25);
+            _btnSweep.Size = new Size(126, 33);
             _btnSweep.TabIndex = 13;
             _btnSweep.Text = "Run sweep";
             _btnSweep.Click += BtnSweep_Click;
             // 
             // _btnInfo
             // 
-            _btnInfo.Location = new Point(330, 113);
+            _btnInfo.Location = new Point(377, 151);
+            _btnInfo.Margin = new Padding(3, 4, 3, 4);
             _btnInfo.Name = "_btnInfo";
-            _btnInfo.Size = new Size(112, 25);
+            _btnInfo.Size = new Size(128, 33);
             _btnInfo.TabIndex = 14;
             _btnInfo.Text = "Drone Info";
             _btnInfo.Click += BtnInfo_Click;
@@ -710,19 +734,21 @@ namespace HS175D
             // pnlVideo
             // 
             pnlVideo.Controls.Add(_videoPanel);
-            pnlVideo.Location = new Point(460, 70);
+            pnlVideo.Location = new Point(526, 93);
+            pnlVideo.Margin = new Padding(3, 4, 3, 4);
             pnlVideo.Name = "pnlVideo";
-            pnlVideo.Padding = new Padding(1, 23, 1, 9);
-            pnlVideo.Size = new Size(448, 240);
+            pnlVideo.Padding = new Padding(1, 31, 1, 12);
+            pnlVideo.Size = new Size(512, 320);
             pnlVideo.TabIndex = 5;
             pnlVideo.Text = "Live video";
             // 
             // _videoPanel
             // 
             _videoPanel.Dock = DockStyle.Fill;
-            _videoPanel.Location = new Point(1, 23);
+            _videoPanel.Location = new Point(1, 31);
+            _videoPanel.Margin = new Padding(3, 4, 3, 4);
             _videoPanel.Name = "_videoPanel";
-            _videoPanel.Size = new Size(446, 208);
+            _videoPanel.Size = new Size(510, 277);
             _videoPanel.TabIndex = 0;
             // 
             // grpGim
@@ -749,28 +775,31 @@ namespace HS175D
             grpGim.Controls.Add(_btnFlag80);
             grpGim.Controls.Add(lblWorks);
             grpGim.Controls.Add(lblGimHint);
-            grpGim.Location = new Point(6, 245);
+            grpGim.Location = new Point(7, 327);
+            grpGim.Margin = new Padding(3, 4, 3, 4);
             grpGim.Name = "grpGim";
-            grpGim.Size = new Size(448, 290);
+            grpGim.Size = new Size(512, 387);
             grpGim.TabIndex = 3;
             grpGim.Text = "Gimbal";
             // 
             // lblTilt
             // 
             lblTilt.AutoSize = true;
-            lblTilt.Location = new Point(12, 28);
+            lblTilt.Location = new Point(14, 37);
             lblTilt.Name = "lblTilt";
-            lblTilt.Size = new Size(51, 15);
+            lblTilt.Size = new Size(63, 20);
             lblTilt.TabIndex = 0;
             lblTilt.Text = "Tilt (P1):";
             // 
             // _tbGimbal
             // 
             _tbGimbal.AutoSize = false;
-            _tbGimbal.Location = new Point(75, 22);
+            _tbGimbal.Enabled = false;
+            _tbGimbal.Location = new Point(86, 29);
+            _tbGimbal.Margin = new Padding(3, 4, 3, 4);
             _tbGimbal.Maximum = 255;
             _tbGimbal.Name = "_tbGimbal";
-            _tbGimbal.Size = new Size(280, 34);
+            _tbGimbal.Size = new Size(320, 45);
             _tbGimbal.TabIndex = 1;
             _tbGimbal.TickFrequency = 32;
             _tbGimbal.Value = 128;
@@ -779,35 +808,41 @@ namespace HS175D
             // _lblGimbalVal
             // 
             _lblGimbalVal.AutoSize = true;
-            _lblGimbalVal.Location = new Point(360, 28);
+            _lblGimbalVal.Location = new Point(411, 37);
             _lblGimbalVal.Name = "_lblGimbalVal";
-            _lblGimbalVal.Size = new Size(25, 15);
+            _lblGimbalVal.Size = new Size(33, 20);
             _lblGimbalVal.TabIndex = 2;
             _lblGimbalVal.Text = "128";
             // 
             // _btnGimDown
             // 
-            _btnGimDown.Location = new Point(12, 62);
+            _btnGimDown.Enabled = false;
+            _btnGimDown.Location = new Point(14, 83);
+            _btnGimDown.Margin = new Padding(3, 4, 3, 4);
             _btnGimDown.Name = "_btnGimDown";
-            _btnGimDown.Size = new Size(110, 23);
+            _btnGimDown.Size = new Size(126, 31);
             _btnGimDown.TabIndex = 3;
             _btnGimDown.Text = "◀ Tilt Down";
             _btnGimDown.Click += BtnGimDown_Click;
             // 
             // _btnGimUp
             // 
-            _btnGimUp.Location = new Point(128, 62);
+            _btnGimUp.Enabled = false;
+            _btnGimUp.Location = new Point(146, 83);
+            _btnGimUp.Margin = new Padding(3, 4, 3, 4);
             _btnGimUp.Name = "_btnGimUp";
-            _btnGimUp.Size = new Size(110, 23);
+            _btnGimUp.Size = new Size(126, 31);
             _btnGimUp.TabIndex = 4;
             _btnGimUp.Text = "Tilt Up ▶";
             _btnGimUp.Click += BtnGimUp_Click;
             // 
             // _btnGimCenter
             // 
-            _btnGimCenter.Location = new Point(244, 62);
+            _btnGimCenter.Enabled = false;
+            _btnGimCenter.Location = new Point(279, 83);
+            _btnGimCenter.Margin = new Padding(3, 4, 3, 4);
             _btnGimCenter.Name = "_btnGimCenter";
-            _btnGimCenter.Size = new Size(110, 23);
+            _btnGimCenter.Size = new Size(126, 31);
             _btnGimCenter.TabIndex = 5;
             _btnGimCenter.Text = "Center (128)";
             _btnGimCenter.Click += BtnGimCenter_Click;
@@ -815,41 +850,49 @@ namespace HS175D
             // lblManual
             // 
             lblManual.AutoSize = true;
-            lblManual.Location = new Point(12, 104);
+            lblManual.Location = new Point(14, 139);
             lblManual.Name = "lblManual";
-            lblManual.Size = new Size(127, 15);
+            lblManual.Size = new Size(158, 20);
             lblManual.TabIndex = 6;
             lblManual.Text = "Manual P0 P1 P2 (hex):";
             // 
             // _txtGimP0
             // 
-            _txtGimP0.Location = new Point(150, 101);
+            _txtGimP0.Enabled = false;
+            _txtGimP0.Location = new Point(171, 135);
+            _txtGimP0.Margin = new Padding(3, 4, 3, 4);
             _txtGimP0.Name = "_txtGimP0";
-            _txtGimP0.Size = new Size(36, 23);
+            _txtGimP0.Size = new Size(41, 27);
             _txtGimP0.TabIndex = 7;
             _txtGimP0.Text = "0B";
             // 
             // _txtGimP1
             // 
-            _txtGimP1.Location = new Point(192, 101);
+            _txtGimP1.Enabled = false;
+            _txtGimP1.Location = new Point(219, 135);
+            _txtGimP1.Margin = new Padding(3, 4, 3, 4);
             _txtGimP1.Name = "_txtGimP1";
-            _txtGimP1.Size = new Size(36, 23);
+            _txtGimP1.Size = new Size(41, 27);
             _txtGimP1.TabIndex = 8;
             _txtGimP1.Text = "80";
             // 
             // _txtGimP2
             // 
-            _txtGimP2.Location = new Point(234, 101);
+            _txtGimP2.Enabled = false;
+            _txtGimP2.Location = new Point(267, 135);
+            _txtGimP2.Margin = new Padding(3, 4, 3, 4);
             _txtGimP2.Name = "_txtGimP2";
-            _txtGimP2.Size = new Size(36, 23);
+            _txtGimP2.Size = new Size(41, 27);
             _txtGimP2.TabIndex = 9;
             _txtGimP2.Text = "1B";
             // 
             // _btnGimManual
             // 
-            _btnGimManual.Location = new Point(282, 99);
+            _btnGimManual.Enabled = false;
+            _btnGimManual.Location = new Point(322, 132);
+            _btnGimManual.Margin = new Padding(3, 4, 3, 4);
             _btnGimManual.Name = "_btnGimManual";
-            _btnGimManual.Size = new Size(110, 23);
+            _btnGimManual.Size = new Size(126, 31);
             _btnGimManual.TabIndex = 10;
             _btnGimManual.Text = "Send manual";
             _btnGimManual.Click += BtnGimManual_Click;
@@ -857,17 +900,19 @@ namespace HS175D
             // lblReplay
             // 
             lblReplay.AutoSize = true;
-            lblReplay.Location = new Point(12, 140);
+            lblReplay.Location = new Point(14, 187);
             lblReplay.Name = "lblReplay";
-            lblReplay.Size = new Size(95, 15);
+            lblReplay.Size = new Size(120, 20);
             lblReplay.TabIndex = 11;
             lblReplay.Text = "Replay captured:";
             // 
             // _btnCap224
             // 
-            _btnCap224.Location = new Point(120, 137);
+            _btnCap224.Enabled = false;
+            _btnCap224.Location = new Point(137, 183);
+            _btnCap224.Margin = new Padding(3, 4, 3, 4);
             _btnCap224.Name = "_btnCap224";
-            _btnCap224.Size = new Size(58, 23);
+            _btnCap224.Size = new Size(66, 31);
             _btnCap224.TabIndex = 12;
             _btnCap224.Tag = "88070BE01CF799";
             _btnCap224.Text = "224";
@@ -875,9 +920,11 @@ namespace HS175D
             // 
             // _btnCap191
             // 
-            _btnCap191.Location = new Point(182, 137);
+            _btnCap191.Enabled = false;
+            _btnCap191.Location = new Point(208, 183);
+            _btnCap191.Margin = new Padding(3, 4, 3, 4);
             _btnCap191.Name = "_btnCap191";
-            _btnCap191.Size = new Size(58, 23);
+            _btnCap191.Size = new Size(66, 31);
             _btnCap191.TabIndex = 13;
             _btnCap191.Tag = "88070BBF1BAF99";
             _btnCap191.Text = "191";
@@ -885,9 +932,11 @@ namespace HS175D
             // 
             // _btnCap255
             // 
-            _btnCap255.Location = new Point(244, 137);
+            _btnCap255.Enabled = false;
+            _btnCap255.Location = new Point(279, 183);
+            _btnCap255.Margin = new Padding(3, 4, 3, 4);
             _btnCap255.Name = "_btnCap255";
-            _btnCap255.Size = new Size(58, 23);
+            _btnCap255.Size = new Size(66, 31);
             _btnCap255.TabIndex = 14;
             _btnCap255.Tag = "88070BFF1DE999";
             _btnCap255.Text = "255";
@@ -895,9 +944,11 @@ namespace HS175D
             // 
             // _btnCap115
             // 
-            _btnCap115.Location = new Point(120, 169);
+            _btnCap115.Enabled = false;
+            _btnCap115.Location = new Point(137, 225);
+            _btnCap115.Margin = new Padding(3, 4, 3, 4);
             _btnCap115.Name = "_btnCap115";
-            _btnCap115.Size = new Size(58, 23);
+            _btnCap115.Size = new Size(66, 31);
             _btnCap115.TabIndex = 15;
             _btnCap115.Tag = "88070C731C6399";
             _btnCap115.Text = "115";
@@ -905,9 +956,11 @@ namespace HS175D
             // 
             // _btnCap241
             // 
-            _btnCap241.Location = new Point(182, 169);
+            _btnCap241.Enabled = false;
+            _btnCap241.Location = new Point(208, 225);
+            _btnCap241.Margin = new Padding(3, 4, 3, 4);
             _btnCap241.Name = "_btnCap241";
-            _btnCap241.Size = new Size(58, 23);
+            _btnCap241.Size = new Size(66, 31);
             _btnCap241.TabIndex = 16;
             _btnCap241.Tag = "88070BF11BE199";
             _btnCap241.Text = "241";
@@ -915,9 +968,11 @@ namespace HS175D
             // 
             // _btnCap99
             // 
-            _btnCap99.Location = new Point(244, 169);
+            _btnCap99.Enabled = false;
+            _btnCap99.Location = new Point(279, 225);
+            _btnCap99.Margin = new Padding(3, 4, 3, 4);
             _btnCap99.Name = "_btnCap99";
-            _btnCap99.Size = new Size(58, 23);
+            _btnCap99.Size = new Size(66, 31);
             _btnCap99.TabIndex = 17;
             _btnCap99.Tag = "88070763177399";
             _btnCap99.Text = "99";
@@ -928,9 +983,10 @@ namespace HS175D
             _btnFlag40.BackColor = Color.FromArgb(206, 240, 206);
             _btnFlag40.Font = new Font("Segoe UI", 8.25F, FontStyle.Bold);
             _btnFlag40.ForeColor = Color.FromArgb(20, 40, 20);
-            _btnFlag40.Location = new Point(168, 222);
+            _btnFlag40.Location = new Point(192, 296);
+            _btnFlag40.Margin = new Padding(3, 4, 3, 4);
             _btnFlag40.Name = "_btnFlag40";
-            _btnFlag40.Size = new Size(150, 28);
+            _btnFlag40.Size = new Size(171, 37);
             _btnFlag40.TabIndex = 18;
             _btnFlag40.Text = "▼ Tilt Down (hold)";
             _btnFlag40.UseVisualStyleBackColor = false;
@@ -942,9 +998,10 @@ namespace HS175D
             _btnFlag80.BackColor = Color.FromArgb(206, 240, 206);
             _btnFlag80.Font = new Font("Segoe UI", 8.25F, FontStyle.Bold);
             _btnFlag80.ForeColor = Color.FromArgb(20, 40, 20);
-            _btnFlag80.Location = new Point(12, 222);
+            _btnFlag80.Location = new Point(14, 296);
+            _btnFlag80.Margin = new Padding(3, 4, 3, 4);
             _btnFlag80.Name = "_btnFlag80";
-            _btnFlag80.Size = new Size(150, 28);
+            _btnFlag80.Size = new Size(171, 37);
             _btnFlag80.TabIndex = 19;
             _btnFlag80.Text = "▲ Tilt Up (hold)";
             _btnFlag80.UseVisualStyleBackColor = false;
@@ -956,9 +1013,9 @@ namespace HS175D
             lblWorks.AutoSize = true;
             lblWorks.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
             lblWorks.ForeColor = Color.Green;
-            lblWorks.Location = new Point(12, 200);
+            lblWorks.Location = new Point(14, 267);
             lblWorks.Name = "lblWorks";
-            lblWorks.Size = new Size(274, 15);
+            lblWorks.Size = new Size(351, 20);
             lblWorks.TabIndex = 20;
             lblWorks.Text = "Gimbal tilt — press & hold (CONFIRMED working):";
             // 
@@ -966,9 +1023,9 @@ namespace HS175D
             // 
             lblGimHint.AutoSize = true;
             lblGimHint.ForeColor = Color.Gray;
-            lblGimHint.Location = new Point(12, 264);
+            lblGimHint.Location = new Point(14, 352);
             lblGimHint.Name = "lblGimHint";
-            lblGimHint.Size = new Size(310, 15);
+            lblGimHint.Size = new Size(392, 20);
             lblGimHint.TabIndex = 21;
             lblGimHint.Text = "88 07 controls above showed no effect — kept for testing.";
             // 
@@ -1021,9 +1078,10 @@ namespace HS175D
             grpFly.Controls.Add(_btnProbeMode);
             grpFly.Controls.Add(_btnCtrlPanelHold);
             grpFly.ForeColor = Color.Firebrick;
-            grpFly.Location = new Point(914, 70);
+            grpFly.Location = new Point(1045, 93);
+            grpFly.Margin = new Padding(3, 4, 3, 4);
             grpFly.Name = "grpFly";
-            grpFly.Size = new Size(448, 480);
+            grpFly.Size = new Size(512, 640);
             grpFly.TabIndex = 4;
             grpFly.Text = "Flight control — UNVERIFIED · HOLD THE DRONE";
             // 
@@ -1031,9 +1089,10 @@ namespace HS175D
             // 
             _chkArm.AutoSize = true;
             _chkArm.ForeColor = Color.Black;
-            _chkArm.Location = new Point(12, 24);
+            _chkArm.Location = new Point(14, 32);
+            _chkArm.Margin = new Padding(3, 4, 3, 4);
             _chkArm.Name = "_chkArm";
-            _chkArm.Size = new Size(197, 19);
+            _chkArm.Size = new Size(245, 24);
             _chkArm.TabIndex = 0;
             _chkArm.Text = "Enable flight commands (safety)";
             // 
@@ -1043,9 +1102,10 @@ namespace HS175D
             _chk23333.Checked = true;
             _chk23333.CheckState = CheckState.Checked;
             _chk23333.ForeColor = Color.Black;
-            _chk23333.Location = new Point(220, 24);
+            _chk23333.Location = new Point(251, 32);
+            _chk23333.Margin = new Padding(3, 4, 3, 4);
             _chk23333.Name = "_chk23333";
-            _chk23333.Size = new Size(127, 19);
+            _chk23333.Size = new Size(160, 24);
             _chk23333.TabIndex = 27;
             _chk23333.Text = "23333 session (test)";
             // 
@@ -1053,19 +1113,20 @@ namespace HS175D
             // 
             lblThrottle.AutoSize = true;
             lblThrottle.ForeColor = Color.Black;
-            lblThrottle.Location = new Point(12, 56);
+            lblThrottle.Location = new Point(14, 75);
             lblThrottle.Name = "lblThrottle";
-            lblThrottle.Size = new Size(49, 15);
+            lblThrottle.Size = new Size(61, 20);
             lblThrottle.TabIndex = 1;
             lblThrottle.Text = "Throttle";
             // 
             // _tbThrottle
             // 
             _tbThrottle.AutoSize = false;
-            _tbThrottle.Location = new Point(80, 52);
+            _tbThrottle.Location = new Point(91, 69);
+            _tbThrottle.Margin = new Padding(3, 4, 3, 4);
             _tbThrottle.Maximum = 255;
             _tbThrottle.Name = "_tbThrottle";
-            _tbThrottle.Size = new Size(300, 25);
+            _tbThrottle.Size = new Size(343, 33);
             _tbThrottle.TabIndex = 2;
             _tbThrottle.TickFrequency = 32;
             _tbThrottle.Value = 128;
@@ -1075,17 +1136,18 @@ namespace HS175D
             // 
             _lblThrottleVal.AutoSize = true;
             _lblThrottleVal.ForeColor = Color.Black;
-            _lblThrottleVal.Location = new Point(388, 56);
+            _lblThrottleVal.Location = new Point(443, 75);
             _lblThrottleVal.Name = "_lblThrottleVal";
-            _lblThrottleVal.Size = new Size(25, 15);
+            _lblThrottleVal.Size = new Size(33, 20);
             _lblThrottleVal.TabIndex = 3;
             _lblThrottleVal.Text = "128";
             // 
             // _btnThrUp
             // 
-            _btnThrUp.Location = new Point(416, 50);
+            _btnThrUp.Location = new Point(475, 67);
+            _btnThrUp.Margin = new Padding(3, 4, 3, 4);
             _btnThrUp.Name = "_btnThrUp";
-            _btnThrUp.Size = new Size(48, 22);
+            _btnThrUp.Size = new Size(55, 29);
             _btnThrUp.TabIndex = 28;
             _btnThrUp.Text = "+5";
             _btnThrUp.UseVisualStyleBackColor = true;
@@ -1093,9 +1155,10 @@ namespace HS175D
             // 
             // _btnThrDn
             // 
-            _btnThrDn.Location = new Point(416, 74);
+            _btnThrDn.Location = new Point(475, 99);
+            _btnThrDn.Margin = new Padding(3, 4, 3, 4);
             _btnThrDn.Name = "_btnThrDn";
-            _btnThrDn.Size = new Size(48, 22);
+            _btnThrDn.Size = new Size(55, 29);
             _btnThrDn.TabIndex = 29;
             _btnThrDn.Text = "-5";
             _btnThrDn.UseVisualStyleBackColor = true;
@@ -1105,18 +1168,19 @@ namespace HS175D
             // 
             lblYaw.AutoSize = true;
             lblYaw.ForeColor = Color.Black;
-            lblYaw.Location = new Point(12, 96);
+            lblYaw.Location = new Point(14, 128);
             lblYaw.Name = "lblYaw";
-            lblYaw.Size = new Size(28, 15);
+            lblYaw.Size = new Size(35, 20);
             lblYaw.TabIndex = 4;
             lblYaw.Text = "Yaw";
             // 
             // _tbYaw
             // 
-            _tbYaw.Location = new Point(80, 92);
+            _tbYaw.Location = new Point(91, 123);
+            _tbYaw.Margin = new Padding(3, 4, 3, 4);
             _tbYaw.Maximum = 255;
             _tbYaw.Name = "_tbYaw";
-            _tbYaw.Size = new Size(300, 45);
+            _tbYaw.Size = new Size(343, 56);
             _tbYaw.TabIndex = 5;
             _tbYaw.TickFrequency = 32;
             _tbYaw.Value = 128;
@@ -1126,9 +1190,9 @@ namespace HS175D
             // 
             _lblYawVal.AutoSize = true;
             _lblYawVal.ForeColor = Color.Black;
-            _lblYawVal.Location = new Point(388, 96);
+            _lblYawVal.Location = new Point(443, 128);
             _lblYawVal.Name = "_lblYawVal";
-            _lblYawVal.Size = new Size(25, 15);
+            _lblYawVal.Size = new Size(33, 20);
             _lblYawVal.TabIndex = 6;
             _lblYawVal.Text = "128";
             // 
@@ -1136,18 +1200,19 @@ namespace HS175D
             // 
             lblPitch.AutoSize = true;
             lblPitch.ForeColor = Color.Black;
-            lblPitch.Location = new Point(12, 136);
+            lblPitch.Location = new Point(14, 181);
             lblPitch.Name = "lblPitch";
-            lblPitch.Size = new Size(34, 15);
+            lblPitch.Size = new Size(41, 20);
             lblPitch.TabIndex = 7;
             lblPitch.Text = "Pitch";
             // 
             // _tbPitch
             // 
-            _tbPitch.Location = new Point(80, 132);
+            _tbPitch.Location = new Point(91, 176);
+            _tbPitch.Margin = new Padding(3, 4, 3, 4);
             _tbPitch.Maximum = 255;
             _tbPitch.Name = "_tbPitch";
-            _tbPitch.Size = new Size(300, 45);
+            _tbPitch.Size = new Size(343, 56);
             _tbPitch.TabIndex = 8;
             _tbPitch.TickFrequency = 32;
             _tbPitch.Value = 128;
@@ -1157,9 +1222,9 @@ namespace HS175D
             // 
             _lblPitchVal.AutoSize = true;
             _lblPitchVal.ForeColor = Color.Black;
-            _lblPitchVal.Location = new Point(388, 136);
+            _lblPitchVal.Location = new Point(443, 181);
             _lblPitchVal.Name = "_lblPitchVal";
-            _lblPitchVal.Size = new Size(25, 15);
+            _lblPitchVal.Size = new Size(33, 20);
             _lblPitchVal.TabIndex = 9;
             _lblPitchVal.Text = "128";
             // 
@@ -1167,19 +1232,20 @@ namespace HS175D
             // 
             lblRoll.AutoSize = true;
             lblRoll.ForeColor = Color.Black;
-            lblRoll.Location = new Point(12, 176);
+            lblRoll.Location = new Point(14, 235);
             lblRoll.Name = "lblRoll";
-            lblRoll.Size = new Size(27, 15);
+            lblRoll.Size = new Size(35, 20);
             lblRoll.TabIndex = 10;
             lblRoll.Text = "Roll";
             // 
             // _tbRoll
             // 
             _tbRoll.AutoSize = false;
-            _tbRoll.Location = new Point(80, 172);
+            _tbRoll.Location = new Point(91, 229);
+            _tbRoll.Margin = new Padding(3, 4, 3, 4);
             _tbRoll.Maximum = 255;
             _tbRoll.Name = "_tbRoll";
-            _tbRoll.Size = new Size(300, 28);
+            _tbRoll.Size = new Size(343, 37);
             _tbRoll.TabIndex = 11;
             _tbRoll.TickFrequency = 32;
             _tbRoll.Value = 128;
@@ -1189,18 +1255,19 @@ namespace HS175D
             // 
             _lblRollVal.AutoSize = true;
             _lblRollVal.ForeColor = Color.Black;
-            _lblRollVal.Location = new Point(388, 176);
+            _lblRollVal.Location = new Point(443, 235);
             _lblRollVal.Name = "_lblRollVal";
-            _lblRollVal.Size = new Size(25, 15);
+            _lblRollVal.Size = new Size(33, 20);
             _lblRollVal.TabIndex = 12;
             _lblRollVal.Text = "128";
             // 
             // _btnCenter
             // 
             _btnCenter.ForeColor = Color.Black;
-            _btnCenter.Location = new Point(12, 262);
+            _btnCenter.Location = new Point(14, 349);
+            _btnCenter.Margin = new Padding(3, 4, 3, 4);
             _btnCenter.Name = "_btnCenter";
-            _btnCenter.Size = new Size(100, 23);
+            _btnCenter.Size = new Size(114, 31);
             _btnCenter.TabIndex = 13;
             _btnCenter.Text = "Center sticks";
             _btnCenter.Click += BtnCenter_Click;
@@ -1210,18 +1277,19 @@ namespace HS175D
             lblFlagProbe.AutoSize = true;
             lblFlagProbe.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
             lblFlagProbe.ForeColor = Color.Black;
-            lblFlagProbe.Location = new Point(12, 203);
+            lblFlagProbe.Location = new Point(14, 271);
             lblFlagProbe.Name = "lblFlagProbe";
-            lblFlagProbe.Size = new Size(321, 30);
+            lblFlagProbe.Size = new Size(414, 40);
             lblFlagProbe.TabIndex = 14;
             lblFlagProbe.Text = "Flag probe @payload[7] (tick Enable). \r\nConfirmed: 04=gyro-cal, 08=compass-cal, 40/80=gimbal.";
             // 
             // _btnTakeoff
             // 
             _btnTakeoff.ForeColor = Color.Black;
-            _btnTakeoff.Location = new Point(12, 234);
+            _btnTakeoff.Location = new Point(14, 312);
+            _btnTakeoff.Margin = new Padding(3, 4, 3, 4);
             _btnTakeoff.Name = "_btnTakeoff";
-            _btnTakeoff.Size = new Size(44, 23);
+            _btnTakeoff.Size = new Size(50, 31);
             _btnTakeoff.TabIndex = 15;
             _btnTakeoff.Tag = "01";
             _btnTakeoff.Text = "01";
@@ -1230,9 +1298,10 @@ namespace HS175D
             // _btnLand
             // 
             _btnLand.ForeColor = Color.Black;
-            _btnLand.Location = new Point(60, 234);
+            _btnLand.Location = new Point(69, 312);
+            _btnLand.Margin = new Padding(3, 4, 3, 4);
             _btnLand.Name = "_btnLand";
-            _btnLand.Size = new Size(44, 23);
+            _btnLand.Size = new Size(50, 31);
             _btnLand.TabIndex = 16;
             _btnLand.Tag = "02";
             _btnLand.Text = "02";
@@ -1241,9 +1310,10 @@ namespace HS175D
             // _btnRth
             // 
             _btnRth.ForeColor = Color.Black;
-            _btnRth.Location = new Point(108, 234);
+            _btnRth.Location = new Point(123, 312);
+            _btnRth.Margin = new Padding(3, 4, 3, 4);
             _btnRth.Name = "_btnRth";
-            _btnRth.Size = new Size(44, 23);
+            _btnRth.Size = new Size(50, 31);
             _btnRth.TabIndex = 17;
             _btnRth.Tag = "04";
             _btnRth.Text = "04";
@@ -1252,9 +1322,10 @@ namespace HS175D
             // _btnEstop
             // 
             _btnEstop.ForeColor = Color.Black;
-            _btnEstop.Location = new Point(156, 234);
+            _btnEstop.Location = new Point(178, 312);
+            _btnEstop.Margin = new Padding(3, 4, 3, 4);
             _btnEstop.Name = "_btnEstop";
-            _btnEstop.Size = new Size(44, 23);
+            _btnEstop.Size = new Size(50, 31);
             _btnEstop.TabIndex = 18;
             _btnEstop.Tag = "08";
             _btnEstop.Text = "08";
@@ -1263,9 +1334,10 @@ namespace HS175D
             // _btnBit10
             // 
             _btnBit10.ForeColor = Color.Black;
-            _btnBit10.Location = new Point(204, 234);
+            _btnBit10.Location = new Point(233, 312);
+            _btnBit10.Margin = new Padding(3, 4, 3, 4);
             _btnBit10.Name = "_btnBit10";
-            _btnBit10.Size = new Size(44, 23);
+            _btnBit10.Size = new Size(50, 31);
             _btnBit10.TabIndex = 19;
             _btnBit10.Tag = "10";
             _btnBit10.Text = "10";
@@ -1274,9 +1346,10 @@ namespace HS175D
             // _btnBit20
             // 
             _btnBit20.ForeColor = Color.Black;
-            _btnBit20.Location = new Point(252, 234);
+            _btnBit20.Location = new Point(288, 312);
+            _btnBit20.Margin = new Padding(3, 4, 3, 4);
             _btnBit20.Name = "_btnBit20";
-            _btnBit20.Size = new Size(44, 23);
+            _btnBit20.Size = new Size(50, 31);
             _btnBit20.TabIndex = 20;
             _btnBit20.Tag = "20";
             _btnBit20.Text = "20";
@@ -1286,34 +1359,37 @@ namespace HS175D
             // 
             lblCustomFlag.AutoSize = true;
             lblCustomFlag.ForeColor = Color.Black;
-            lblCustomFlag.Location = new Point(116, 266);
+            lblCustomFlag.Location = new Point(133, 355);
             lblCustomFlag.Name = "lblCustomFlag";
-            lblCustomFlag.Size = new Size(53, 15);
+            lblCustomFlag.Size = new Size(66, 20);
             lblCustomFlag.TabIndex = 21;
             lblCustomFlag.Text = "byte/val:";
             // 
             // _txtFlagIdx
             // 
-            _txtFlagIdx.Location = new Point(178, 263);
+            _txtFlagIdx.Location = new Point(203, 351);
+            _txtFlagIdx.Margin = new Padding(3, 4, 3, 4);
             _txtFlagIdx.Name = "_txtFlagIdx";
-            _txtFlagIdx.Size = new Size(24, 23);
+            _txtFlagIdx.Size = new Size(27, 27);
             _txtFlagIdx.TabIndex = 22;
             _txtFlagIdx.Text = "7";
             // 
             // _txtFlag
             // 
-            _txtFlag.Location = new Point(206, 263);
+            _txtFlag.Location = new Point(235, 351);
+            _txtFlag.Margin = new Padding(3, 4, 3, 4);
             _txtFlag.Name = "_txtFlag";
-            _txtFlag.Size = new Size(30, 23);
+            _txtFlag.Size = new Size(34, 27);
             _txtFlag.TabIndex = 23;
             _txtFlag.Text = "10";
             // 
             // _btnFlagPulse
             // 
             _btnFlagPulse.ForeColor = Color.Black;
-            _btnFlagPulse.Location = new Point(240, 261);
+            _btnFlagPulse.Location = new Point(274, 348);
+            _btnFlagPulse.Margin = new Padding(3, 4, 3, 4);
             _btnFlagPulse.Name = "_btnFlagPulse";
-            _btnFlagPulse.Size = new Size(58, 23);
+            _btnFlagPulse.Size = new Size(66, 31);
             _btnFlagPulse.TabIndex = 24;
             _btnFlagPulse.Text = "Pulse";
             _btnFlagPulse.Click += BtnFlagPulse_Click;
@@ -1321,9 +1397,10 @@ namespace HS175D
             // _btnFlagHold
             // 
             _btnFlagHold.ForeColor = Color.Black;
-            _btnFlagHold.Location = new Point(302, 261);
+            _btnFlagHold.Location = new Point(345, 348);
+            _btnFlagHold.Margin = new Padding(3, 4, 3, 4);
             _btnFlagHold.Name = "_btnFlagHold";
-            _btnFlagHold.Size = new Size(58, 23);
+            _btnFlagHold.Size = new Size(66, 31);
             _btnFlagHold.TabIndex = 25;
             _btnFlagHold.Text = "Hold";
             _btnFlagHold.MouseDown += FlagHold_MouseDown;
@@ -1332,9 +1409,10 @@ namespace HS175D
             // _btnLog5
             // 
             _btnLog5.ForeColor = Color.Black;
-            _btnLog5.Location = new Point(366, 261);
+            _btnLog5.Location = new Point(418, 348);
+            _btnLog5.Margin = new Padding(3, 4, 3, 4);
             _btnLog5.Name = "_btnLog5";
-            _btnLog5.Size = new Size(78, 23);
+            _btnLog5.Size = new Size(89, 31);
             _btnLog5.TabIndex = 26;
             _btnLog5.Text = "Log5";
             _btnLog5.Click += BtnLog5_Click;
@@ -1343,9 +1421,9 @@ namespace HS175D
             // 
             lblCmdExp.AutoSize = true;
             lblCmdExp.ForeColor = Color.Black;
-            lblCmdExp.Location = new Point(12, 290);
+            lblCmdExp.Location = new Point(14, 387);
             lblCmdExp.Name = "lblCmdExp";
-            lblCmdExp.Size = new Size(355, 30);
+            lblCmdExp.Size = new Size(449, 40);
             lblCmdExp.TabIndex = 26;
             lblCmdExp.Text = "Stick-flag guesses Photo/Video are really JSON CMD 97/98 native; \r\ntakeoff/land native, flag UNVERIFIED):";
             // 
@@ -1353,9 +1431,10 @@ namespace HS175D
             // 
             _btnCmdPhoto.BackColor = Color.FromArgb(206, 240, 206);
             _btnCmdPhoto.ForeColor = Color.Black;
-            _btnCmdPhoto.Location = new Point(12, 323);
+            _btnCmdPhoto.Location = new Point(14, 431);
+            _btnCmdPhoto.Margin = new Padding(3, 4, 3, 4);
             _btnCmdPhoto.Name = "_btnCmdPhoto";
-            _btnCmdPhoto.Size = new Size(70, 26);
+            _btnCmdPhoto.Size = new Size(80, 35);
             _btnCmdPhoto.TabIndex = 27;
             _btnCmdPhoto.Text = "Photo?";
             _btnCmdPhoto.UseVisualStyleBackColor = false;
@@ -1365,9 +1444,10 @@ namespace HS175D
             // 
             _btnCmdVideo.BackColor = Color.FromArgb(206, 240, 206);
             _btnCmdVideo.ForeColor = Color.Black;
-            _btnCmdVideo.Location = new Point(86, 323);
+            _btnCmdVideo.Location = new Point(98, 431);
+            _btnCmdVideo.Margin = new Padding(3, 4, 3, 4);
             _btnCmdVideo.Name = "_btnCmdVideo";
-            _btnCmdVideo.Size = new Size(70, 26);
+            _btnCmdVideo.Size = new Size(80, 35);
             _btnCmdVideo.TabIndex = 28;
             _btnCmdVideo.Text = "Video?";
             _btnCmdVideo.UseVisualStyleBackColor = false;
@@ -1376,9 +1456,10 @@ namespace HS175D
             // _btnCmdTakeoff
             // 
             _btnCmdTakeoff.ForeColor = Color.Black;
-            _btnCmdTakeoff.Location = new Point(160, 323);
+            _btnCmdTakeoff.Location = new Point(183, 431);
+            _btnCmdTakeoff.Margin = new Padding(3, 4, 3, 4);
             _btnCmdTakeoff.Name = "_btnCmdTakeoff";
-            _btnCmdTakeoff.Size = new Size(74, 26);
+            _btnCmdTakeoff.Size = new Size(85, 35);
             _btnCmdTakeoff.TabIndex = 29;
             _btnCmdTakeoff.Text = "OneKey T/O";
             _btnCmdTakeoff.Click += BtnTakeoff_Click;
@@ -1386,9 +1467,10 @@ namespace HS175D
             // _btnCmdLand
             // 
             _btnCmdLand.ForeColor = Color.Black;
-            _btnCmdLand.Location = new Point(238, 323);
+            _btnCmdLand.Location = new Point(272, 431);
+            _btnCmdLand.Margin = new Padding(3, 4, 3, 4);
             _btnCmdLand.Name = "_btnCmdLand";
-            _btnCmdLand.Size = new Size(64, 26);
+            _btnCmdLand.Size = new Size(73, 35);
             _btnCmdLand.TabIndex = 30;
             _btnCmdLand.Text = "Land?";
             _btnCmdLand.Click += BtnLand_Click;
@@ -1396,9 +1478,10 @@ namespace HS175D
             // _btnCmdGoHome
             // 
             _btnCmdGoHome.ForeColor = Color.Black;
-            _btnCmdGoHome.Location = new Point(306, 323);
+            _btnCmdGoHome.Location = new Point(350, 431);
+            _btnCmdGoHome.Margin = new Padding(3, 4, 3, 4);
             _btnCmdGoHome.Name = "_btnCmdGoHome";
-            _btnCmdGoHome.Size = new Size(74, 26);
+            _btnCmdGoHome.Size = new Size(85, 35);
             _btnCmdGoHome.TabIndex = 31;
             _btnCmdGoHome.Text = "GoHome?";
             _btnCmdGoHome.Click += BtnGoHome_Click;
@@ -1407,9 +1490,10 @@ namespace HS175D
             // 
             _btnCmdStop.BackColor = Color.Firebrick;
             _btnCmdStop.ForeColor = Color.White;
-            _btnCmdStop.Location = new Point(380, 323);
+            _btnCmdStop.Location = new Point(434, 431);
+            _btnCmdStop.Margin = new Padding(3, 4, 3, 4);
             _btnCmdStop.Name = "_btnCmdStop";
-            _btnCmdStop.Size = new Size(64, 26);
+            _btnCmdStop.Size = new Size(73, 35);
             _btnCmdStop.TabIndex = 32;
             _btnCmdStop.Text = "Stop?";
             _btnCmdStop.UseVisualStyleBackColor = false;
@@ -1418,9 +1502,10 @@ namespace HS175D
             // _btnEmergLand
             // 
             _btnEmergLand.ForeColor = Color.Black;
-            _btnEmergLand.Location = new Point(12, 355);
+            _btnEmergLand.Location = new Point(14, 473);
+            _btnEmergLand.Margin = new Padding(3, 4, 3, 4);
             _btnEmergLand.Name = "_btnEmergLand";
-            _btnEmergLand.Size = new Size(84, 26);
+            _btnEmergLand.Size = new Size(96, 35);
             _btnEmergLand.TabIndex = 33;
             _btnEmergLand.Text = "EmergLand?";
             _btnEmergLand.Click += BtnEmergencyLand_Click;
@@ -1428,9 +1513,10 @@ namespace HS175D
             // _btnFlip
             // 
             _btnFlip.ForeColor = Color.Black;
-            _btnFlip.Location = new Point(100, 355);
+            _btnFlip.Location = new Point(114, 473);
+            _btnFlip.Margin = new Padding(3, 4, 3, 4);
             _btnFlip.Name = "_btnFlip";
-            _btnFlip.Size = new Size(64, 26);
+            _btnFlip.Size = new Size(73, 35);
             _btnFlip.TabIndex = 34;
             _btnFlip.Text = "Flip?";
             _btnFlip.Click += BtnFlip_Click;
@@ -1438,9 +1524,10 @@ namespace HS175D
             // _btnHeadless
             // 
             _btnHeadless.ForeColor = Color.Black;
-            _btnHeadless.Location = new Point(168, 355);
+            _btnHeadless.Location = new Point(192, 473);
+            _btnHeadless.Margin = new Padding(3, 4, 3, 4);
             _btnHeadless.Name = "_btnHeadless";
-            _btnHeadless.Size = new Size(84, 26);
+            _btnHeadless.Size = new Size(96, 35);
             _btnHeadless.TabIndex = 35;
             _btnHeadless.Text = "Headless?";
             _btnHeadless.Click += BtnHeadless_Click;
@@ -1448,9 +1535,10 @@ namespace HS175D
             // _btnAltHold
             // 
             _btnAltHold.ForeColor = Color.Black;
-            _btnAltHold.Location = new Point(256, 355);
+            _btnAltHold.Location = new Point(293, 473);
+            _btnAltHold.Margin = new Padding(3, 4, 3, 4);
             _btnAltHold.Name = "_btnAltHold";
-            _btnAltHold.Size = new Size(74, 26);
+            _btnAltHold.Size = new Size(85, 35);
             _btnAltHold.TabIndex = 36;
             _btnAltHold.Text = "AltHold?";
             _btnAltHold.Click += BtnAltHold_Click;
@@ -1460,18 +1548,19 @@ namespace HS175D
             lblHeliway.AutoSize = true;
             lblHeliway.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
             lblHeliway.ForeColor = Color.Black;
-            lblHeliway.Location = new Point(12, 423);
+            lblHeliway.Location = new Point(14, 564);
             lblHeliway.Name = "lblHeliway";
-            lblHeliway.Size = new Size(320, 15);
+            lblHeliway.Size = new Size(405, 20);
             lblHeliway.TabIndex = 37;
             lblHeliway.Text = "Heliway arm probes — PROPS OFF, clamped, RC in reach:";
             // 
             // _btnProbeLockUnlock
             // 
             _btnProbeLockUnlock.ForeColor = Color.Black;
-            _btnProbeLockUnlock.Location = new Point(12, 442);
+            _btnProbeLockUnlock.Location = new Point(14, 589);
+            _btnProbeLockUnlock.Margin = new Padding(3, 4, 3, 4);
             _btnProbeLockUnlock.Name = "_btnProbeLockUnlock";
-            _btnProbeLockUnlock.Size = new Size(170, 26);
+            _btnProbeLockUnlock.Size = new Size(194, 35);
             _btnProbeLockUnlock.TabIndex = 38;
             _btnProbeLockUnlock.Text = "Probe lockUnlock (sweep)";
             _btnProbeLockUnlock.Click += BtnProbeLockUnlock_Click;
@@ -1479,9 +1568,10 @@ namespace HS175D
             // _btnProbeNext
             // 
             _btnProbeNext.ForeColor = Color.Black;
-            _btnProbeNext.Location = new Point(186, 442);
+            _btnProbeNext.Location = new Point(213, 589);
+            _btnProbeNext.Margin = new Padding(3, 4, 3, 4);
             _btnProbeNext.Name = "_btnProbeNext";
-            _btnProbeNext.Size = new Size(60, 26);
+            _btnProbeNext.Size = new Size(69, 35);
             _btnProbeNext.TabIndex = 39;
             _btnProbeNext.Text = "Next";
             _btnProbeNext.Click += BtnProbeNext_Click;
@@ -1489,9 +1579,10 @@ namespace HS175D
             // _btnProbeMode
             // 
             _btnProbeMode.ForeColor = Color.Black;
-            _btnProbeMode.Location = new Point(250, 443);
+            _btnProbeMode.Location = new Point(286, 591);
+            _btnProbeMode.Margin = new Padding(3, 4, 3, 4);
             _btnProbeMode.Name = "_btnProbeMode";
-            _btnProbeMode.Size = new Size(186, 26);
+            _btnProbeMode.Size = new Size(213, 35);
             _btnProbeMode.TabIndex = 40;
             _btnProbeMode.Text = "Probe mode (GPS↔optical)";
             _btnProbeMode.Click += BtnProbeMode_Click;
@@ -1499,9 +1590,10 @@ namespace HS175D
             // _btnCtrlPanelHold
             // 
             _btnCtrlPanelHold.ForeColor = Color.Black;
-            _btnCtrlPanelHold.Location = new Point(332, 385);
+            _btnCtrlPanelHold.Location = new Point(379, 513);
+            _btnCtrlPanelHold.Margin = new Padding(3, 4, 3, 4);
             _btnCtrlPanelHold.Name = "_btnCtrlPanelHold";
-            _btnCtrlPanelHold.Size = new Size(110, 26);
+            _btnCtrlPanelHold.Size = new Size(126, 35);
             _btnCtrlPanelHold.TabIndex = 40;
             _btnCtrlPanelHold.Text = "ctrlPanel hold";
             _btnCtrlPanelHold.Click += BtnCtrlPanelHold_Click;
@@ -1510,9 +1602,10 @@ namespace HS175D
             // 
             grpLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             grpLog.Controls.Add(_txtLog);
-            grpLog.Location = new Point(6, 556);
+            grpLog.Location = new Point(7, 741);
+            grpLog.Margin = new Padding(3, 4, 3, 4);
             grpLog.Name = "grpLog";
-            grpLog.Size = new Size(1356, 220);
+            grpLog.Size = new Size(1550, 181);
             grpLog.TabIndex = 5;
             grpLog.Text = "Log";
             // 
@@ -1521,12 +1614,13 @@ namespace HS175D
             _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _txtLog.BorderStyle = BorderStyle.None;
             _txtLog.Font = new Font("Consolas", 8.5F);
-            _txtLog.Location = new Point(8, 26);
+            _txtLog.Location = new Point(9, 35);
+            _txtLog.Margin = new Padding(3, 4, 3, 4);
             _txtLog.Multiline = true;
             _txtLog.Name = "_txtLog";
             _txtLog.ReadOnly = true;
             _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.Size = new Size(1340, 186);
+            _txtLog.Size = new Size(1531, 136);
             _txtLog.TabIndex = 0;
             // 
             // grpSend
@@ -1536,9 +1630,10 @@ namespace HS175D
             grpSend.Controls.Add(_numControlHz);
             grpSend.Controls.Add(lblHbHz);
             grpSend.Controls.Add(_numHeartbeatHz);
-            grpSend.Location = new Point(460, 476);
+            grpSend.Location = new Point(526, 635);
+            grpSend.Margin = new Padding(3, 4, 3, 4);
             grpSend.Name = "grpSend";
-            grpSend.Size = new Size(448, 72);
+            grpSend.Size = new Size(512, 96);
             grpSend.TabIndex = 6;
             grpSend.Text = "Send tuning (control stream)";
             // 
@@ -1547,9 +1642,10 @@ namespace HS175D
             _chkChangeDetect.AutoSize = true;
             _chkChangeDetect.Checked = true;
             _chkChangeDetect.CheckState = CheckState.Checked;
-            _chkChangeDetect.Location = new Point(12, 22);
+            _chkChangeDetect.Location = new Point(14, 29);
+            _chkChangeDetect.Margin = new Padding(3, 4, 3, 4);
             _chkChangeDetect.Name = "_chkChangeDetect";
-            _chkChangeDetect.Size = new Size(243, 19);
+            _chkChangeDetect.Size = new Size(306, 24);
             _chkChangeDetect.TabIndex = 0;
             _chkChangeDetect.Text = "Send on change + heartbeat (else steady)";
             _chkChangeDetect.CheckedChanged += ChangeDetect_CheckedChanged;
@@ -1557,19 +1653,20 @@ namespace HS175D
             // lblLoopHz
             // 
             lblLoopHz.AutoSize = true;
-            lblLoopHz.Location = new Point(12, 47);
+            lblLoopHz.Location = new Point(14, 63);
             lblLoopHz.Name = "lblLoopHz";
-            lblLoopHz.Size = new Size(51, 15);
+            lblLoopHz.Size = new Size(65, 20);
             lblLoopHz.TabIndex = 1;
             lblLoopHz.Text = "Loop Hz";
             // 
             // _numControlHz
             // 
-            _numControlHz.Location = new Point(70, 45);
+            _numControlHz.Location = new Point(80, 60);
+            _numControlHz.Margin = new Padding(3, 4, 3, 4);
             _numControlHz.Maximum = new decimal(new int[] { 120, 0, 0, 0 });
             _numControlHz.Minimum = new decimal(new int[] { 10, 0, 0, 0 });
             _numControlHz.Name = "_numControlHz";
-            _numControlHz.Size = new Size(55, 23);
+            _numControlHz.Size = new Size(63, 27);
             _numControlHz.TabIndex = 2;
             _numControlHz.Value = new decimal(new int[] { 50, 0, 0, 0 });
             _numControlHz.ValueChanged += SendTuning_Changed;
@@ -1577,28 +1674,29 @@ namespace HS175D
             // lblHbHz
             // 
             lblHbHz.AutoSize = true;
-            lblHbHz.Location = new Point(140, 47);
+            lblHbHz.Location = new Point(160, 63);
             lblHbHz.Name = "lblHbHz";
-            lblHbHz.Size = new Size(76, 15);
+            lblHbHz.Size = new Size(98, 20);
             lblHbHz.TabIndex = 3;
             lblHbHz.Text = "Heartbeat Hz";
             // 
             // _numHeartbeatHz
             // 
-            _numHeartbeatHz.Location = new Point(225, 45);
+            _numHeartbeatHz.Location = new Point(257, 60);
+            _numHeartbeatHz.Margin = new Padding(3, 4, 3, 4);
             _numHeartbeatHz.Maximum = new decimal(new int[] { 60, 0, 0, 0 });
             _numHeartbeatHz.Minimum = new decimal(new int[] { 2, 0, 0, 0 });
             _numHeartbeatHz.Name = "_numHeartbeatHz";
-            _numHeartbeatHz.Size = new Size(55, 23);
+            _numHeartbeatHz.Size = new Size(63, 27);
             _numHeartbeatHz.TabIndex = 4;
             _numHeartbeatHz.Value = new decimal(new int[] { 12, 0, 0, 0 });
             _numHeartbeatHz.ValueChanged += SendTuning_Changed;
             // 
             // Form1
             // 
-            AutoScaleDimensions = new SizeF(7F, 15F);
+            AutoScaleDimensions = new SizeF(8F, 20F);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(1368, 786);
+            ClientSize = new Size(1563, 935);
             Controls.Add(grpConn);
             Controls.Add(grpTel);
             Controls.Add(pnlVideo);
@@ -1608,6 +1706,7 @@ namespace HS175D
             Controls.Add(grpSend);
             Controls.Add(grpLog);
             Font = new Font("Segoe UI", 9F);
+            Margin = new Padding(3, 4, 3, 4);
             Name = "Form1";
             Text = "Drone RE Studio — HS175D";
             FormClosing += Form1_FormClosing;

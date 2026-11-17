@@ -411,3 +411,94 @@ target, which explains both failures at once (drone can't hear us; we can't hear
   (killed ext WiFi adapter/ethernet), FireBeetle → ESP32 DevKit so both RF24 hosts are identical.
 - New test sketch: `esp32_nrf24_linktest/` — flash both RF24 ESP32s (flip `IS_PINGER`), verifies
   SPI wiring seated + radios hear each other. Pico currently on COM14 (was COM8).
+
+---
+
+## 12. Later refinements (2026-08-04) — full byte map, bind without a drone, tool corrections
+
+A later session went back over the link with a full guided capture (both sticks, all four
+diagonals held + tapped, every discovered button, trim mode) and a full source read of every
+`.ino` tool (not just header comments). Supersedes/extends the arm+mode-only picture above.
+
+### 12.1 Arm-gate state machine — both RC-free paths side by side
+
+| Path | Trigger | Requires | Confidence |
+|---|---|---|---|
+| **RC-link impersonation** (this doc) | ESP32+nRF24 replays the RC's exact address/hop/frame set — neutral heartbeat, held optical (byte6=`0x40`), discrete ARM burst | Decoded link params only, no physical RC | ✅ resolved 2026-07-03/04 — working, confirmed over the air |
+| **WiFi arm gesture under GPS lock** | Throttle dragged past ~240–245 then snapped back to 128 (mirrors the physical remote), fired over WiFi with the RC never flipped to optical | Real GPS lock (13 sats confirmed) | 🔶 confirmed once — a GPS fix alone opens the WiFi arm path, no BK2425 impersonation needed |
+
+> The `fix` boolean on the `0x8b` telemetry frame reads the wrong bit and shows `false` even on a
+> confirmed 13-sat lock with valid lat/lon — don't trust that flag for a GPS-lock foil-drop test
+> until it's fixed (see `docs/PROTOCOL.md` §5).
+
+### 12.2 Bind without ever touching a real drone (✅ partial resolution 2026-08-04)
+
+The drone's exact bind-*reply* payload still isn't captured, but a simpler approach worked: an
+ESP32 opening the bind address (`AB AC AD AE AF`, both byte orders) as an RX pipe with Auto-Ack
+**ON**, then **echoing the RC's own received bind packet straight back** on the same
+address/channel, was enough to flip the RC from its placeholder pre-pair state to live paired
+data — **with no real drone present at all** (`esp32_nrf24_bind_ack/esp32_nrf24_bind_ack.ino`).
+
+The RC's own control-link stream (not the bind band) is the cleanest bind-success signal
+available — not a physical LED:
+- **Pre-pair:** stuck placeholder `00 00 00 00 00 20 00 00 00 75` (byte0 pinned at `0x00`,
+  checksum `0x75`).
+- **Paired:** normal alternating heartbeat `7E/7F 00 00 00 00 20 00 00 00 B3/B4`.
+
+The dual-node promiscuous capture aimed at catching the drone's real bind-reply
+(`esp32_nrf24_pair_sniff/`) had a channel-coverage bug (NODE 1 was listening on the same
+bind-only channel set as NODE 0 instead of the hop channels its own header comment claimed) —
+fixed 2026-08-04, but the echo-reply approach above made a dedicated drone-side capture
+unnecessary for RC-free control.
+
+### 12.3 Full control-frame byte map (confirmed 2026-08-04)
+
+Every packet carries the complete state of both sticks plus flags **together — one combined
+frame, not one packet per axis** — confirmed by the fact that moving a single stick only ever
+changes that stick's byte(s) while every other field holds its resting value in the same packet.
+
+| Byte | Field | Values | Notes |
+|---|---|---|---|
+| `b0` | Throttle | `0x00` down .. `0xFF` up | continuous analog; rest dithers `~0x7E/0x7F` unarmed, settles to `0x00` once armed. Pushing to max fires the same bytes as the ARM/motor-idle flag frame — full-up throttle *is* the arm gesture on this link, not just on WiFi. |
+| `b1` | Pitch | rest `0x00`, forward→`0x7F`, back→`0xFF` | continuous but **asymmetric** — the two directions scale toward two different ceilings, not a signed range around a shared center. |
+| `b2` | Yaw | rest `0x00`, left→`0x7F`, right→`0xFF` | same asymmetric scheme. |
+| `b3` | Roll | rest `0x00`, left→`0x7F`, right→`0xFF` | same asymmetric scheme. |
+| `b4` | Camera | `0x00` idle, `0x40` photo, `0x80` video start/stop | momentary pulse, reverts to `0x00`. |
+| `b5` | Flags | `0x20` baseline (always set), `+0x80` = trim mode active | trim is a persistent *mode toggle* (right-stick-click) layered on otherwise-unchanged stick data — pitch/roll bytes are byte-for-byte identical in/out of trim mode; only this flag differs. The receiver reinterprets, the transmitter doesn't re-encode. |
+| `b6` | CMD | `0x00` normal, `0x40` = OPTICAL / no-GPS RTH-fallback / compass-cal | 🔶 **ambiguous** — the same value was captured for both the optical-mode/RTH button (no GPS lock) and a long-press compass-calibration gesture, never disambiguated. The impersonator holds this continuously as the confirmed RC-free bypass (§12.1). |
+| `b7` | One-shot commands | `0x00` idle, `0x01` arm-flag (inside the ARM burst only), `0x40` takeoff/land, `0x80` headless toggle | also mirrors whichever of pitch(`b1`)/yaw(`b2`) is currently changing (masked to 7 bits) during active stick motion, dropping to `0x00` once that axis settles — never reflects throttle/roll. Formula not fully nailed down, likely a delta/transition indicator rather than a fixed value. |
+| `b8` | Camera tilt | `0x00` idle, `0x40` tilt down, `0x80` tilt up | momentary pulse. |
+| `b9` | Checksum | `CK = (XOR of bytes 0–8) + 0x55, mod 256` | ✅ confirmed — fits all 24 known frames captured this session, including the odd-shaped ARM-burst frames. First time this checksum has been solved as a formula rather than only known for a handful of hardcoded captures. |
+
+**This is a genuinely different wire design from the WiFi stick frame**, not the same protocol
+at two transports — WiFi uses a uniform axis order (roll/pitch/throttle/yaw) all centered at
+`0x80` (see `docs/PROTOCOL.md` §2), while this RF link uses a different axis order
+(throttle/pitch/yaw/roll) with the odd per-direction-asymmetric encoding above. Each was
+reverse-engineered independently; nobody had reconciled them until this comparison.
+
+The full capture session's raw working notes (per-byte deltas across the guided capture) are in
+[`../dumps/control_map_2026-07-01.txt`](../dumps/control_map_2026-07-01.txt).
+
+### 12.4 Per-tool corrections from a full source read
+
+Every ESP32/Arduino sketch in this project (now included alongside this doc — see each
+`esp32_*/` and `arduino_nano_24c02_dump/` folder at the repo root) was re-read in full rather than
+skimmed from header comments. Several corrections fell out:
+
+| Tool | Correction |
+|---|---|
+| `esp32_nrf24_addr_listen/` | 🔶 **stale address** — its hardcoded "ground-truth" address (`0A C1 1B 69`, 4-byte width) predates the byte-order fix and does **not** match the confirmed 5-byte control-link address (`2F 6D 23 58 A1`); won't hear real control-link traffic as shipped. The start-on-connect / print-on-change mechanics are still a useful base to fix it from. |
+| `esp32_nrf24_antenna_test/` | 🔶 **dead code** — the header comment describes a serial START-ON-CONNECT / Mark-labeling workflow, but that gating block is commented out in `loop()`; the sketch actually free-runs immediately. |
+| `esp32_nrf24_channel_scanner/` | ✅ despite the folder name, it fixes channel 25 and the confirmed bind-burst address (`AB AC AD AE AF`) and cycles the *data rate* (1M/250K/2M) every 4s — an early rate-probe against the bind burst, not a spatial channel scanner. |
+| `esp32_nrf24_pair_sniff/` | ✅ **channel bug fixed 2026-08-04** — NODE 1 previously used the same bind-only channel set as NODE 0 instead of the hop channels its own header comment claimed. Superseded in practice by `esp32_nrf24_bind_ack`'s echo-reply approach (§12.2), which got RC-free pairing working without needing this capture. |
+| `esp32_nrf24_promiscuous/` | 🔶 **bug** — the "count" print mode is reachable via serial command but has no `case` in the switch statement, so it silently prints nothing. |
+| `esp32_nrf24_rc_listen/` | ✅ the sketch that actually resolved the byte-order mismatch — parks on the captured address in both byte orders simultaneously, across all 8 candidate channels, printing only on payload change. |
+| `esp32_nrf24_optical_tx/` | ✅ the working impersonator — replays NEUTRAL heartbeat, holds OPTICAL, fires the discrete ARM/motor-idle burst, cold-start bind, brute-force pairing scan; dual transport (USB serial + Bluetooth Classic SPP, advertised as `HS175D-ESP32`). |
+| `esp32_nrf24_loopback/` | No header comment at all in source — listens on the impersonator's own TX/bind-burst address at channel 25, dumping every received frame as raw hex, to prove the transmitter radiates a receivable signal. |
+| `esp32_nrf24_linktest/` | Wiring/link sanity check unrelated to the real RC link — same sketch flashed to two boards with a role `#define` (pinger/ponger), throwaway addresses, fixed channel 25. |
+| `esp32_24c02_dump/` (ESP32, 3.3V) | ✅ in-circuit-safe reader for the RC's 24C02 I²C EEPROM (256 bytes) — bus-idle health check before enabling pull-ups; if reads NACK, the theory is the RC's own MCU is contending for the bus, so desolder and read standalone instead. Wiring: `GPIO21→SDA, GPIO22→SCL, 3V3→VCC(pin8), GND→GND(pin4), WP(pin7)→GND`. |
+| `arduino_nano_24c02_dump/` (Nano, 5V) | Same job on the electrically-correct 5V part rating for the 24C02C variant — intended for a desoldered/standalone read (pushing 5V in-circuit can stress 3.3V parts if VCC is a shared rail). No pre-flight bus-idle check (unlike the ESP32 variant). Wiring: `A4→SDA, A5→SCL, 5V→VCC(pin8), GND→GND(pin4)`. Both EEPROM readers are read-only — neither sketch ever writes to the chip, and the EEPROM's contents haven't yet been correlated to the confirmed link params above. |
+| `WiFiClientBasic/` | Unrelated to the RC link — an ESP32 WiFi ground-station implementing the phone-app WiFi protocol (TCP 4646 JSON, UDP 19798 control) over the drone's own AP. Separate serial connection/firmware from the nRF24 tools (drives the app's "ESP32" GUI tab, not "RC-Link"). |
+
+Raw channel-scan capture logs (RC-on/off × drone-on/off combinations, plus the SPI/I²C `.sr`
+sigrok sessions for boot, pairing, and config) are in [`../scan_logs/`](../scan_logs/).

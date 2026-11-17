@@ -131,15 +131,8 @@ namespace HS175D
 
         static string? ResolveRuntimeDir()
         {
-            foreach (var p in new[]
-            {
-                @"C:\Users\johnb\source\repos\HS175D\npu_runtime",
-                Path.Combine(AppContext.BaseDirectory, "npu_runtime"),
-            })
-            {
-                if (Directory.Exists(p)) return p;
-            }
-            return null;
+            string p = Path.Combine(AppContext.BaseDirectory, "npu_runtime");
+            return Directory.Exists(p) ? p : null;
         }
 
         static string Run(string adb, string args)

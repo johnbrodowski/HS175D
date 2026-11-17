@@ -266,18 +266,10 @@ namespace HS175D
 
         internal static string ResolveAdb()
         {
-            // Prefer the in-repo copy (kept alongside the app so everything travels together),
-            // then the old Desktop location, then fall back to PATH.
-            foreach (var p in new[]
-            {
-                @"C:\Users\johnb\source\repos\HS175D\adb-platform-tools\adb.exe",
-                Path.Combine(AppContext.BaseDirectory, "adb-platform-tools", "adb.exe"),
-                @"C:\Users\johnb\Desktop\platform-tools\adb.exe",
-            })
-            {
-                if (File.Exists(p)) return p;
-            }
-            return "adb";   // fall back to PATH
+            // Prefer an in-repo copy (kept alongside the app so everything travels together),
+            // then fall back to whatever `adb` resolves to on PATH.
+            string inRepo = Path.Combine(AppContext.BaseDirectory, "adb-platform-tools", "adb.exe");
+            return File.Exists(inRepo) ? inRepo : "adb";
         }
 
         /// <summary>Headless adb shell exec (connect + run), for the DebugBus `adb` command — no window needed.</summary>
