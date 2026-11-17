@@ -1,0 +1,557 @@
+{
+    "Desc": {
+        "version": 17,
+        "cpu": {
+            "H8": "H8",
+            "M8": "M8",
+            "A7": "A7",
+            "A9": "A9",
+            "A15": "A15",
+            "A17": "A17"
+        },
+        "resolution": {
+            "VGA": "VGA",
+            "720P": "720P",
+            "1080P": "1080P",
+            "4K": "4K"
+        },
+        "functions": {
+            "GPS": 1,
+            "FOLLOW_ME": 2,
+            "GESTURE_PHOTO": 4,
+            "BINOCULAR": 8,
+            "HAND_CTRL": 16,
+            "PIP": 32,
+            "FAR_MODE": 64,
+            "GESTURE_VIDEO": 128,
+            "HAND_VIDEO": 256,
+            "ePTZ": 512,
+            "ANTI_SHAKE": 1024,
+            "MV": 2048,
+            "REC_1080": 4096,
+            "PIC_1080": 8192,
+            "CIRCLE": 16384,
+            "A7_4K": 32768,
+            "PIC_4K": 65536,
+            "WIFI_FREQ_SW": 524288,
+            "REC_2048": 16777216,
+            "CAMERA_RESO_SW":134217728,
+            "MONOCULAR":268435456,
+            "MONOCULAR_APP":536870912
+        },
+        "len": 16,
+        "wifi": {
+            "8801": 1,
+            "xr819": 2,
+            "ComIOT10M": 3,
+            "BL-M1021AU1": 4,
+            "M8": 5,
+            "M9": 6,
+            "M9-RESERV": 7,
+            "M8-RESERV": 8
+        },
+        "cameraNums": 2,
+        "camereIQs": [
+            "IQ dirs under products/x/system/etc/sensor0/",
+            "gc1034mipi_3.2f",
+            "gc1034mipi_4f",
+            "gc1034mipi_4w",
+            "gc1054mipi_a",
+            "gc1054mipi_r",
+            "gc1054mipi_w",
+            "gc1064mipi_yxf",
+            "gc1064mipi_yxf_xl",
+            "gc1024mipi"
+        ],
+        "cameraDriverID": [
+            "cam-names in system/hlibcamsensor/include/sensors/sensor_name.h",
+            "gc1024mipi",
+            "gc1034mipi",
+            "gc1054mipi",
+            "gc1064mipi",
+            "gc0308",
+            "gc0328",
+            "gc03x8",
+            "gc03x8_l",
+            "gc0308_yxf"
+        ],
+        "gc1034mipi": {
+            "i2c_addr": 66,
+            "chn": 0,
+            "lanes": 1,
+            "freq": 384
+        },
+        "gc1054mipi": {
+            "i2c_addr": 66,
+            "chn": 0,
+            "lanes": 1,
+            "freq": 384
+        },
+        "gc1064mipi": {
+            "i2c_addr": 120,
+            "chn": 0,
+            "lanes": 2,
+            "freq": 436
+        },
+        "cameras": {
+            "gc1024": {
+                "ID": "0001",
+                "IQ": "gc1024mipi",
+                "DriverID": "gc1024mipi"
+            },
+            "gc0308": {
+                "ID": "0002",
+                "IQ": "gc0308",
+                "DriverID": "gc0308"
+            },
+            "gc1064": {
+                "ID": "0003",
+                "IQ": "gc1064mipi_xhlc",
+                "DriverID": "gc1064mipi"
+            },
+            "gc1034_4w": {
+                "ID": "0004",
+                "IQ": "gc1034mipi_4w",
+                "DriverID": "gc1034mipi"
+            },
+            "gc1064_L50": {
+                "ID": "0005",
+                "IQ": "gc1064mipi_xhlc",
+                "DriverID": "gc1064mipi"
+            },
+            "gc1064_YXF_V3": {
+                "ID": "0006",
+                "IQ": "gc1064mipi_yxf",
+                "DriverID": "gc1064mipi"
+            },
+            "gc1064_YXF_XL": {
+                "ID": "0007",
+                "IQ": "gc1064mipi_yxf_xl",
+                "DriverID": "gc1064mipi"
+            },
+            "gc1034_4f": {
+                "ID": "0008",
+                "IQ": "gc1034mipi_4f",
+                "DriverID": "gc1034mipi"
+            },
+            "gc1034_3.2f": {
+                "ID": "0009",
+                "IQ": "gc1034mipi_3.2f",
+                "DriverID": "gc1034mipi"
+            },
+            "gc0308_YXF": {
+                "ID": "0012",
+                "IQ": "gc0308_yxf",
+                "DriverID": "gc0308_yxf"
+            },
+            "gc1054_a": {
+                "ID": "0013",
+                "IQ": "gc1054mipi_a",
+                "DriverID": "gc1054mipi"
+            },
+            "gc1054_w": {
+                "ID": "0014",
+                "IQ": "gc1054mipi_w",
+                "DriverID": "gc1054mipi"
+            },
+            "gc0328": {
+                "ID": "0015",
+                "IQ": "gc0328",
+                "DriverID": "gc0328"
+            },
+            "gc1054_180": {
+                "ID": "0016",
+                "IQ": "gc1054mipi_r",
+                "DriverID": "gc1054mipi"
+            },
+            "gc1054_r": {
+                "ID": "0016",
+                "IQ": "gc1054mipi_r",
+                "DriverID": "gc1054mipi"
+            },
+            "gc03x8": {
+                "ID": "0017",
+                "IQ": "gc03x8",
+                "DriverID": "gc03x8"
+            },
+            "gc03x8_l": {
+                "ID": "0020",
+                "IQ": "gc03x8",
+                "DriverID": "gc03x8_l"
+            },
+	        "gc1054_w1":{
+                "ID": "0021",
+                "IQ": "gc1054mipi_w1",
+                "DriverID": "gc1054mipi"
+	        }
+        },
+        "flash": {
+            "XMCQH64AH1G": 1,
+            "T25S32": 2,
+            "W25Q32": 3
+        },
+        "flyCtrlVer": {
+            "HY-20Byte-BL": 3,
+            "HY-20Byte-MA": 4,
+            "HY-20Byte-EX": 10,
+            "BL-GPS": 100,
+            "BL-GPSv2": 101,
+            "PT-GPS": 1000,
+            "PT-GPS-FLT": 1001,
+            "PT-GPS-SYMA": 1002,
+            "PT-GPS-YJ": 1004
+        },
+        "PT-GPS-SYMA":{
+            "RetData": {
+                "head": 88,
+                "len_offs": 2,
+                "len_fill": 4,
+                "func_offs": 1,
+                "end": 0,
+                "dataSz": 1,
+				"capFunc":139,
+		"recFunc":139,
+		"WIFIresetFunc":139,
+				"capOffset":13,
+				"capShift":5,
+				"recOffset":13,
+		"recShift":6,
+		"WIFIresetOffset":12 ,
+	        "WIFIresetShift":1
+
+
+            },
+            "GeneraData":{
+                "min": 0,
+                "max": 255,
+                "middleNum": 128,
+                "yaw_pol": 1,
+                "roll_pol": 1,
+                "pitch_pol": 1,
+                "thro_pol": 1,
+                "tx_delay_us":15000,
+                "rx_delay_us":15000
+            },
+            "OF": {
+                "head": 104,
+                "data": [104,5,5,0,0,0,0,0,0],
+                "data_len": 9,
+                "flowX_offs": 3,
+                "flowY_offs": 5,
+                "qlty_offs": 7,
+                "chksm_start_offs": 1,
+                "chksm_len": 7,
+                "chksm_bit_offs": 8,
+                "delay_us":40000
+            }
+        },
+        "PT-GPS-YJ": {
+            "RetData": {
+                "head": 165,
+                "len_offs": 1,
+                "len_fill": 0,
+                "func_offs": 2,
+                "end": 90,
+                "dataSz": 1,
+				"capFunc":40,
+				"recFunc":40,
+				"capOffset":4,
+				"capShift":0,
+				"recOffset":4,
+				"recShift":1
+
+            },
+            "GeneraData":{
+                "min": -100,
+                "max": 100,
+                "middleNum": 0,
+                "yaw_pol": 1,
+                "roll_pol": 1,
+                "pitch_pol": -1,
+                "thro_pol": 1,
+                "tx_delay_us":15000,
+                "rx_delay_us":15000
+            },
+            "OF": {
+                "head": 165,
+                "data": [165,14,41,8,0,0,0,0,0,0,0,0,0,90],
+                "data_len": 14,
+                "flowX_offs": 4,
+                "flowY_offs": 6,
+                "qlty_offs": 10,
+                "chksm_start_offs": 2,
+                "chksm_len": 10,
+                "chksm_bit_offs": 12,
+                "delay_us":40000
+            }
+        },
+        "cryptoChip": {
+            "sw2001": 1
+        },
+        "OEM": {
+            "HY": {
+                "ID": 0,
+                "SUB": {
+                    "DEFAULT": 0,
+                    "YADE-01": 1,
+                    "XIAO6LANG": 2,
+                    "HUIKE-01": 3,
+                    "ZHICHONG": 4,
+                    "LIHUANG-X41": 5,
+                    "YADE-02": 6,
+                    "AOSENMA": 7,
+                    "KAIXIN": 8,
+                    "XINAO": 9,
+                    "XINLIN-02": 10,
+                    "HONGDA": 11,
+                    "LIANF": 12,
+                    "HUIYING": 13,
+                    "LIANFEI-02": 14,
+                    "STB": 15,
+                    "FEILUODE": 16,
+                    "SIYANG-S9": 17,
+                    "SIHUANDA": 18,
+                    "HUICAN": 21,
+                    "MEIDUODUO01": 22,
+                    "LEYUAN": 23,
+                    "BOJIANG": 24,
+                    "HONGWANG": 25,
+                    "XIEYU": 26,
+                    "ZHENHUADING": 27,
+                    "YIKE": 28,
+                    "CHENGFEI": 29,
+                    "KEYING": 30,
+                    "YIHENG": 31,
+                    "HEIHU": 32,
+                    "HUISHENG": 33,
+                    "JIAFEI": 34,
+                    "LEPEI": 35,
+                    "HUAJIA": 36,
+                    "XINLIN-5G": 100,
+                    "HUIKE-GPS": 101,
+                    "XINLIN-5G-193PRO": 102,
+                    "XINLIN-M8-5G-193": 103,
+                    "XINLIN-M8-5G-193-4K": 104,
+                    "XUNYANG": 105,
+                    "SIYANG-GPS": 106,
+                    "ZHICONG-GPS": 107,
+                    "JUNYI-GPS": 108,
+                    "MDD-GPS": 109,
+                    "XUNYANG_A7M8-4K": 110,
+                    "QINENG_GPS": 111,
+                    "HUIKE-A15_FX-30": 112,
+                    "DUWEI_GPS": 113,
+                    "YIHENG-GPS": 114,
+                    "PANGPANG-GPS": 115,
+                    "XINLING-A15": 116,
+                    "XUNYANG-A7M8-4K": 117,
+		            "CHUANGDING-GPS": 118,
+		            "YIKE-GPS":119,
+                    "SYMA-HS260": 120,
+                    "HK-FX30+":125
+                }
+            },
+            "DAMING": {
+                "ID": 1,
+                "SUB": {
+                    "DEFAULT": 0,
+                    "DM-08": 1,
+                    "DM-GPS": 100,
+                    "SUMING": 101,
+                    "DM-GPS-M9-F4K": 102,
+                    "DM-GPS-M9-W4K": 103,
+                    "DM-GPS-M9-64-28": 104,
+                    "DM-GPS-3H7-0328": 105
+                }
+            },
+            "CHENXING": {
+                "ID": 2,
+                "SUB": {
+                    "CX": 1
+                }
+            },
+            "BL-2235": {
+                "ID": 3,
+                "SUB": {
+                    "DEFAULT": 0
+                }
+            },
+            "BL": {
+                "ID": 4,
+                "SUB": {
+                    "DEFAULT": 0,
+                    "FLT_826": 1,
+                    "X34": 2,
+                    "LS6063": 3,
+                    "YOUDI-I353": 4,
+                    "MEIJX-X104P": 5,
+                    "LIYI": 6,
+                    "WEILI-Q818": 7,
+                    "XINXUN-X5": 8,
+                    "YHH-05N": 9,
+                    "JJ-D69": 10,
+                    "HNW-19": 11,
+                    "TONGXINJIE": 12,
+                    "JIEXING2": 13,
+                    "JIEXING3": 14,
+                    "YHH-H809": 15,
+                    "LIHUANG-JJRC": 16,
+                    "SYMA-X29W": 17,
+                    "YHH-H10R": 18,
+                    "HNW-H822": 20,
+                    "JJ": 100,
+                    "SYMA-W1": 101,
+                    "FLT-GPS": 102,
+                    "TXJ-GPS-5G": 103,
+                    "SYMA-X30-5G": 104,
+                    "SYMA-X30-2.4G": 105,
+                    "SYMA_M8GPS-X31": 106,
+                    "SYMA_A6-GPS": 107,
+                    "SYMA_W3Pro-PTZ": 108,
+                    "SYMA_X30_a15": 109
+                }
+            },
+            "BTL": {
+                "ID": 5,
+                "SUB": {
+                    "FEIKE": 1,
+                    "WEILI": 2
+                }
+            },
+            "OBER": {
+                "ID": 6,
+                "SUB": {
+                    "ABE": 1
+                }
+            },
+            "APEX": {
+                "ID": 7,
+                "SUB": {
+                    "APEX": 1
+                }
+            },
+            "LIYI": {
+                "ID": 8,
+                "SUB": {
+                    "LIYI": 1
+                }
+            },
+            "LIUBAO": {
+                "ID": 9,
+                "SUB": {
+                    "XINGLING": 1,
+                    "CSRX01": 2
+                }
+            },
+            "TIANQU": {
+                "ID": 10,
+                "SUB": {
+                    "TIANQU": 1,
+                    "TIANQU-5G": 101,
+                    "TIANQU-A15_5G": 102
+                }
+            },
+            "LONGMA": {
+                "ID": 11,
+                "SUB": {
+                    "LM02": 2,
+                    "LM03": 3,
+                    "LM04": 4,
+                    "LM05": 5,
+                    "LM06": 0,
+                    "LM07": 7
+                }
+            },
+            "YUXIANG": {
+                "ID": 12,
+                "SUB": {
+                    "YUXIANG01": 1,
+                    "YUXIANG02": 2
+                }
+            },
+            "WANJI": {
+                "ID": 13,
+                "SUB": {
+                    "LIHUANG-x28": 1,
+                    "LIHUANG-x41": 2,
+                    "LIHUANG-x48": 3,
+                    "WJ-QZ": 4,
+                    "QZ18": 5,
+                    "LIHUANG-x52": 6,
+                    "LH-GPS-X46": 100,
+                    "XMZK-GPS": 101,
+                    "LH-X52-M8-GPS": 102,
+                    "LH-X46": 103,
+                    "XIAOMING-M9-PTZ": 104,
+                    "LH-S189-A15": 105
+                }
+            },
+            "BISHENGHE": {
+                "ID": 14,
+                "SUB": {
+                    "BSH01-2.4G-4K": 1,
+                    "BSH1": 100,
+                    "BSH-F30_GPS": 101
+                }
+            },
+            "JIEXIANG": {
+                "ID": 15,
+                "SUB": {
+                    "JX1808HW": 1
+                }
+            },
+            "LIANHUANG": {
+                "ID": 16,
+                "SUB": {
+                    "LH01": 1,
+                    "LIANH-GPS": 100,
+                    "LIANH-M8-GPS": 102
+                }
+            },
+            "KEYING": {
+                "ID": 17,
+                "SUB": {
+                    "KY8811-GPS": 100,
+                    "KY8811PRO": 101,
+                    "KYA6-GPS": 102,
+                    "KY-8813Pro": 103,
+                    "KY-8816": 104,
+                    "KY-8819_A15_PTZ": 105
+                }
+            },
+            "CTY": {
+                "ID": 18,
+                "SUB": {
+                    "CTY801": 101,
+                    "CTY803": 103,
+                    "CTY805": 105,
+                    "CTY806": 106
+                }
+            },
+            "JIEXING": {
+                "ID": 19,
+                "SUB": {
+                    "S101PRO": 100,
+                    "X11-GPS": 101,
+                    "X13S-GPS": 102,
+                    "X13-GPS": 103,
+                    "X15": 104
+                }
+            },
+            "HONGDA": {
+                "ID": 20,
+                "SUB": {
+                    "HONGWANG-M9": 100,
+                    "HONGWANG-M8": 101
+                }
+            }
+        },
+        "SW": 0,
+        "EX1": {
+            "Mjpeg": 1,
+            "H264": 2,
+            "H265": 3
+        },
+        "EX2": 0
+    }
+}

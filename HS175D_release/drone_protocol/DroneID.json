@@ -1,0 +1,122 @@
+{
+    "DroneID": {
+        "SMX30PRO": {
+            "type": "A",
+            "CPU": "A17",
+            "resolution": "720P",
+            "functions": [
+                "GPS",
+                "FOLLOW_ME",
+                "GESTURE_PHOTO",
+                "HAND_CTRL",
+                "GESTURE_VIDEO",
+                "HAND_VIDEO",
+                "ePTZ",
+                "ANTI_SHAKE",
+                "MV",
+                "REC_1080",
+                "PIC_1080",
+                "WIFI_FREQ_SW",
+                "CAMERA_RESO_SW"
+            ],
+            "version": 2,
+            "len": 16,
+            "wifi": [
+                "M9",
+                "6"
+            ],
+            "wifiSSID": "M8_A17_5G_",
+            "wifiChannel": 36,
+            "wifiFreq": 32924,
+            "cameraNums": 2,
+            "videoFormat": 264,
+            "underCam": [
+                "gc0328",
+                "0015"
+            ],
+            "frontCam": [
+                "gc1064",
+                "0003"
+            ],
+            "flash": [
+                "T25S32",
+                "2"
+            ],
+            "flyCtrlVer": [
+                "PT-GPS-SYMA",
+                "1000"
+            ],
+            "cryptoChip": [
+                "sw2001",
+                "1"
+            ],
+            "OEM": [
+                "BL",
+                "4"
+            ],
+            "SUB": [
+                "SYMA-X30PRO",
+                "109"
+            ],
+            "SW": 0,
+            "EX1": [
+                "H264",
+                "2"
+            ],
+            "EX2": 0,
+            "flowDir": 0,
+            "flowCamFlip": 0,
+            "mainCamFlip": 0,
+            "flowQualityOff": 0,
+            "flowCorrection": 162,
+            "PersonXCtrl": [
+                1,
+                0.4,
+                0.4,
+                0.35,
+                0.08,
+                1.0,
+                1.0,
+                15.0,
+                100,
+                100
+            ],
+            "PersonZCtrl": [
+                1,
+                0.95,
+                0.4,
+                0.35,
+                0.08,
+                0.8,
+                0.7,
+                15.0,
+                660,
+                600
+            ],
+            "PlamXCtrl": [
+                1,
+                0.5,
+                0.4,
+                0.35,
+                0.08,
+                1.0,
+                1.0,
+                15.0,
+                110,
+                110
+            ],
+            "PlamYCtrl": [
+                1,
+                0.60,
+                0.4,
+                0.35,
+                0.08,
+                0.7,
+                0.7,
+                15.0,
+                40,
+                40
+            ]
+        }
+    }
+}
