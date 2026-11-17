@@ -227,6 +227,12 @@ namespace HS175D
             //
             // VideoPanel
             //
+            // This control's toolbar is laid out with absolute pixel Locations (not anchored/docked
+            // per-button), so it must never go through WinForms' font/DPI auto-scale pass - without
+            // an explicit baseline it inherits Form1's scale factor against an undefined comparison,
+            // which skews the toolbar at runtime even though the Designer surface (not DPI-aware the
+            // same way) renders it correctly.
+            AutoScaleMode = AutoScaleMode.None;
             Controls.Add(_videoHost);
             Controls.Add(_bar);
             Name = "VideoPanel";
