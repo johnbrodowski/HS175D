@@ -11,8 +11,6 @@ namespace HS175D.Forms
         Label _lblStudioDesc;
         Button _btnWorkbench;
         Label _lblWorkbenchDesc;
-        Button _btnAirSim;
-        Label _lblAirSimDesc;
 
         System.ComponentModel.IContainer components = null;
 
@@ -30,10 +28,6 @@ namespace HS175D.Forms
             _lblStudioDesc = new Label();
             _btnWorkbench = new Button();
             _lblWorkbenchDesc = new Label();
-            _btnAirSim = new Button();
-            _lblAirSimDesc = new Label();
-            label1 = new Label();
-            _btnAirSimStreet = new Button();
             SuspendLayout();
             // 
             // _title
@@ -101,53 +95,7 @@ namespace HS175D.Forms
             _lblWorkbenchDesc.TabIndex = 5;
             _lblWorkbenchDesc.Text = "Monitor, inject, replay, packet catalog.";
             _lblWorkbenchDesc.TextAlign = ContentAlignment.MiddleLeft;
-            // 
-            // _btnAirSim
-            // 
-            _btnAirSim.FlatStyle = FlatStyle.Flat;
-            _btnAirSim.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
-            _btnAirSim.Location = new Point(20, 193);
-            _btnAirSim.Name = "_btnAirSim";
-            _btnAirSim.Padding = new Padding(10, 0, 0, 0);
-            _btnAirSim.Size = new Size(322, 34);
-            _btnAirSim.TabIndex = 6;
-            _btnAirSim.Text = "AirSim";
-            _btnAirSim.TextAlign = ContentAlignment.MiddleLeft;
-            _btnAirSim.Click += OnAirSimClick;
-            // 
-            // _lblAirSimDesc
-            // 
-            _lblAirSimDesc.Font = new Font("Segoe UI", 8F);
-            _lblAirSimDesc.Location = new Point(22, 228);
-            _lblAirSimDesc.Name = "_lblAirSimDesc";
-            _lblAirSimDesc.Size = new Size(320, 17);
-            _lblAirSimDesc.TabIndex = 7;
-            _lblAirSimDesc.Text = "Sim bench — autonomy without hardware.";
-            _lblAirSimDesc.TextAlign = ContentAlignment.MiddleLeft;
-            // 
-            // label1
-            // 
-            label1.Font = new Font("Segoe UI", 8F);
-            label1.Location = new Point(21, 289);
-            label1.Name = "label1";
-            label1.Size = new Size(320, 17);
-            label1.TabIndex = 7;
-            label1.Text = "Sim bench — autonomy without hardware.";
-            label1.TextAlign = ContentAlignment.MiddleLeft;
-            // 
-            // _btnAirSimStreet
-            // 
-            _btnAirSimStreet.FlatStyle = FlatStyle.Flat;
-            _btnAirSimStreet.Font = new Font("Segoe UI", 9.75F, FontStyle.Bold);
-            _btnAirSimStreet.Location = new Point(19, 254);
-            _btnAirSimStreet.Name = "_btnAirSimStreet";
-            _btnAirSimStreet.Padding = new Padding(10, 0, 0, 0);
-            _btnAirSimStreet.Size = new Size(322, 34);
-            _btnAirSimStreet.TabIndex = 6;
-            _btnAirSimStreet.Text = "AirSim Street";
-            _btnAirSimStreet.TextAlign = ContentAlignment.MiddleLeft;
-            _btnAirSimStreet.Click += OnAirSimStreetClick;
-            // 
+            //
             // WelcomeForm
             // 
             AutoScaleDimensions = new SizeF(7F, 17F);
@@ -159,10 +107,6 @@ namespace HS175D.Forms
             Controls.Add(_lblStudioDesc);
             Controls.Add(_btnWorkbench);
             Controls.Add(_lblWorkbenchDesc);
-            Controls.Add(_btnAirSimStreet);
-            Controls.Add(label1);
-            Controls.Add(_btnAirSim);
-            Controls.Add(_lblAirSimDesc);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -171,8 +115,5 @@ namespace HS175D.Forms
             Text = "HS175D — Launcher";
             ResumeLayout(false);
         }
-
-        private Label label1;
-        private Button _btnAirSimStreet;
     }
 }

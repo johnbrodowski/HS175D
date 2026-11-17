@@ -27,8 +27,6 @@ namespace HS175D
         private TabPage _tabTelemetry;
         private TabPage _tabEsp32;
         private TabPage _tabNrf24;
-        private TabPage _tabAirSim;
-        private TabPage _tabStreetView;
 
         // ---- monitor ----
         private RichTextBox _mon;
@@ -279,8 +277,6 @@ namespace HS175D
             _subList = new ListBox();
             _tabEsp32 = new TabPage();
             _tabNrf24 = new TabPage();
-            _tabAirSim = new TabPage();
-            _tabStreetView = new TabPage();
 
             ((System.ComponentModel.ISupportInitialize)_injR).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_injP).BeginInit();
@@ -321,8 +317,6 @@ namespace HS175D
             _tabs.Controls.Add(_tabTelemetry);
             _tabs.Controls.Add(_tabEsp32);
             _tabs.Controls.Add(_tabNrf24);
-            _tabs.Controls.Add(_tabAirSim);
-            _tabs.Controls.Add(_tabStreetView);
             _tabs.Dock = DockStyle.Fill;
             _tabs.Location = new Point(0, 0);
             _tabs.Name = "_tabs";
@@ -1606,22 +1600,6 @@ namespace HS175D
             _tabNrf24.Size = new Size(1032, 692);
             _tabNrf24.TabIndex = 8;
             _tabNrf24.Text = "RC-Link (nRF24)";
-            //
-            // _tabAirSim
-            //
-            _tabAirSim.Location = new Point(4, 24);
-            _tabAirSim.Name = "_tabAirSim";
-            _tabAirSim.Size = new Size(1032, 692);
-            _tabAirSim.TabIndex = 9;
-            _tabAirSim.Text = "AirSim";
-            //
-            // _tabStreetView
-            //
-            _tabStreetView.Location = new Point(4, 24);
-            _tabStreetView.Name = "_tabStreetView";
-            _tabStreetView.Size = new Size(1032, 692);
-            _tabStreetView.TabIndex = 10;
-            _tabStreetView.Text = "Street View";
             //
             // ReWorkbench
             //

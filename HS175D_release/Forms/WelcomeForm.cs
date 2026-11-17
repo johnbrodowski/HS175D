@@ -24,12 +24,6 @@ namespace HS175D.Forms
         // same one Form1 uses via its _txtIp.Text - so that's the constructor to call here too.
         void OnWorkbenchClick(object sender, EventArgs e) => Launch(new ReWorkbench(AppSettings.DroneIp ?? ""));
 
-        void OnAirSimClick(object sender, EventArgs e) => Launch(new AirSimForm());
-
-        void OnAirSimStreetClick(object sender, EventArgs e) => Launch(new AirSimStreetForm());
-
-
-
         void Launch(Form target)
         {
             Hide();
