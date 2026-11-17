@@ -38,9 +38,11 @@ namespace HS175D
         private CheckBox _fPause;
         private Button _btnMonClear;
         private Label _lblMonLegend;
+        private Label _lblMonHelp;
 
         // ---- inject ----
         private Panel _pnlInject;
+        private Label _lblInjHelp;
         private Label _lblInjTarget;
         private TextBox _injIp;
         private Label _lblInjPort;
@@ -65,6 +67,7 @@ namespace HS175D
 
         // ---- ramp ----
         private Panel _pnlRamp;
+        private Label _lblRampHelp;
         private Label _lblRampHint1;
         private Label _lblRampHint2;
         private Label _lblRampStart;
@@ -85,6 +88,7 @@ namespace HS175D
 
         // ---- gps ----
         private Panel _pnlGps;
+        private Label _lblGpsHelp;
         private Label _lblGpsHint1;
         private Label _lblGpsHint2;
         private Label _lblGpsMode;
@@ -109,6 +113,7 @@ namespace HS175D
 
         // ---- replay ----
         private Panel _pnlReplay;
+        private Label _lblReplayHelp;
         private Label _lblReplayHint;
         private Button _btnCapStart;
         private Button _btnCapStop;
@@ -130,8 +135,12 @@ namespace HS175D
         private Label _tModel, _tSats, _tFix, _tGps, _tRaw;
         private Label _tBattery, _tAlt, _tMotors, _tState;
         private Label _lblTelHint;
+        private Label _lblTelHelp;
         private Label _lblTelSubtypes;
         private ListBox _subList;
+
+        // ---- rc-link (nrf24) tab ----
+        private Label _lblNrf24Help;
 
         /// <summary>
         ///  Clean up any resources being used.
@@ -172,8 +181,10 @@ namespace HS175D
             _fPause = new CheckBox();
             _btnMonClear = new Button();
             _lblMonLegend = new Label();
+            _lblMonHelp = new Label();
             _tabInject = new TabPage();
             _pnlInject = new Panel();
+            _lblInjHelp = new Label();
             _lblInjTarget = new Label();
             _injIp = new TextBox();
             _lblInjPort = new Label();
@@ -197,6 +208,7 @@ namespace HS175D
             _injReply = new TextBox();
             _tabRamp = new TabPage();
             _pnlRamp = new Panel();
+            _lblRampHelp = new Label();
             _lblRampHint1 = new Label();
             _lblRampHint2 = new Label();
             _lblRampStart = new Label();
@@ -216,6 +228,7 @@ namespace HS175D
             _rStatus = new TextBox();
             _tabGps = new TabPage();
             _pnlGps = new Panel();
+            _lblGpsHelp = new Label();
             _lblGpsHint1 = new Label();
             _lblGpsHint2 = new Label();
             _lblGpsMode = new Label();
@@ -239,6 +252,7 @@ namespace HS175D
             _gReply = new TextBox();
             _tabReplay = new TabPage();
             _pnlReplay = new Panel();
+            _lblReplayHelp = new Label();
             _lblReplayHint = new Label();
             _btnCapStart = new Button();
             _btnCapStop = new Button();
@@ -273,10 +287,12 @@ namespace HS175D
             _lblTelRawCap = new Label();
             _tRaw = new Label();
             _lblTelHint = new Label();
+            _lblTelHelp = new Label();
             _lblTelSubtypes = new Label();
             _subList = new ListBox();
             _tabEsp32 = new TabPage();
             _tabNrf24 = new TabPage();
+            _lblNrf24Help = new Label();
 
             ((System.ComponentModel.ISupportInitialize)_injR).BeginInit();
             ((System.ComponentModel.ISupportInitialize)_injP).BeginInit();
@@ -414,10 +430,10 @@ namespace HS175D
             _mon.Dock = DockStyle.Fill;
             _mon.Font = new Font("Consolas", 8.25F);
             _mon.ForeColor = Color.FromArgb(201, 209, 217);
-            _mon.Location = new Point(0, 36);
+            _mon.Location = new Point(0, 92);
             _mon.Name = "_mon";
             _mon.ReadOnly = true;
-            _mon.Size = new Size(1032, 656);
+            _mon.Size = new Size(1032, 600);
             _mon.TabIndex = 1;
             _mon.Text = "";
             _mon.WordWrap = false;
@@ -431,10 +447,11 @@ namespace HS175D
             _pnlMonTop.Controls.Add(_fPause);
             _pnlMonTop.Controls.Add(_btnMonClear);
             _pnlMonTop.Controls.Add(_lblMonLegend);
+            _pnlMonTop.Controls.Add(_lblMonHelp);
             _pnlMonTop.Dock = DockStyle.Top;
             _pnlMonTop.Location = new Point(0, 0);
             _pnlMonTop.Name = "_pnlMonTop";
-            _pnlMonTop.Size = new Size(1032, 36);
+            _pnlMonTop.Size = new Size(1032, 92);
             _pnlMonTop.TabIndex = 0;
             //
             // _fTx
@@ -506,6 +523,15 @@ namespace HS175D
             _lblMonLegend.TabIndex = 6;
             _lblMonLegend.Text = "48/68 ctrl   58 telem   52 session   88 gimbal   tcp json";
             //
+            // _lblMonHelp
+            //
+            _lblMonHelp.ForeColor = Color.Gray;
+            _lblMonHelp.Location = new Point(10, 32);
+            _lblMonHelp.Name = "_lblMonHelp";
+            _lblMonHelp.Size = new Size(1010, 56);
+            _lblMonHelp.TabIndex = 7;
+            _lblMonHelp.Text = "Every WiFi packet this app sends (TX) or receives (RX) from the drone, decoded live as it happens — the raw-truth view behind every other tab. \"hide stick/ping\" drops the repetitive ~45-60Hz neutral-stick frames and the periodic ping so real traffic stands out; \"hide 23333\" drops the ~10Hz session-keepalive heartbeat, which only needs to be present, not read. Pause freezes the view without stopping capture; Clear empties it. See docs/PROTOCOL.md and docs/METHODS_PLAYBOOK.md §3.1 for the full frame reference behind the legend above.";
+            //
             // _tabInject
             //
             _tabInject.Controls.Add(_pnlInject);
@@ -538,6 +564,7 @@ namespace HS175D
             _pnlInject.Controls.Add(_btnInjSend);
             _pnlInject.Controls.Add(_lblInjReplyCaption);
             _pnlInject.Controls.Add(_injReply);
+            _pnlInject.Controls.Add(_lblInjHelp);
             _pnlInject.Dock = DockStyle.Fill;
             _pnlInject.Location = new Point(0, 0);
             _pnlInject.Name = "_pnlInject";
@@ -747,6 +774,16 @@ namespace HS175D
             _injReply.Size = new Size(720, 90);
             _injReply.TabIndex = 20;
             //
+            // _lblInjHelp
+            //
+            _lblInjHelp.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right;
+            _lblInjHelp.ForeColor = Color.Gray;
+            _lblInjHelp.Location = new Point(752, 14);
+            _lblInjHelp.Name = "_lblInjHelp";
+            _lblInjHelp.Size = new Size(268, 640);
+            _lblInjHelp.TabIndex = 21;
+            _lblInjHelp.Text = "Hand-craft and send ONE packet directly to the drone (or anywhere else) — the lowest-level tool here.\r\n\r\nTarget/port: where it goes. 19798 = the stick/control port, 4646 = the JSON command port.\r\n\r\nWire bytes: the exact payload, in hex, sent byte for byte. \"Append checksum\" computes and appends the frame's checksum (pick XOR or additive from the dropdown first — the 48/68/58 WiFi family uses XOR, the internal MCU/optical-flow frames use additive, see docs/PROTOCOL.md §6). \"Wrap 48 00 04\" prepends the stick-frame wrapper so you don't have to hand-count lengths.\r\n\r\nStick builder: four roll/pitch/throttle/yaw values (0–255, all self-center at 128; throttle >128 climbs, <128 descends) — set the sliders, click \"Build stick → hex\" instead of hand-editing bytes.\r\n\r\ncount repeats the same send that many times. SEND fires it; Reply shows whatever answers THIS socket within 500ms — drone telemetry usually answers the main app's :9961 listener instead, so a blank Reply doesn't mean nothing happened. Check the Monitor tab.\r\n\r\nSee docs/PROTOCOL.md §2 for the frame layout this is built from.";
+            //
             // _tabRamp
             //
             _tabRamp.Controls.Add(_pnlRamp);
@@ -775,6 +812,7 @@ namespace HS175D
             _pnlRamp.Controls.Add(_btnRamp);
             _pnlRamp.Controls.Add(_btnRampStop);
             _pnlRamp.Controls.Add(_rStatus);
+            _pnlRamp.Controls.Add(_lblRampHelp);
             _pnlRamp.Dock = DockStyle.Fill;
             _pnlRamp.Location = new Point(0, 0);
             _pnlRamp.Name = "_pnlRamp";
@@ -945,6 +983,16 @@ namespace HS175D
             _rStatus.Size = new Size(720, 200);
             _rStatus.TabIndex = 16;
             //
+            // _lblRampHelp
+            //
+            _lblRampHelp.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right;
+            _lblRampHelp.ForeColor = Color.Gray;
+            _lblRampHelp.Location = new Point(752, 10);
+            _lblRampHelp.Name = "_lblRampHelp";
+            _lblRampHelp.Size = new Size(268, 640);
+            _lblRampHelp.TabIndex = 17;
+            _lblRampHelp.Text = "Sweeps throttle through the SAME control stream the main window's Connect already set up (session keepalive + control socket) — for testing a real climb/descend/arm gesture over time, not a one-off packet like the Inject tab.\r\n\r\nRequires: Connect + \"Enable flight commands\" (arm) + the 23333 session already running on the main form.\r\n\r\nstart / target / step are raw stick units (128 = center/hold). step delay ms paces each step; frames/step is currently unused. hold (s) is how long it dwells at target before sweeping back down.\r\n\r\nRAMP sweeps start→target→start, then leaves the drone at neutral (128) when finished. STOP aborts immediately and also returns to neutral — it never leaves the drone mid-climb.\r\n\r\nSee docs/PROTOCOL.md §2 (throttle self-centers to 128 = HOLD, >128 climbs, <128 descends) and §4/§5 (the arm gesture: ramp up past ~240 then snap back to 128).";
+            //
             // _tabGps
             //
             _tabGps.Controls.Add(_pnlGps);
@@ -977,6 +1025,7 @@ namespace HS175D
             _pnlGps.Controls.Add(_lblGpsWireBytes);
             _pnlGps.Controls.Add(_gHex);
             _pnlGps.Controls.Add(_gReply);
+            _pnlGps.Controls.Add(_lblGpsHelp);
             _pnlGps.Dock = DockStyle.Fill;
             _pnlGps.Location = new Point(0, 0);
             _pnlGps.Name = "_pnlGps";
@@ -1184,6 +1233,16 @@ namespace HS175D
             _gReply.Size = new Size(720, 70);
             _gReply.TabIndex = 20;
             //
+            // _lblGpsHelp
+            //
+            _lblGpsHelp.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right;
+            _lblGpsHelp.ForeColor = Color.Gray;
+            _lblGpsHelp.Location = new Point(752, 10);
+            _lblGpsHelp.Name = "_lblGpsHelp";
+            _lblGpsHelp.Size = new Size(268, 640);
+            _lblGpsHelp.TabIndex = 21;
+            _lblGpsHelp.Text = "Builder for the AUTONOMOUS waypoint/orbit frames — \"fly to this GPS point\" or \"circle around this GPS point\", not the manual stick control used on the other tabs.\r\n\r\nmode picks waypoint (tap-to-fly) or orbit (circle-fly); inner cmd id is the native sub-command byte (default 0x20 is a best guess, unconfirmed).\r\n\r\nlat/lon here are plain decimal degrees — Build multiplies by 1e7 to match the recovered native scaling (docs/PROTOCOL.md §8 #6). alt/speed are metres; radius is metres (×10 internally for orbit).\r\n\r\nBuild → hex fills the wire-bytes box without sending; SEND fires it immediately.\r\n\r\n⚠ UNVERIFIED byte packing. The field names and scaling come from the decompiled app, but the exact byte layout inside the frame has not been validated against a real captured waypoint/orbit command. Treat results here as a starting point to diff against a real phone-app capture, not as ground truth.";
+            //
             // _tabReplay
             //
             _tabReplay.Controls.Add(_pnlReplay);
@@ -1207,6 +1266,7 @@ namespace HS175D
             _pnlReplay.Controls.Add(_chkTxOnly);
             _pnlReplay.Controls.Add(_btnReplayGo);
             _pnlReplay.Controls.Add(_btnReplayStop);
+            _pnlReplay.Controls.Add(_lblReplayHelp);
             _pnlReplay.Dock = DockStyle.Fill;
             _pnlReplay.Location = new Point(0, 0);
             _pnlReplay.Name = "_pnlReplay";
@@ -1331,6 +1391,16 @@ namespace HS175D
             _btnReplayStop.Text = "Stop";
             _btnReplayStop.Click += BtnReplayStop_Click;
             //
+            // _lblReplayHelp
+            //
+            _lblReplayHelp.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _lblReplayHelp.ForeColor = Color.Gray;
+            _lblReplayHelp.Location = new Point(12, 160);
+            _lblReplayHelp.Name = "_lblReplayHelp";
+            _lblReplayHelp.Size = new Size(1008, 500);
+            _lblReplayHelp.TabIndex = 12;
+            _lblReplayHelp.Text = "Record a live session and play it back later — for reproducing a result without re-driving the drone by hand, or for feeding the exact same packet sequence back to it again (e.g. a working arm sequence).\r\n\r\nStart capture / Stop buffers every packet this app sends while it's running (the counter next to Stop shows how many frames are held). Save buffer… writes that capture to a file; Load file… reads a previously-saved one back in without needing a fresh live capture first.\r\n\r\n\"TX frames only\", checked by default, replays just what this app sent and skips any captured drone replies — this is what you want for almost every replay use-case (re-sending a command sequence), since replaying the drone's own old replies back at it makes no sense.\r\n\r\nspeed × scales playback timing — 2× replays twice as fast, 0.5× half speed, 1× is the original real-time pacing it was captured at.\r\n\r\n▶ REPLAY starts sending the loaded capture to the drone at that rate; Stop cancels mid-replay.\r\n\r\nTip: open the Monitor tab (in a second window, or just switch back and forth) while a replay runs, to watch the replayed traffic go out and compare it against the original capture.";
+            //
             // _capRefreshTimer
             //
             _capRefreshTimer.Interval = 400;
@@ -1366,6 +1436,7 @@ namespace HS175D
             _pnlTelemetry.Controls.Add(_lblTelRawCap);
             _pnlTelemetry.Controls.Add(_tRaw);
             _pnlTelemetry.Controls.Add(_lblTelHint);
+            _pnlTelemetry.Controls.Add(_lblTelHelp);
             _pnlTelemetry.Controls.Add(_lblTelSubtypes);
             _pnlTelemetry.Controls.Add(_subList);
             _pnlTelemetry.Dock = DockStyle.Fill;
@@ -1565,6 +1636,16 @@ namespace HS175D
             _lblTelHint.TabIndex = 18;
             _lblTelHint.Text = "Live 58xx telemetry (drone → :9961). battery/altitude/motors await offset mapping — use the subtype list →";
             //
+            // _lblTelHelp
+            //
+            _lblTelHelp.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+            _lblTelHelp.ForeColor = Color.Gray;
+            _lblTelHelp.Location = new Point(18, 432);
+            _lblTelHelp.Name = "_lblTelHelp";
+            _lblTelHelp.Size = new Size(440, 230);
+            _lblTelHelp.TabIndex = 21;
+            _lblTelHelp.Text = "Decoded live readout of the drone's 58xx telemetry family (drone → this app's :9961 listener) — the same frames the Monitor tab shows as raw hex, parsed into values here.\r\n\r\nMODEL / SATELLITES / GPS FIX / POSITION come from the 58 8a/8b/8c frames and are confirmed-decoded (docs/PROTOCOL.md §5).\r\n\r\nBATTERY / ALTITUDE / MOTORS / FLIGHT STATE show \"— (map)\" because their exact byte offset inside 58xx isn't confirmed for every subtype yet — see docs/REFERENCE.md §7 for the full field inventory of what should eventually land here.\r\n\r\nLAST 58xx is the most recent subtype byte seen (e.g. 58 8b). The SUBTYPES SEEN list → is a running tally of every distinct subtype this session has observed — useful for spotting a never-before-seen frame worth decoding next (cross-reference docs/PROTOCOL.md §8, \"open items\").";
+            //
             // _lblTelSubtypes
             //
             _lblTelSubtypes.AutoSize = true;
@@ -1595,11 +1676,22 @@ namespace HS175D
             //
             // _tabNrf24
             //
+            _tabNrf24.Controls.Add(_lblNrf24Help);
             _tabNrf24.Location = new Point(4, 24);
             _tabNrf24.Name = "_tabNrf24";
             _tabNrf24.Size = new Size(1032, 692);
             _tabNrf24.TabIndex = 8;
             _tabNrf24.Text = "RC-Link (nRF24)";
+            //
+            // _lblNrf24Help
+            //
+            _lblNrf24Help.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right;
+            _lblNrf24Help.ForeColor = Color.Gray;
+            _lblNrf24Help.Location = new Point(612, 10);
+            _lblNrf24Help.Name = "_lblNrf24Help";
+            _lblNrf24Help.Size = new Size(408, 672);
+            _lblNrf24Help.TabIndex = 0;
+            _lblNrf24Help.Text = "Drives the ESP32 + nRF24L01+ RC-link impersonator (esp32_nrf24_optical_tx.ino) — the hardware that reads and replays the drone's own 2.4GHz RC transmitter protocol (see docs/RC_LINK_SNIFF.md for the SPI-tap method and docs/WRITEUP.md for the full writeup of how that protocol was reverse-engineered).\r\n\r\nConnect to its serial port first (left panel, same as the ESP32 tab's connect controls, but this is a different sketch/radio role — do not mix up the two tabs' hardware).\r\n\r\nCold Start (Bind+Ctrl): runs the full cold-boot bind sequence, then starts normal control — the closest one-click equivalent of \"power on a fresh controller.\"\r\nContinuous Bind: re-sends just the bind address on a loop.\r\nOptical / Neutral-GPS: send the corresponding mode-flag frame (the drone's optical-vs-GPS positioning mode — see the main README §5/§6 and docs/PROTOCOL.md §4).\r\nPause / Resume: halts output without disconnecting.\r\n\r\n⚠ ARM Burst (props off!) spins the motors — the button is red for a reason. Always confirm props are off before clicking it.\r\n\r\nBrute-Force Pair Scan: sweeps channel/address candidates when the known parameters don't lock on (e.g. a different RC unit than the one this was reverse-engineered against).\r\nRadio Details: reads back the nRF24's current configuration for sanity-checking.\r\nAuto Sequence (c → o): runs cold-start then switches straight to optical in one click.\r\n\r\nThis tab talks to its own ESP32 over USB serial and needs no WiFi connection to the drone at all — the drone receives everything over its own 2.4GHz RC radio, exactly as it would from the real transmitter.";
             //
             // ReWorkbench
             //

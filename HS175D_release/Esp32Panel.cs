@@ -23,6 +23,10 @@ namespace HS175D
 
         public Esp32Panel()
         {
+            // Hand-built with absolute pixel Locations throughout - must never go through WinForms'
+            // font/DPI auto-scale pass (see VideoPanel.Designer.cs's identical fix) or the toolbar
+            // and quick-command row get skewed once this is docked into ReWorkbench at runtime.
+            AutoScaleMode = AutoScaleMode.None;
             Dock = DockStyle.Fill;
             BackColor = Theme.Bg1;
 

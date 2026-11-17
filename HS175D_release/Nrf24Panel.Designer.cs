@@ -219,6 +219,8 @@ namespace HS175D
             //
             // Nrf24Panel
             //
+            // Same absolute-pixel-layout convention as VideoPanel/Esp32Panel - must not auto-scale.
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
             this.Controls.Add(this._top);
             this.Controls.Add(this._rx);
             this.Name = "Nrf24Panel";
