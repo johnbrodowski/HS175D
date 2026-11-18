@@ -1,8 +1,12 @@
 <!-- TODO: banner photo — add once taken
 <img width="2048" height="512" alt="HS175D reverse-engineering banner" src="" />
 -->
+<img width="2048" height="768" alt="banner" src="https://github.com/user-attachments/assets/987d1a3f-2310-4834-bcd9-1b18638a78dd" />
 
 # HS175D — Reverse-Engineering a Consumer GPS Drone for RC-Free Control
+
+<img width="848" height="294" alt="image" src="https://github.com/user-attachments/assets/c6028614-a411-405a-983d-e8fe96aeb436" />
+
 
 A complete, replicable reverse-engineering study of the **Holy Stone HS175D** GPS drone (a
 rebadged **SYMA X30 Pro**, firmware identity `SMX30PRO`). The end goal: **fly the aircraft with
@@ -88,6 +92,13 @@ reverse (on the I²C bus). Silkscreen: `X3C` / `LGS79011RX7` / `REV:07` / `2021.
 <!-- TODO: photo pending — SWD wiring at the FC
 <img width="500" alt="SWD probe wired to the flight controller's DAT/CLK/GND pads" src="" />
 -->
+
+<img width="250" height="450" alt="fc_swd_port" src="https://github.com/user-attachments/assets/b40671a5-4ce3-45ad-b161-54f2fe309495" />
+
+<img width="250" height="333" alt="drone_fc_re" src="https://github.com/user-attachments/assets/e10f32b5-97e8-48d2-a72d-7279514176c3" />
+
+<img width="274" height="476" alt="{78C0AC03-BD4E-4136-9214-FE0B0AD60ACF}" src="https://github.com/user-attachments/assets/645a245e-505e-4fa9-876f-155b33e888ea" />
+
 
 So there are **three independent buses into the flight controller** at one corner of the board.
 SWD is the one that produced results; UART and I²C are open avenues. There is no broken-out BOOT0
@@ -257,6 +268,14 @@ scratch on commodity hardware.
 <!-- TODO: photo pending — RC transmitter SPI tap
 <img width="500" alt="Pico logic analyzer soldered to the RC transmitter's BK2425 SPI pads" src="" />
 -->
+
+
+
+<img width="750" height="563" alt="drone_rf_re" src="https://github.com/user-attachments/assets/2a6d2758-deea-4684-898b-85c305361da4" />
+
+<img width="331" height="451" alt="{E3B9AD67-1416-45A3-B0AD-E89023819998}" src="https://github.com/user-attachments/assets/c3809bb6-4fd7-4978-ad8a-9cae9336b9e8" />
+<img width="246" height="392" alt="{2369DE67-0B71-4EF8-97DB-E8E8A3353623}" src="https://github.com/user-attachments/assets/960a05b7-44e3-4da0-86c6-c4a0cffb20c7" />
+
 
 - **Radio:** the RC link uses a **BK2425** — a Beken **nRF24L01+ clone** (same SPI command set,
   register map, and air-protocol family) behind a small PA. Because it's nRF24-compatible, an
