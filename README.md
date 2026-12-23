@@ -90,6 +90,11 @@ flowchart TB
     FC --> OF["Optical-Flow Camera + 4× ESC / Motor (PWM)"]
 ```
 
+<p align="center">
+  <img src="images/drone.jpg" width="400" alt="HS175D opened on the bench with FC board and Raspberry Pi Pico" />
+  <img src="images/re_studio.jpg" width="400" alt="Drone RE Studio desktop app showing live video, telemetry, live debug, and RE Workbench" />
+</p>
+
 ---
 
 ## 2. Board access — pads and chips
@@ -97,7 +102,7 @@ flowchart TB
 The FC board carries the MM32 on one side (next to the SWD pads) and a screw-down gyro/IMU on the reverse (on the I²C bus). Silkscreen on the FC board: `X3C` / `LGS79011RX7` / `REV:07` / `2021.07.21`.
 
 > [!IMPORTANT]
-> **Silkscreen conflict resolved (2026-07-11):** Confirmed by direct read of the board — the marking is **`X3C`**, not `X30`. `Bench_Plan_2026-06-28.md`'s `X30` reading was a photo `0`↔`C` misread and has been corrected there too.
+> **Silkscreen note (2026-07-11):** Confirmed by direct read of the board — the marking is **`X3C`**, not `X30` (an earlier photo misread `0`↔`C`).
 
 **Test pads broken out at the FC (5 wires + shared ground):**
 
@@ -111,6 +116,18 @@ The FC board carries the MM32 on one side (next to the SWD pads) and a screw-dow
 <img width="250" height="450" alt="fc_swd_port" src="https://github.com/user-attachments/assets/b40671a5-4ce3-45ad-b161-54f2fe309495" />
 <img width="250" height="333" alt="drone_fc_re" src="https://github.com/user-attachments/assets/e10f32b5-97e8-48d2-a72d-7279514176c3" />
 <img width="274" height="476" alt="{78C0AC03-BD4E-4136-9214-FE0B0AD60ACF}" src="https://github.com/user-attachments/assets/645a245e-505e-4fa9-876f-155b33e888ea" />
+</p>
+
+<p align="center">
+  <img src="images/fc_board.jpg" width="240" alt="Annotated HS175D flight controller board showing SWD, GPS, and sensor test pads" />
+  <img src="images/external_port_for_swd_tx_rx_3.jpg" width="240" alt="Permanent 5-pin SWD/UART header broken out above the front camera" />
+  <img src="images/external_port_for_swd_tx_rx.jpg" width="240" alt="Internal routing of 5-pin nose header over FC board" />
+  <img src="images/external_port_for_swd_tx_rx_2.jpg" width="240" alt="Close-up of nose header wiring and LEDs" />
+</p>
+<p align="center">
+  <img src="images/fc_uart.png" width="440" alt="MM32F103CBT6 silkscreen and LQFP48 PB6/PB7 USART1_TX/RX pinout" />
+  <img src="images/fc_ic.jpg" width="290" alt="MM32F103 / STM32F103 LQFP48 pinout diagram" />
+  <img src="images/i_abused_the_board_a_little.png" width="190" alt="Close-up of MM32 pin tacking during bench testing" />
 </p>
 
 So there are **three independent buses into the flight controller** at one corner of the board. SWD is the one that produced results; UART and I²C are open avenues.
@@ -264,6 +281,25 @@ The SWD hold (§6) *overpowers* firmware outputs; it never cleanly **arms**. Arm
 <p align="center">
 <img width="331" height="451" alt="{E3B9AD67-1416-45A3-B0AD-E89023819998}" src="https://github.com/user-attachments/assets/c3809bb6-4fd7-4978-ad8a-9cae9336b9e8" />
 <img width="246" height="392" alt="{2369DE67-0B71-4EF8-97DB-E8E8A3353623}" src="https://github.com/user-attachments/assets/960a05b7-44e3-4da0-86c6-c4a0cffb20c7" />
+</p>
+
+<p align="center">
+  <img src="images/rf_board.jpg" width="380" alt="RC transmitter PCB SM-227-8KT V1 with BK2425-PA-1ST radio daughterboard" />
+  <img src="images/rf_ic.jpg" width="220" alt="Close-up of Beken BK2425 transceiver and PA on daughterboard" />
+</p>
+<p align="center">
+  <img src="images/esp32_with_nrf24l01.jpeg" width="280" alt="Custom ESP32 and nRF24L01+ PA/LNA impersonator with decoupling cap" />
+  <img src="images/xbox_controller_to_esp32.jpg" width="310" alt="Xbox Bluetooth controller paired to ESP32 and nRF24L01+ alongside the HS175D" />
+  <img src="images/phone_for_power_only.jpg" width="310" alt="Android MAUI control app with phone powering the ESP32 and nRF24L01+ over USB-OTG" />
+</p>
+<p align="center">
+  <img src="images/rf_ic_pins_1.jpg" width="440" alt="BK2425 8-pin VDD/CE/CSN/SCLK/MOSI/MISO/IRQ/GND pinout table" />
+  <img src="images/rf_ic_pins_2.jpg" width="180" alt="BK2425 pin header diagram" />
+</p>
+<p align="center">
+  <img src="images/rf_ic_wire_3.jpg" width="200" alt="Color-coded SPI pigtails soldered to BK2425 header" />
+  <img src="images/rf_ic_wire_2.jpg" width="320" alt="SPI pigtails and 24C02 I2C EEPROM enamel taps on RC PCB" />
+  <img src="images/rf_ic_wire_1.jpg" width="320" alt="Logic analyzer clips and inline 1 kOhm CSN series resistor on bench" />
 </p>
 
 | Component | Detail |
