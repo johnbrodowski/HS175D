@@ -91,8 +91,9 @@ flowchart TB
 ```
 
 <p align="center">
-  <img src="images/drone.jpg" width="400" alt="HS175D opened on the bench with FC board and Raspberry Pi Pico" />
-  <img src="images/re_studio.jpg" width="400" alt="Drone RE Studio desktop app showing live video, telemetry, live debug, and RE Workbench" />
+  <img src="images/drone.jpg" width="270" alt="HS175D opened on the bench with FC board and Raspberry Pi Pico" />
+  <img src="images/re_studio.jpg" width="270" alt="Drone RE Studio desktop app showing live video, telemetry, live debug, and RE Workbench" />
+  <img src="images/android-app-screenshot.jpg" width="270" alt="Custom Android MAUI control app showing live FPV video, artificial horizon, virtual sticks, Batt 4/4, Sats 19, and Arm toggle" />
 </p>
 
 ---
