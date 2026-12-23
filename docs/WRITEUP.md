@@ -45,8 +45,10 @@ from-scratch controller with the factory transmitter switched off.
 > battery within reach**.
 
 > 🔐 **Ethics / scope.** This is interoperability and security research on hardware the
-> author physically owns. **Replay-enabling specifics — notably the exact
-> frequency-hopping sequence — are intentionally withheld** from this document.
+> author physically owns. This repository version is **complete and unredacted** — it
+> includes the exact addresses, frequency-hopping tables, bind/control/arm frames, and
+> checksum formula verified from working code
+> ([`esp32_nrf24_optical_tx.ino`](../esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino)).
 
 ---
 
@@ -105,9 +107,14 @@ repeating frame built from standard nRF24-style SPI commands:
 - a **payload write** (`W_TX_PAYLOAD`) carrying the actual control packet — stick axes,
   a command/button byte, and a trailing checksum.
 
-**Frequency hopping.** The channel-set register is rewritten on a fixed, deterministic
-schedule — a small round-robin table, each channel dwelt on briefly before hopping.
-The table was fully characterized. *Its contents are intentionally omitted here.*
+**Radio config & frequency hopping.** Confirmed off the RC's cold-boot SPI burst and
+verified over the air: **1 Mbps**, **16-bit CRC**, **AutoAck OFF**, **5-byte address
+width**, **10-byte fixed payload**. The channel-set register (`0x25 <ch>`) cycles through a
+deterministic 4-channel round-robin table:
+
+- **Control hop table (`HOP`):** `0x19 → 0x29 → 0x39 → 0x49` (decimal `25, 41, 57, 73`), **2 packets/channel**, **~4.4 ms** inter-packet period (~227 pkt/s)
+- **Bind sweep channels (`BIND_HOP`):** `0x09, 0x20, 0x30, 0x40` (decimal `9, 32, 48, 64`)
+- **Steady-state SPI frame:** `25 <ch>  A0 <10-byte payload>`
 
 ### 2.4 Sticks, arm, and mode — read directly
 
@@ -136,12 +143,29 @@ the presses.
 **Lesson:** transient commands cannot be found by diffing steady states. Catch them
 live, and repeat the stimulus to be sure.
 
+**Exact verified frames (10 bytes, `b0..b9`):**
+
+| Frame | Bytes (hex) | Notes |
+|---|---|---|
+| `NEUTRAL` (`hb=0/1`) | `7E 00 00 00 00 20 00 00 00 B3` / `7F 00 00 00 00 20 00 00 00 B4` | Idle heartbeat (`b0` dithers `0x7E ↔ 0x7F`) |
+| `OPTICAL` (`hb=0/1`) | `7E 00 00 00 00 20 40 00 00 73` / `7F 00 00 00 00 20 40 00 00 74` | `b6 = 0x40` (RC pulses; impersonator holds continuously) |
+| `ARM_PRE` | `9D 00 00 00 00 20 00 00 00 12` | Sent once across each hop channel before flag/cmd pairs |
+| `ARM_FLAG` | `FF 00 00 00 00 20 00 00 01 33` | Flag frame (paired with `ARM_CMD`, repeated 6× across `HOP`) |
+| `ARM_CMD` | `53 10 02 03 04 05 06 07 08 9F` | Motor-idle / arm opcode |
+
+**Full 10-byte control layout (solved 2026-08-04):** `b0`=Throttle (`0x00..0xFF`, unarmed rest `~0x7E/0x7F`, armed rest `0x00`), `b1`=Pitch, `b2`=Yaw, `b3`=Roll (rest `0x00`, asymmetric per-direction scaling: `→0x7F` one way, `→0xFF` the other), `b4`=Camera (`0x40` photo / `0x80` video), `b5`=Flags (`0x20` baseline, `+0x80` trim mode), `b6`=CMD (`0x40` optical / RTH-fallback / compass-cal), `b7`=One-shot (`0x01` arm-flag, `0x40` takeoff/land, `0x80` headless), `b8`=Camera tilt (`0x40` down / `0x80` up), `b9`=Checksum. Full per-byte notes live in [`docs-hub/pages/rf-rc-link.html`](../docs-hub/pages/rf-rc-link.html).
+
 ### 2.5 The checksum
 
-The trailing byte is a simple, unkeyed integrity check over the payload — derived by
+The trailing byte (`b9`) is a simple, unkeyed integrity check over `b0..b8` — derived by
 collecting frames that differ in exactly one byte and observing how the check byte
 responds. Because it is unkeyed, arbitrary valid frames can be constructed offline.
 (There is no cryptographic MAC; this is a data-integrity checksum, not a signature.)
+
+**Solved formula (confirmed 24/24 captured frames, 2026-08-04):**
+```
+CK = ((b0 ^ b1 ^ b2 ^ b3 ^ b4 ^ b5 ^ b6 ^ b7 ^ b8) + 0x55) & 0xFF
+```
 
 ### 2.6 The bind address — and cross-verification
 
@@ -156,14 +180,24 @@ power-on**, inside a configuration burst — invisible over the air and easy to 
 the bus. It was confirmed two independent ways, plus a functional check:
 
 1. **SPI capture** of the power-on configuration burst (bus must be armed *before* the
-   RC boots) — the source of the bind address, and (after a byte-order correction) the
-   live control address too.
-2. **Over-the-air**: a second nRF24-class radio, parked on the corrected live-control
-   address, heard the real RC's live packets in flight — an independent confirmation of
-   the control address.
-3. **Functional**: transmitting the bind address from the impersonator produced a real
-   cold-start bind (red-flash → green re-lock) on the aircraft — the bind address working
-   in practice, not just looking right on a capture.
+   RC boots) — yielded the bind address (`TX_ADDR` write `30 AB AC AD AE AF` →
+   **`BIND_ADDR = AB AC AD AE AF`**, LSB-first; on-air order `AF AE AD AC AB`) and,
+   after a byte-order correction, the live control address (**`LINK_ADDR = 2F 6D 23 58 A1`**
+   in RF24-lib order; on-air reversed **`A1 58 23 6D 2F`**).
+2. **Over-the-air**: a second nRF24-class radio (`esp32_nrf24_rc_listen`), parked on the
+   corrected live-control address, heard the real RC's live packets in flight — an
+   independent confirmation of `LINK_ADDR`.
+3. **Functional**: transmitting the cold-start bind sequence on `BIND_ADDR` across
+   **`BIND_HOP = {0x09, 0x20, 0x30, 0x40}`** with the captured announce frames produced
+   a real cold-start bind (red-flash → green re-lock) on the aircraft — and
+   `esp32_nrf24_bind_ack` (2026-08-04) confirmed an echo-reply on `BIND_ADDR` flips the
+   RC itself from its placeholder frame (`00 00 00 00 00 20 00 00 00 75`) to live
+   paired heartbeats (`7E/7F ... B3/B4`).
+
+| Bind frame | Bytes (hex) | Role |
+|---|---|---|
+| `BIND_ANN` | `A1 58 23 6D 2F AA AA BB B1 E7` | Address announce (carries on-air reversed `LINK_ADDR`) |
+| `BIND_ALT` | `0A 1A 2A 3A 12 22 32 42 B1 46` | Interspersed bind frame |
 
 *(A third **passive** cross-check — reading the RC's I²C EEPROM, which likely persists
 the pairing state at rest — was planned as an independent source but was superseded by
@@ -206,10 +240,10 @@ end-to-end **remote bypass**.
 |---|---|
 | Physical | Live SPI tap of RC → radio; correct data line identified by activity scan |
 | Framing | Fixed-length frame: channel-set register write + `W_TX_PAYLOAD` control packet |
-| Hopping | Deterministic small round-robin table — characterized *(sequence withheld)* |
-| Control | Stick axes mapped; **arm = throttle gesture**; **mode = momentary command pulse** |
-| Integrity | Unkeyed checksum reverse-engineered; arbitrary valid frames constructible |
-| Addressing | Two-address bind→control handoff; live address via SPI + OTA, bind address via SPI + functional re-bind (EEPROM cross-check planned, not completed) |
+| Hopping | Control: `0x19 / 0x29 / 0x39 / 0x49` (2 pkts/ch, ~4.4 ms); Bind: `0x09 / 0x20 / 0x30 / 0x40` |
+| Control | Full 10-byte map solved (`b0–b9`); **arm = throttle gesture / ARM burst**; **mode = `b6=0x40`** (pulsed by RC, held by impersonator) |
+| Integrity | Solved: `CK = ((XOR b0..b8) + 0x55) & 0xFF` (24/24 match); arbitrary valid frames constructible |
+| Addressing | `BIND_ADDR = AB AC AD AE AF` (on-air `AF AE AD AC AB`) → `LINK_ADDR = 2F 6D 23 58 A1` (on-air `A1 58 23 6D 2F`); verified via SPI + OTA + functional bind (EEPROM cross-check optional/open) |
 | Bind | **Cold-start bind reproduced** with factory RC powered off |
 | Rebuild | ESP32 + nRF24 impersonator: bind, arm, mode, full flight |
 | Integration | Driven end-to-end from a desktop app — complete remote bypass |

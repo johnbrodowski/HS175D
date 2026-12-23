@@ -204,6 +204,33 @@
   <td><a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">ESP32 — Optical TX (impersonator) →</a></td>
 </tr>
 <tr>
+  <td><code>esp32_nrf24_bind_ack/</code></td>
+  <td>Drone-side bind responder — listens on <code>BIND_ADDR</code> (both byte orders, ch
+  <code>09/20/30/40</code>, 60 ms dwell) with Auto-Ack ON + software echo-back of received bind
+  packets; flips RC from placeholder to paired heartbeat (2026-08-04). Real drone reply payload
+  still open research.</td>
+  <td>no dedicated page yet (see <code>esp32_nrf24_bind_ack.ino</code>)</td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_button_capture/</code></td>
+  <td>Free-form live control-link capture on confirmed <code>A1 58 23 6D 2F</code> (both orders),
+  hop <code>19/29/39/49</code>, printing only changed bytes in <code>[brackets]</code>.</td>
+  <td>no dedicated page yet (see <code>esp32_nrf24_button_capture.ino</code>)</td>
+</tr>
+<tr>
+  <td><code>esp32_xbox_controller/</code></td>
+  <td>Standalone Bluepad32 sketch (BTstack ESP32 core) reading Xbox One S / Series X|S Bluetooth
+  inputs to Serial.</td>
+  <td>no dedicated page yet (see <code>esp32_xbox_controller.ino</code>)</td>
+</tr>
+<tr>
+  <td><code>esp32_xbox_rf_controller/</code></td>
+  <td>Bluepad32 + full 10-byte BK2425 protocol + solved checksum (<code>(XOR b0..b8)+0x55</code>,
+  24/24) + cold-start bind (X toggle) + held <code>CMD=0x40</code>. Props-off verify axis signs /
+  <code>AXIS_LIM</code>.</td>
+  <td>no dedicated page yet (see <code>esp32_xbox_rf_controller.ino</code>)</td>
+</tr>
+<tr>
   <td><code>esp32_nrf24_pair_sniff/</code></td>
   <td><span class="badge conf-good">✅ channel bug fixed 2026-08-04</span> — dual-node capture meant
   to catch the drone's half of the bind handshake; NODE 1 previously had the same bind-only

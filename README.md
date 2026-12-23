@@ -267,7 +267,8 @@ proc hold_optical {} {
   }
 }
 ```
-> **On `0x20000bad`:** later analysis (`RESUME.md`) found this byte is a **flight-state
+> **On `0x20000bad`:** later analysis (originally `RESUME.md`, now absorbed into
+> [`docs-hub/pages/flight-controller.html`](docs-hub/pages/flight-controller.html)) found this byte is a **flight-state
 > sequence counter** (`00`=RC off → `02`=RC on → `04`=armed …) with **per-boot variance**,
 > **not** a clean GPS/optical flag. It is held here as part of the *set*, but don't read a
 > fixed meaning into the `0x02` — the load-bearing mode flag is `0x20000230`, and the
@@ -429,7 +430,21 @@ not-power-safe `/netPrivate` (§3).
 - [x] **ESP32 + nRF24L01+ RC-link impersonator working** — full RC-free replay (neutral,
       held optical, ARM/motor-idle burst), confirmed over the air; see
       [`esp32_nrf24_optical_tx`](esp32_nrf24_optical_tx/esp32_nrf24_optical_tx.ino) and
-      [`docs/WRITEUP.md`](docs/WRITEUP.md)
+      [`docs/WRITEUP.md`](docs/WRITEUP.md) (unredacted)
+- [x] **Full 10-byte RF control frame map + checksum solved (2026-08-04)** —
+      `CK = ((XOR b0..b8) + 0x55) & 0xFF` (24/24 match), echo-reply bind probe
+      ([`esp32_nrf24_bind_ack`](esp32_nrf24_bind_ack/esp32_nrf24_bind_ack.ino)), and
+      Xbox Bluetooth → RF controller
+      ([`esp32_xbox_rf_controller`](esp32_xbox_rf_controller/esp32_xbox_rf_controller.ino))
+- [x] **Reconstructed RV1109 onboard NPU stack in `/tmp`** — missing `galcore_puma.ko` +
+      OpenVX mini + `rknn_server` pushed over adb to run persistent `yolov5s` live inside
+      the desktop app (`NpuBringup.cs`, `VideoPanel.cs`); see
+      [`docs-hub/pages/npu.html`](docs-hub/pages/npu.html)
+- [x] **RAM-only RV1109 → Gemini AI vision & visual-servoing bridge (2026-12-23)** — static
+      Cortex-A7 musl sidecar built via local Zig 0.13.0, on-device JPEG quality + scaling,
+      decoupled 10 FPS `libmpv` feeder + 10 Hz UDP `23333` keepalive, live centering
+      box/arrow dashboard; see
+      [`tools/npu_api_bridge/README.md`](tools/npu_api_bridge/README.md)
 - [ ] FC (MM32) firmware — RDP-locked on this unit; no SoC-side copy; blocked
 - [ ] Untethered ESP32 wireless-SWD hold — design stage
 - [ ] Waypoint/follow-me coordinate frame (autonomous GPS primitive) — partially decoded
@@ -439,6 +454,9 @@ not-power-safe `/netPrivate` (§3).
 ## 11. Companion documents
 
 - [`DRONE_ARCHITECTURE.md`](DRONE_ARCHITECTURE.md) — chip-by-chip hardware breakdown
+- [`docs-hub/index.html`](docs-hub/index.html) — browsable HTML documentation hub (fast-lookup tables)
+- [`docs/WRITEUP.md`](docs/WRITEUP.md) — complete, unredacted RC-link bypass writeup (exact bind/hop/frame/checksum values)
+- [`tools/npu_api_bridge/README.md`](tools/npu_api_bridge/README.md) — RAM-only RV1109 → Gemini visual-servoing bridge
 - [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md) — RC-link SPI tap (BK2425), Pico logic
   analyzer, wiring color-code, 1 kΩ fix, sigrok software/install, capture recipe
 - [`docs/REFERENCE.md`](docs/REFERENCE.md) — full inside-and-out device reference

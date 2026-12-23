@@ -1,5 +1,7 @@
 # NETGEAR AirCard 797S (AC797S) — Root & Firmware Dump
 
+> ⚠️ **Hardware status (2026-12-23):** This bench AC797S unit is currently **bricked / out of service** after firmware modification and is **not** part of the active HS175D networking path (use direct PC-to-drone-AP Wi-Fi instead). This notebook is preserved as complete reference material.
+
 **A complete, replicable walkthrough of gaining root on a NETGEAR AirCard 797S
 mobile hotspot and dumping its firmware — done 2026‑07‑10.**
 

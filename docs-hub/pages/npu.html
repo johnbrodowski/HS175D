@@ -471,5 +471,14 @@ particular old NPU generation, at least not at any size small enough to fit its 
   a dual-connection scheme.</li>
 </ul>
 
+<h2 id="ai-bridge-note">Cloud AI / visual-servoing bridge <span class="badge conf-good">✅ working</span></h2>
+<p>
+  For open-ended vision or single-target visual servoing (without the 20–28 s <code>yolov5s</code> load or
+  when keeping ~149–165 MB free RAM), see the new RAM-only RV1109→Gemini sidecar and live dashboard on
+  <a href="ai-bridge.html" onclick="return hubNav('ai-bridge.html', null)">AI Vision Bridge (Gemini)</a>
+  (<code>tools/npu_api_bridge/</code>). It works either gated by <code>rknn_yolov5_loop</code>'s
+  <code>live_out.txt</code> or completely NPU-free watching <code>live_in.jpg</code> directly.
+</p>
+
 </body>
 </html>

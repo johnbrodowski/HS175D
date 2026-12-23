@@ -1,6 +1,6 @@
 # HS175D — Project Status & Story
 
-_The narrative companion to `PLAN_TOMORROW.md` (the checklist) and `DRONE_ARCHITECTURE.md` (the hardware map). This is the "where we've been and where we're going" version. Updated 2026-07-02 (RC-link protocol decoded but params suspect; WiFi arm-via-GPS-lock found — see `docs/RC_LINK_SNIFF.md` §8–11)._
+_The narrative companion to `PLAN_TOMORROW.md` (historical checklist) and `DRONE_ARCHITECTURE.md` (the hardware map). This is the "where we've been and where we're going" version. Updated 2026-12-23 (full RF bypass + byte map/checksum solved; RV1109 NPU `yolov5s` working; RAM-only RV1109→Gemini visual-servoing bridge working; AirCard 797S currently bricked/out of service)._
 
 ---
 
@@ -24,6 +24,9 @@ We couldn't break *into* the flight firmware (it's read-protected and locked), s
 | 9 | **Opened the RC-link vector** — Pico-as-logic-analyzer tapping the MM32⇄BK2425 SPI bus (the arm-authority channel) | ✅ tap works; frame `25<ch> A0<payload>` decoded; optical flag = payload byte 6 `0x40`; hop + boot config captured — but from a free-running (no-CS#) decode |
 | 10 | **Built an nRF24 impersonator + resolved the params (2026-07-03/04)** | ✅ address mismatch was a byte-order issue, not a bad capture — reversed-order listen confirmed `LINK_ADDR = 2F 6D 23 58 A1`; impersonator now does full RC-free replay (neutral/optical/ARM), confirmed over the air. See `docs/WRITEUP.md`. |
 | 11 | **Found a WiFi arm path under GPS lock** | ✅ throttle *gesture* (up >~240 → snap to `0x80`) arms the motors over WiFi with a real GPS fix, **no RC, no SWD** — arm gate = "RC **or** satisfied positioning gate" |
+| 12 | **Solved full 10-byte RF frame map, checksum, echo-bind & Xbox RF TX (2026-08-04)** | ✅ `CK = ((XOR b0..b8) + 0x55) & 0xFF` (24/24 match); `esp32_nrf24_bind_ack` echo-reply flips RC into paired state; `esp32_xbox_rf_controller` drives live sticks over RF |
+| 13 | **Reconstructed stripped RV1109 NPU stack in `/tmp`** | ✅ pushed `galcore_puma.ko` + OpenVX mini + `rknn_server` + `yolov5s.rknn` over adb; persistent live bounding-box overlay wired into C# app (`NpuBringup.cs`, `VideoPanel.cs`) |
+| 14 | **Built RAM-only RV1109→Gemini vision & visual-servoing bridge (2026-12-23)** | ✅ static Cortex-A7 musl sidecar (Zig 0.13.0) with on-device JPEG quality/scaling, decoupled 10 FPS `libmpv` feeder + 10 Hz UDP `23333` keepalive, live target-centering dashboard (`tools/npu_api_bridge/`). AirCard 797S excluded (bricked/out of service). |
 
 **Shape of the story:** the *access* battles were won early (root + permanent SWD/UART). The *walls* were the locked FC firmware (can't dump) and the authority gate (forcing arm or a partial mode gives nothing or a fault). The *turning points* were both about going **around** the locked firmware: co-injection (phone fills the gate) and the full-mode-set hold (motors actually spin). The model insight explained why earlier throttle pokes did nothing — throttle is a request to a controller that's asleep until the flight state is engaged.
 
@@ -36,7 +39,8 @@ We couldn't break *into* the flight firmware (it's read-protected and locked), s
 
 ---
 
-## The road ahead (the phases)
+## The road ahead (historical 2026-06/07 SWD roadmap — superseded)
+_Preserved for project history. Phases 0–5 below were written before the ESP32+nRF24 RC-link impersonator, RV1109 NPU `yolov5s`, and Gemini visual-servoing bridge were completed; current open bench items live in [`ATTENTION.md`](ATTENTION.md)._
 0. **Verify reassembly** — boot log + SWD sanity + app builds. (Did soldering survive the rebuild?)
 1. **Capture `ttyS1`** ⭐ — read the FC's trusted command stream off the wire; diff idle vs takeoff → the **engage flag**. Software-only, highest ROI.
 2. **Map the sticks** — single-axis captures with a liveness guard; pin the exact throttle/roll/pitch/yaw addresses.

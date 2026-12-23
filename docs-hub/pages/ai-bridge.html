@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AI Vision Bridge (Gemini) — HS175D Docs Hub</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../hub.js" defer></script>
+</head>
+<body class="doc">
+<div class="pagehead">
+  <h1>AI Vision Bridge (Gemini)</h1>
+  <span class="crumbs">SoC / Linux side ▸ AI Vision Bridge (Gemini)</span>
+</div>
+<p class="intro">
+  A RAM-only RV1109-to-Gemini pipeline (<code>tools/npu_api_bridge/</code>) that compresses and
+  scales camera frames on the drone, relays them over plain HTTP to this PC (which holds TLS and
+  <code>GEMINI_API_KEY</code>), and drives a live visual-servoing dashboard at
+  <code>http://127.0.0.1:8787/</code>. Works either gated by the onboard NPU
+  (<a href="npu.html" onclick="return hubNav('npu.html', null)">NPU / YOLOv5s</a>) or completely
+  NPU-free for ~100&nbsp;MB more free RAM.
+</p>
+
+<h2 id="architecture">Components &amp; status <span class="badge conf-good">✅ verified live</span></h2>
+<table>
+<thead><tr><th>File</th><th>Role</th><th>Notes</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>npu_api_sidecar.c</code></td>
+  <td>Static Cortex-A7 musl ARM binary (~118 KB) in <code>/tmp/npu/</code></td>
+  <td>Zig 0.13.0 build (<code>arm-linux-musleabihf</code> — switched from glibc after <code>ld-2.28.so</code> segfault). On-device JPEG quality (<code>5–95%</code>) + resize (<code>20–100%</code>) via <code>stb_image*.h</code></td>
+</tr>
+<tr>
+  <td><code>build_sidecar.ps1</code></td>
+  <td>Windows cross-compile + optional <code>-Push</code> over ADB</td>
+  <td>Uses repo-local <code>tools\zig\zig.exe</code> and <code>adb-platform-tools\adb.exe</code></td>
+</tr>
+<tr>
+  <td><code>deploy_sidecar.sh</code></td>
+  <td>RAM-only launcher</td>
+  <td>Uses <code>pidof</code> (avoids <code>ps|grep</code> self-kill); enforces <code>-1000</code>/<code>+1000</code> OOM ladder</td>
+</tr>
+<tr>
+  <td><code>ai_relay.py</code></td>
+  <td>PC HTTP-to-HTTPS Gemini relay + dashboard (<code>:8787</code>)</td>
+  <td>Decoupled 10 FPS <code>/video.mjpg</code> + async transparent <code>&lt;canvas&gt;</code> overlay; <code>track</code> (single-target box + arrow) and <code>describe</code> modes; persistent TLS keep-alive</td>
+</tr>
+<tr>
+  <td><code>rtsp_feeder.py</code></td>
+  <td>Headless <code>libmpv-2.dll</code> feeder + 10 Hz UDP 23333 keepalive</td>
+  <td>Reuses <code>MpvClient.cs</code> / <code>VideoPanel.cs</code> low-latency flags + 58 s proactive reconnect + background ADB pusher thread</td>
+</tr>
+<tr>
+  <td><code>test_e2e.py</code></td>
+  <td>Mock/live bench verification harness</td>
+  <td>Tests sidecar → relay → reply without RTSP</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="failsafes">Zero-brick fail-safes &amp; isolation</h2>
+<table>
+<thead><tr><th>Surface</th><th>Guardrail</th></tr></thead>
+<tbody>
+<tr><td>Flash / WiFi</td><td>RAM tmpfs (<code>/tmp/npu/</code>) only. <code>mtd0–5</code> (incl. <code>/netPrivate</code>) and <code>hostapd.conf</code> untouched; battery pull resets cleanly to stock.</td></tr>
+<tr><td>OOM ladder</td><td><code>img_trans_app</code> locked at <code>oom_score_adj = -1000</code>; sidecar at <code>nice -n 19</code> + <code>oom_score_adj = +1000</code> (first sacrificed if RAM gets tight).</td></tr>
+<tr><td>Flight MCU</td><td>Never opens <code>/dev/ttyS1</code>, SWD, or UDP <code>19798</code>/<code>23333</code>.</td></tr>
+<tr><td>Network hangs</td><td>3 s connect / 8 s IO timeouts, cooldown, capped buffers, atomic reply overwrite; drops frames if relay goes offline.</td></tr>
+<tr><td>Credentials</td><td><code>GEMINI_API_KEY</code> stays strictly on the host PC — never placed on the open-ADB/open-FTP drone.</td></tr>
+</tbody>
+</table>
+
+<h2 id="benchmarks">Gemini model latency benchmark (warm TLS, minimal thinking, low-res)</h2>
+<table>
+<thead><tr><th>Model</th><th>Latency</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td><code>gemini-flash-lite-latest</code></td><td><strong>641 ms</strong></td><td><span class="badge conf-good">✅ default — fastest</span></td></tr>
+<tr><td><code>gemini-3.1-flash-lite</code></td><td>671 ms</td><td><span class="badge conf-good">✅ nearly tied</span></td></tr>
+<tr><td><code>gemini-robotics-er-2-preview</code></td><td>687 ms</td><td><span class="badge conf-good">✅ spatial grounding</span></td></tr>
+<tr><td><code>gemini-3.5-flash-lite</code></td><td>717 ms</td><td><span class="badge conf-good">✅ reliable boxes</span></td></tr>
+<tr><td><code>gemini-helium</code></td><td>1718 ms</td><td><span class="badge conf-warn">🔶 too slow for servoing</span></td></tr>
+<tr><td><code>gemini-2.5-flash</code> / <code>-lite</code></td><td>HTTP 404</td><td><span class="badge conf-bad">❌ deprecated for new keys</span></td></tr>
+</tbody>
+</table>
+<p>
+  Live camera test: <code>1280×720</code> (<code>129 KB</code>) scaled/compressed on-device to
+  <code>640×360</code> at <code>Q=45%</code> (<strong><code>21.8 KB</code></strong>, ~83% smaller),
+  live round-trip <strong><code>938 ms</code></strong>, verified hand-centering lock and directional arrows.
+</p>
+
+<h2 id="controls">Dashboard controls (<code>http://127.0.0.1:8787/</code>)</h2>
+<ul>
+  <li><strong>Mode:</strong> <code>track</code> (single-target visual servoing with ±15% reticle, green centered box, amber box + directional arrow) or <code>describe</code>.</li>
+  <li><strong>Live target switcher:</strong> text input + Enter + quick presets (<code>hand</code>, <code>face</code>, <code>person</code>, <code>cup</code>, <code>phone</code>, <code>chair</code>); overlay auto-clears on switch, pause, loss, or 4 s TTL.</li>
+  <li><strong>Live tuning:</strong> Model dropdown, Image Scale (<code>100% / 50% / 35% / 25%</code>), JPEG Quality slider (<code>5–95%</code>), and <em>Smooth 10 FPS</em> vs <em>What Gemini Sees</em> view toggle.</li>
+</ul>
+
+<div class="linkout">
+  Full detail: <a href="../../tools/npu_api_bridge/README.md" target="_blank">tools/npu_api_bridge/README.md</a> &nbsp;·&nbsp;
+  See also: <a href="npu.html" onclick="return hubNav('npu.html', null)">NPU (YOLOv5s)</a> &nbsp;·&nbsp;
+  <a href="wifi-protocol.html" onclick="return hubNav('wifi-protocol.html', null)">WiFi Control Protocol</a>
+</div>
+
+</body>
+</html>

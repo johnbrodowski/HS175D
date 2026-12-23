@@ -65,7 +65,7 @@ them the mapping so they don't have to do it:
 | Rebuilt the link on ESP32 + nRF24, cold-start bind | RF emulation, embedded firmware, from-scratch transmitter implementation |
 | Rooted the airframe, mapped firmware & service ports (prior work) | Embedded Linux security, attack-surface mapping, supply-chain risk assessment |
 | Built desktop tooling to drive it end-to-end (C# RE Studio) | Turned research into a repeatable tool — not a one-off, a capability |
-| Documented it honestly, withheld replay-enabling specifics | Responsible disclosure judgment — the thing that makes you *safe* to hire |
+| Documented it honestly with owned-hardware safety framing (optional public summary can omit exact constants) | Responsible disclosure judgment — the thing that makes you *safe* to hire |
 
 The one-line pitch under the table: **"I can take an adversary or competitor airframe
 and tell you exactly how it's controlled, where it's weak, and how to defend or defeat
@@ -78,10 +78,10 @@ it — starting from nothing but the hardware."**
 1. **US-person / ITAR.** Defense work is largely US-person-only and some needs a
    clearance. If that's you, you're clear to start; if a specific role needs a clearance
    you don't hold, treat it as a timeline, not a rejection.
-2. **Keep the disclosure framing.** Everywhere the work touches "how to hijack," the
-   public-facing version stays *security research on owned hardware, specifics withheld.*
-   The writeup already does this — don't undo it in a chat message trying to sound
-   impressive.
+2. **Choose your disclosure level for public outreach.** *This repository* holds the
+   complete, unredacted protocol/binding/hopping documentation for owned-hardware research;
+   if sharing externally (DMs, blog, talk), decide whether to link a public summary that
+   keeps the *security research on owned hardware* framing.
 3. **Don't name a live target you don't own.** "A consumer GPS drone I own" is the right
    level of specificity for outreach.
 

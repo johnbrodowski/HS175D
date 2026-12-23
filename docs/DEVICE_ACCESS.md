@@ -20,8 +20,8 @@ The AP is `192.168.100.1` (join its Wi-Fi first).
 adb connect 192.168.100.1:5555
 adb shell            # uid=0 (root)
 ```
-This is the "silent" port — not advertised, but open. platform-tools on this machine:
-`C:\Users\johnb\Desktop\platform-tools`.
+This is the "silent" port — not advertised, but open. Bundled platform-tools in this repo:
+`adb-platform-tools\adb.exe`.
 
 ### FTP — port 21 → full filesystem R/W
 ```

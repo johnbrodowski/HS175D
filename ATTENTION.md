@@ -38,7 +38,7 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
 - **Status:** 🟡 math trustworthy, voltage table provisional.
 
 ### A4. 🔴 `0x20000bad` has per-boot variance — meaning not settled
-- **Where:** `RESUME.md` (KEY FINDING + CAVEAT), `README.md` §6 note.
+- **Where:** `docs-hub/pages/flight-controller.html` (absorbed historical `RESUME.md`), `README.md` §6 note.
 - **Why:** first read as a clean flight-state counter (`00→02→04`), but a later boot showed
   `01→02` — so it is **not** a reliable clean enum. It's still written as part of the SWD hold
   *set*, but don't attribute a fixed meaning to its `0x02`. Risk: building logic on a byte that
@@ -102,7 +102,9 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
 
 ---
 
-## B. AC797 (AirCard 797S) — new, rough edges from the first sitting
+## B. AC797 (AirCard 797S) — paused / bench unit currently bricked
+
+> **Status update (2026-12-23):** The bench AirCard 797S unit is currently **bricked / out of service** after firmware modification and is excluded from active HS175D networking. Items B1–B6 below are preserved for reference if the unit is ever recovered (e.g., via Qualcomm EDL) or replaced.
 
 ### B1. 🔴 Telnet + adb root are ON and UNAUTHENTICATED right now
 - **Where:** `aircard_dump/README.md` §7 (Reverting / cleanup).
@@ -178,6 +180,11 @@ per-topic "open items" sections in each doc, which are about *decoding* work sti
 ---
 
 ## Resolved (dated — archive after a while)
+
+### Repository doc audit, un-redaction & AI bridge docs (2026-12-23)
+- **Un-redacted RF specifics in `docs/WRITEUP.md` & `docs/OUTREACH.md`:** restored exact `LINK_ADDR`, `BIND_ADDR`, `HOP` (`0x19/0x29/0x39/0x49`), `BIND_HOP` (`0x09/0x20/0x30/0x40`), `NEUTRAL`/`OPTICAL`/`ARM_*`/`BIND_*` frames, 10-byte byte map, and solved checksum `CK = ((XOR b0..b8) + 0x55) & 0xFF` directly from verified working code (`esp32_nrf24_optical_tx.ino`, `esp32_nrf24_bind_ack.ino`, `esp32_xbox_rf_controller.ino`).
+- **Documented `tools/npu_api_bridge/`:** added `tools/npu_api_bridge/README.md`, `docs-hub/pages/ai-bridge.html`, sidebar link in `docs-hub/index.html`, and cross-links from `README.md`, `PROJECT_STATUS.md`, `DRONE_ARCHITECTURE.md`, `DOCS_INDEX.md`, and `docs-hub/pages/npu.html`.
+- **Synced stale docs & paths:** marked AirCard 797S bricked/inactive (`aircard_dump/README.md`, `docs-hub/pages/aircard.html`, `ATTENTION.md` §B), resolved dead `RESUME.md` references (absorbed into `docs-hub/pages/flight-controller.html`), updated `Desktop\platform-tools` references to repo-local `adb-platform-tools\adb.exe`, reconciled `Pair Sniff` in `docs-hub/pages/esp32-tools.html`, and indexed the 4 newer ESP32 sketches (`bind_ack`, `button_capture`, `xbox_controller`, `xbox_rf_controller`).
 
 ### Deep cross-doc review — findings F1–F7 (2026-07-11)
 A full pass over all docs, the working RF impersonator source, and the SWD/RC-link analysis dumps

@@ -1,6 +1,6 @@
 # Docs Index — table of contents for every project `.md` file
 
-_Generated 2026-07-11. Covers this project's own docs only — excludes vendored tool docs
+_Updated 2026-12-23 (originally generated 2026-07-11). Covers this project's own docs only — excludes vendored tool docs
 (`openocd`, `zig`, `jaylink`, `hidapi` READMEs, etc.) which aren't project documentation._
 
 ---
@@ -15,7 +15,7 @@ _Generated 2026-07-11. Covers this project's own docs only — excludes vendored
 | [DRONE_ARCHITECTURE.md](DRONE_ARCHITECTURE.md) | Semantic map of the whole quadcopter's hardware/architecture — chips, how they talk, confidence-tagged (✅/🔶/❓). |
 | [PLAN_TOMORROW.md](PLAN_TOMORROW.md) | Historical (2026-06-29) phase-by-phase action plan for proving RC-free motor control; superseded by later RC-link work. |
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | Narrative "story so far" — companion to PLAN_TOMORROW/DRONE_ARCHITECTURE, the journey table of what's been tried and found. |
-| [RESUME.md](RESUME.md) | Historical session note on the SWD/SRAM "staircase" findings and the `0x20000bad` flight-state enum. |
+| `RESUME.md` *(removed)* | Historical session note on the SWD/SRAM "staircase" findings and `0x20000bad` — **absorbed into [`docs-hub/pages/flight-controller.html`](docs-hub/pages/flight-controller.html)** and no longer present at root. |
 
 ## docs/
 
@@ -29,8 +29,8 @@ _Generated 2026-07-11. Covers this project's own docs only — excludes vendored
 | [docs/TIMINGS.md](docs/TIMINGS.md) | Every protocol cadence/timing in one place (keepalives, stick rate, etc.), confidence-marked per row. |
 | [docs/DEVICE_ACCESS.md](docs/DEVICE_ACCESS.md) | Hands-on guide to shell access (FTP/adb), filesystem layout, and WiFi band/channel switching. |
 | [docs/METHODS_PLAYBOOK.md](docs/METHODS_PLAYBOOK.md) | Index of every tap/dump/monitor/inject/sniff technique used across the project, with a "pick-a-technique" matrix. |
-| [docs/WRITEUP.md](docs/WRITEUP.md) | The polished, portfolio-ready writeup of the full RC-link bypass (cold-start bind → arm → flight, RC-free). |
-| [docs/OUTREACH.md](docs/OUTREACH.md) | Companion outreach kit — who to send the writeup to and how, bypassing HR/recruiters. |
+| [docs/WRITEUP.md](docs/WRITEUP.md) | **Unredacted**, portfolio-ready writeup of the full RC-link bypass (exact bind/control addresses, hop tables, frames, checksum formula). |
+| [docs/OUTREACH.md](docs/OUTREACH.md) | Companion outreach kit — who to send the writeup to and how, bypassing HR/recruiters (keeps optional public-safe outreach framing separate from the unredacted repo docs). |
 | [docs/STATUS_2026-07-07.md](docs/STATUS_2026-07-07.md) | Dated correlation review of one capture session — cross-checks pcaps against the docs, flags what's newly confirmed/corrected/open. |
 | [docs/RC_LINK_SNIFF.md](docs/RC_LINK_SNIFF.md) | Deep-dive RF/SPI sniffing log for the RC's 2.4GHz link — BK2425 decode, hop table, GPS-lock arm lever, EEPROM plans. |
 | [docs/SWD_REREAD_PROCEDURE.md](docs/SWD_REREAD_PROCEDURE.md) | Controlled procedure + results testing whether the MM32 flash read-lock is real silicon or a measurement artifact. |
@@ -41,11 +41,20 @@ _Generated 2026-07-11. Covers this project's own docs only — excludes vendored
 |---|---|
 | [drone_protocol/PROTOCOL.md](drone_protocol/PROTOCOL.md) | Short pointer/workbench note — redirects to `docs/PROTOCOL.md` for the real protocol reference; this one only covers the binary RE artifacts in that folder. |
 
-## aircard_dump/
+## docs-hub/ & tools/npu_api_bridge/
 
 | File | Summary |
 |---|---|
-| [aircard_dump/README.md](aircard_dump/README.md) | Standalone walkthrough of rooting/dumping the NETGEAR AirCard 797S hotspot (separate project, repurposed as a drone-RE router/multi-drone hub). |
+| [docs-hub/index.html](docs-hub/index.html) | Interactive HTML documentation hub — sidebar navigation over fast-lookup summary pages. |
+| [docs-hub/pages/npu.html](docs-hub/pages/npu.html) | Full RV1109 NPU reconstruction guide (`galcore_puma.ko`, OpenVX mini, `rknn_server`, `yolov5s`, OOM fixes, RTSP reconnect). |
+| [docs-hub/pages/ai-bridge.html](docs-hub/pages/ai-bridge.html) | Summary of the RAM-only RV1109 → Gemini visual-servoing bridge (benchmarks, fail-safes, live controls). |
+| [tools/npu_api_bridge/README.md](tools/npu_api_bridge/README.md) | Full guide for `npu_api_sidecar.c` (Zig musl), `build_sidecar.ps1`, `deploy_sidecar.sh`, `ai_relay.py`, `rtsp_feeder.py`, and `test_e2e.py`. |
+
+## aircard_dump/ *(historical — bench unit currently bricked)*
+
+| File | Summary |
+|---|---|
+| [aircard_dump/README.md](aircard_dump/README.md) | Standalone walkthrough of rooting/dumping the NETGEAR AirCard 797S hotspot (unit currently bricked/out of service after firmware modification; excluded from active HS175D networking). |
 
 ## archive/
 

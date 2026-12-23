@@ -44,7 +44,12 @@
 <tr>
   <td><a href="esp32-pair-sniff.html" onclick="return hubNav('esp32-pair-sniff.html', null)">Pair Sniff</a></td>
   <td>Dual-node capture aimed at the drone's half of the bind handshake</td>
-  <td><span class="badge conf-bad">❓ likely unfinished (NODE 1 channel bug)</span></td>
+  <td><span class="badge conf-good">✅ channel bug fixed 2026-08-04; superseded by <code>esp32_nrf24_bind_ack</code></span></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_button_capture/</code></td>
+  <td>Free-form live control-link capture on confirmed <code>A1 58 23 6D 2F</code> / hop <code>0x19/29/39/49</code>, printing only changed bytes (<code>[brackets]</code>)</td>
+  <td><span class="badge conf-good">✅ working</span></td>
 </tr>
 <tr>
   <td><a href="esp32-channel-scanner.html" onclick="return hubNav('esp32-channel-scanner.html', null)">Channel Scanner</a></td>
@@ -62,6 +67,21 @@
   <td><a href="esp32-optical-tx.html" onclick="return hubNav('esp32-optical-tx.html', null)">Optical TX (impersonator)</a></td>
   <td>The working RC-free impersonator — NEUTRAL heartbeat, held OPTICAL, ARM/motor-idle burst, cold-start bind, brute-force pairing scan, dual serial+Bluetooth control</td>
   <td><span class="badge conf-good">✅ confirmed working over the air</span></td>
+</tr>
+<tr>
+  <td><code>esp32_nrf24_bind_ack/</code></td>
+  <td>Drone-side bind responder — listens on <code>BIND_ADDR</code> (both byte orders, ch <code>09/20/30/40</code>, 60 ms dwell) with Auto-Ack ON plus software echo-back</td>
+  <td><span class="badge conf-good">✅ flips RC to paired heartbeat (2026-08-04)</span></td>
+</tr>
+<tr>
+  <td><code>esp32_xbox_controller/</code></td>
+  <td>Standalone Bluepad32 sketch (BTstack core — separate from Bluedroid sketches) reading Bluetooth Xbox One S / Series X|S inputs to Serial</td>
+  <td><span class="badge conf-good">✅ standalone input stage</span></td>
+</tr>
+<tr>
+  <td><code>esp32_xbox_rf_controller/</code></td>
+  <td>Combines Bluepad32 Xbox controller + full 10-byte BK2425 protocol + solved checksum (24/24) + cold-start bind + held <code>CMD=0x40</code></td>
+  <td><span class="badge conf-warn">🔶 code complete; axis signs / <code>AXIS_LIM</code> bench-verify props off</span></td>
 </tr>
 <tr>
   <td><a href="esp32-loopback.html" onclick="return hubNav('esp32-loopback.html', null)">Loopback</a></td>

@@ -52,8 +52,20 @@ own silkscreen (`MM32F103 / CBT6 / 732307-M3 / G3D6 116`). ✅
 ---
 
 ## 3. The NPU — what the "AI" is for
-RV1109's **NPU (~1.2 TOPS)** is a dedicated neural-net block. On a camera-drone it does the **vision smarts**: follow-me/subject tracking ❓, gesture recognition ❓, possibly visual-positioning/optical-flow assist ❓.
-**Key point:** the NPU does *vision, not flight*. It feeds hints (where's the subject, ground motion) to the system; the **flight MCU still makes the motor decisions.** Advisor, not pilot. ❓
+RV1109's **NPU (~1.2 TOPS)** is a dedicated neural-net block. The stock firmware ships the
+`librknn_api.so` / `librknn_runtime.so` shim in `/usr/lib/` but **strips the driver stack
+underneath it** (no `galcore` kernel module, no OpenVX/GAL libs, no `rknn_server`, no `.rknn`
+models). Pushing Rockchip's open-source `puma` driver stack into `/tmp/npu/` (RAM-only) gets
+real inference running — **persistent `yolov5s`** live inside the C# desktop app (~54–68 MB
+RAM free on the 236 MB SoC). See [`docs-hub/pages/npu.html`](docs-hub/pages/npu.html). ✅
+
+For open-ended vision or single-target visual servoing without the 20–28 s `yolov5s` cold start,
+[`tools/npu_api_bridge/`](tools/npu_api_bridge/README.md) adds a RAM-only C sidecar (~149–165 MB
+free NPU-free) that compresses/scales frames on-device and relays them over plain HTTP to a host
+PC running Gemini. ✅
+
+**Key point:** the NPU/vision stack does *vision, not flight*. It feeds detections or hints; the
+**flight MCU still makes the motor decisions.** Advisor, not pilot. ✅
 
 ---
 
@@ -108,10 +120,10 @@ Partitions (mtd): `mtd1` = U-Boot · `mtd4` = rootfs (read-only squashfs) · `mt
 
 ---
 
-## 7. The RF / RC side (the channel we can't see in software)
-- Handheld **RC transmitter** → onboard **2.4 GHz receiver** over a proprietary RF protocol. 🔶
-- Receiver → **flight MCU**; **this link carries ARM authority.** ✅ Why app/WiFi commands alone can't fully take off. ✅
-- The one trust boundary invisible from Linux. Clean bypass = **sniff/emulate the RC→FC link**, not the WiFi side. ❓ (the "spare nose wire" idea.)
+## 7. The RF / RC side (decoded & impersonated)
+- Handheld **RC transmitter** → onboard **2.4 GHz receiver** via a **BK2425** (nRF24L01+ clone) behind an AT2401C-class PA over SPI. ✅
+- Receiver → **flight MCU**; **this link carries ARM authority.** ✅
+- **Solved & rebuilt (2026-07-03/04, byte map 2026-08-04):** full cold-start bind, optical mode hold, ARM burst, 10-byte frame map, and checksum `CK = ((XOR b0..b8) + 0x55) & 0xFF` reproduced on ESP32 + nRF24L01+ (`esp32_nrf24_optical_tx`, `esp32_xbox_rf_controller`). Full unredacted values live in [`docs/WRITEUP.md`](docs/WRITEUP.md) and [`docs-hub/pages/rf-rc-link.html`](docs-hub/pages/rf-rc-link.html). ✅
 
 ---
 

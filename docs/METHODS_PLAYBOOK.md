@@ -43,7 +43,7 @@ app tooling in `Form1.cs` / `ReWorkbench.cs` / `LiveDebug.cs` / `DebugBus.cs` / 
 adb connect 192.168.100.1:5555
 adb shell            # uid=0 (root)
 ```
-The "silent" port — unadvertised but open. platform-tools: `C:\Users\johnb\Desktop\platform-tools`.
+The "silent" port — unadvertised but open. Bundled platform-tools: `adb-platform-tools\adb.exe`.
 **Windows `adb push` path gotcha:** `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' adb push …`.
 
 ### 1.2 FTP — full filesystem

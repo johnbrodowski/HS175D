@@ -45,13 +45,17 @@
 <h2 id="one-line-summary">Where things stand</h2>
 <p>
   The FC's flight firmware is locked (read-protected, real per-batch silicon lock — not a
-  measurement artifact), so the project steers it from the outside instead of dumping it. One
-  RC-free path is already proven: holding the FC's full SRAM mode-state set over SWD while
-  sending WiFi throttle spins the motors with no RC and no GPS. A second, independent path
-  (WiFi throttle gesture under a real GPS lock) also arms with no RC and no SWD. Current work is
-  about turning the brute-force SWD win into something precise and permanent — see
-  <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a>
-  and <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link</a>.
+  measurement artifact), so the project drives it cleanly from the outside. Three RC-free paths are
+  proven: the <strong>ESP32 + nRF24L01+ RC-link impersonator</strong> (full bind, optical hold,
+  ARM burst, solved 10-byte map/checksum, Xbox Bluetooth→RF controller), the brute-force <strong>SWD
+  SRAM mode-state hold</strong> (no RC, no GPS), and the <strong>WiFi throttle gesture under real
+  GPS lock</strong>. On the RV1109 Linux side, both the reconstructed <strong>NPU (<code>yolov5s</code>)</strong>
+  and the new RAM-only <strong>RV1109 → Gemini visual-servoing bridge</strong>
+  (<code>tools/npu_api_bridge/</code>) are verified live. The bench <strong>AirCard 797S</strong>
+  hotspot is currently bricked/out of service and excluded from active networking. See
+  <a href="rf-rc-link.html" onclick="return hubNav('rf-rc-link.html', null)">RF / RC-Link</a>,
+  <a href="npu.html" onclick="return hubNav('npu.html', null)">NPU</a>, and
+  <a href="ai-bridge.html" onclick="return hubNav('ai-bridge.html', null)">AI Vision Bridge (Gemini)</a>.
 </p>
 
 <h2 id="open-items">Known open items (tracked in ATTENTION.md)</h2>
@@ -78,6 +82,16 @@
   <td>Several unverified leads (UDP 1563 second video path, CMD 89 telemetry-enable, discrete <code>payload[6]</code> wire values) are worded like near-facts in the source docs</td>
   <td><span class="badge act-yellow">🟡 verify</span></td>
 </tr>
+<tr>
+  <td>A7</td>
+  <td>FC firmware dump — L1 part-ID read done (<code>0xcc888047</code>, needs interpretation vs <code>0x4c3</code>); L3 VTOR/ICode-leak test still un-run</td>
+  <td><span class="badge act-yellow">🟡 verify</span></td>
+</tr>
+<tr>
+  <td>A8</td>
+  <td><code>WRITEUP.md</code> two live re-verification items — exact mode-pulse duration (~1.75 s vs ~75 ms) and optional 24C02 EEPROM third-source cross-check</td>
+  <td><span class="badge act-red">🔴 open</span></td>
+</tr>
 </tbody>
 </table>
 <div class="linkout">Full list, including AC797-side items: <a href="../../ATTENTION.md" target="_blank">ATTENTION.md</a></div>
@@ -86,7 +100,7 @@
 <table>
 <thead><tr><th>Doc</th><th>Scope</th></tr></thead>
 <tbody>
-<tr><td><code>PROJECT_STATUS.md</code></td><td>The "story so far" — an 11-step journey table from rooting the Linux side through the WiFi-arm-under-GPS-lock discovery, plus the current phase roadmap</td></tr>
+<tr><td><code>PROJECT_STATUS.md</code></td><td>The "story so far" — a 14-step journey table from rooting the Linux side through the RF bypass, NPU <code>yolov5s</code>, and RV1109→Gemini visual-servoing bridge</td></tr>
 <tr><td><code>docs/STATUS_2026-07-07.md</code></td><td>Dated correlation review of one capture session — cross-checks pcaps against the docs, flags what's newly confirmed/corrected/open that night</td></tr>
 </tbody>
 </table>
@@ -102,7 +116,7 @@
 <tbody>
 <tr><td class="superseded"><code>PLAN_TOMORROW.md</code></td><td>2026-06-29 phase-by-phase action plan, superseded by later RC-link work</td></tr>
 <tr><td class="superseded"><code>Bench_Plan_2026-06-28.md</code></td><td>Historical bench-day plan (chip IDs, pin maps), kept with inline corrections for later findings</td></tr>
-<tr><td class="superseded"><code>RESUME.md</code></td><td>Historical session note on the SWD/SRAM "staircase" findings and the <code>0x20000bad</code> counter — content absorbed into <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a></td></tr>
+<tr><td class="superseded"><code>RESUME.md</code> <em>(removed)</em></td><td>Historical session note on the SWD/SRAM "staircase" findings and the <code>0x20000bad</code> counter — absorbed into <a href="flight-controller.html" onclick="return hubNav('flight-controller.html', null)">Flight Controller / MM32 / SWD</a> and removed from repo root</td></tr>
 </tbody>
 </table>
 
