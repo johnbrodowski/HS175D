@@ -1,5 +1,7 @@
 # HS175D — Reverse-Engineering a Consumer GPS Drone for RC-Free Control
 
+<img width="848" height="294" alt="image" src="https://github.com/user-attachments/assets/c6028614-a411-405a-983d-e8fe96aeb436" />
+
 A complete, replicable reverse-engineering study of the **Holy Stone HS175D** GPS
 drone (a rebadged **SYMA X30 Pro**, firmware identity `SMX30PRO`). The end goal:
 **fly the aircraft with the stock 2.4 GHz RC transmitter switched off**, by driving
@@ -18,11 +20,6 @@ Windows app, that is incidental — everything here can be reproduced from a she
 > 🔐 **Scope.** This documents interoperability and security research on a drone you
 > physically own. Credentials shown are the manufacturer's own factory defaults,
 > identical on every unit.
-
-<p>
-  <img src="images/drone.jpg" width="420" alt="HS175D opened on the bench with FC board and Raspberry Pi Pico" />
-  <img src="images/re_studio.jpg" width="420" alt="Drone RE Studio desktop app showing live video, telemetry, live debug, and RE Workbench" />
-</p>
 
 ---
 
@@ -90,25 +87,11 @@ gyro/IMU on the reverse (on the I²C bus). Silkscreen on the FC board: `X3C` /
 | `TX` (+ `RX`) | **UART** | the FC's serial link = the SoC-side `ttyS1` |
 | `SDA`, `SCL`, `INT` | **I²C** | the gyro/IMU/compass (sensor inputs) |
 
-<p>
-  <img src="images/fc_board.jpg" width="240" alt="Annotated HS175D flight controller board showing SWD, GPS, and sensor test pads" />
-  <img src="images/fc_swd_port.jpg" width="220" alt="Close-up of GND, DAT, CLK, RST, VDD, INT, and SDA SWD pads on the FC board" />
-  <img src="images/drone_fc_re.jpg" width="260" alt="SWD and UART wires soldered to the HS175D flight controller board" />
-  <img src="images/external_port_for_swd_tx_rx_3.jpg" width="260" alt="Permanent 5-pin SWD/UART header broken out above the front camera" />
-</p>
+<img width="250" height="450" alt="fc_swd_port" src="https://github.com/user-attachments/assets/b40671a5-4ce3-45ad-b161-54f2fe309495" />
 
-<details>
-<summary>More FC board, MM32 pinout &amp; nose-header photos</summary>
-<p>
-  <img src="images/fc_uart.png" width="520" alt="MM32F103CBT6 silkscreen and LQFP48 PB6/PB7 USART1_TX/RX pinout" />
-  <img src="images/fc_ic.jpg" width="340" alt="MM32F103 / STM32F103 LQFP48 pinout diagram" />
-</p>
-<p>
-  <img src="images/external_port_for_swd_tx_rx.jpg" width="260" alt="Internal routing of 5-pin nose header over FC board" />
-  <img src="images/external_port_for_swd_tx_rx_2.jpg" width="260" alt="Close-up of nose header wiring and LEDs" />
-  <img src="images/i_abused_the_board_a_little.png" width="220" alt="Close-up of MM32 pin tacking during bench testing" />
-</p>
-</details>
+<img width="250" height="333" alt="drone_fc_re" src="https://github.com/user-attachments/assets/e10f32b5-97e8-48d2-a72d-7279514176c3" />
+
+<img width="274" height="476" alt="{78C0AC03-BD4E-4136-9214-FE0B0AD60ACF}" src="https://github.com/user-attachments/assets/645a245e-505e-4fa9-876f-155b33e888ea" />
 
 So there are **three independent buses into the flight controller** at one corner of
 the board. SWD is the one that produced results; UART and I²C are open avenues.
@@ -320,6 +303,11 @@ lives entirely on the **2.4 GHz RC link** (§5), and the newest workstream attac
 link head-on: **tap the SPI bus between the RC transmitter's MCU and its radio chip** to
 read — and ultimately impersonate — the arm/bind/channel protocol.
 
+<img width="750" height="563" alt="drone_rf_re" src="https://github.com/user-attachments/assets/2a6d2758-deea-4684-898b-85c305361da4" />
+
+<img width="331" height="451" alt="{E3B9AD67-1416-45A3-B0AD-E89023819998}" src="https://github.com/user-attachments/assets/c3809bb6-4fd7-4978-ad8a-9cae9336b9e8" />
+<img width="246" height="392" alt="{2369DE67-0B71-4EF8-97DB-E8E8A3353623}" src="https://github.com/user-attachments/assets/960a05b7-44e3-4da0-86c6-c4a0cffb20c7" />
+
 - **Radio:** the RC243 link uses a **BK2425** (a Beken **nRF24L01+ clone**; same SPI
   command set and air-protocol family) behind an AT2401C-class PA. Because it's nRF24-
   compatible, an **nRF24L01+ module can impersonate it** once the protocol is known.
@@ -345,30 +333,6 @@ read — and ultimately impersonate — the arm/bind/channel protocol.
   separately off the RC's cold-boot SPI burst. `esp32_nrf24_optical_tx` now does full
   RC-free replay (neutral/optical/ARM), confirmed over the air — see
   [`docs/WRITEUP.md`](docs/WRITEUP.md) for the full writeup.
-
-<p>
-  <img src="images/rf_board.jpg" width="420" alt="RC transmitter PCB SM-227-8KT V1 with BK2425-PA-1ST radio daughterboard" />
-  <img src="images/rf_ic.jpg" width="220" alt="Close-up of Beken BK2425 transceiver and PA on daughterboard" />
-  <img src="images/drone_rf_re_1.jpg" width="260" alt="Raspberry Pi Pico sigrok-pico logic analyzer tapping the RC SPI bus" />
-</p>
-<p>
-  <img src="images/esp32_with_nrf24l01.jpeg" width="340" alt="Custom ESP32 and nRF24L01+ PA/LNA impersonator with decoupling cap" />
-  <img src="images/xbox_controller_to_esp32.jpg" width="380" alt="Xbox Bluetooth controller paired to ESP32 and nRF24L01+ alongside the HS175D" />
-  <img src="images/phone_for_power_only.jpg" width="380" alt="Android MAUI control app with phone powering the ESP32 and nRF24L01+ over USB-OTG" />
-</p>
-
-<details>
-<summary>BK2425 pinout &amp; SPI/EEPROM tap close-ups</summary>
-<p>
-  <img src="images/rf_ic_pins_1.jpg" width="460" alt="BK2425 8-pin VDD/CE/CSN/SCLK/MOSI/MISO/IRQ/GND pinout table" />
-  <img src="images/rf_ic_pins_2.jpg" width="180" alt="BK2425 pin header diagram" />
-</p>
-<p>
-  <img src="images/rf_ic_wire_3.jpg" width="200" alt="Color-coded SPI pigtails soldered to BK2425 header" />
-  <img src="images/rf_ic_wire_2.jpg" width="340" alt="SPI pigtails and 24C02 I2C EEPROM enamel taps on RC PCB" />
-  <img src="images/rf_ic_wire_1.jpg" width="340" alt="Logic analyzer clips and inline 1 kOhm CSN series resistor on bench" />
-</p>
-</details>
 
 Full method, wiring color-code, software/install notes, capture recipe, and the
 impersonation/EEPROM plan: [`docs/RC_LINK_SNIFF.md`](docs/RC_LINK_SNIFF.md).
