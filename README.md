@@ -91,9 +91,22 @@ flowchart TB
 ```
 
 <p align="center">
-  <img src="images/drone.jpg" width="270" alt="HS175D opened on the bench with FC board and Raspberry Pi Pico" />
-  <img src="images/re_studio.jpg" width="270" alt="Drone RE Studio desktop app showing live video, telemetry, live debug, and RE Workbench" />
-  <img src="images/android-app-screenshot.jpg" width="270" alt="Custom Android MAUI control app showing live FPV video, artificial horizon, virtual sticks, Batt 4/4, Sats 19, and Arm toggle" />
+  <img src="images/re_studio.jpg" width="600" alt="Drone RE Studio desktop app showing live video, telemetry, live debug, and RE Workbench" /><br />
+  <sub><b>Drone RE Studio (Windows desktop app)</b> — live FPV video, telemetry readout, onboard NPU/YOLOv5s integration, live debug console, and the RE Workbench used to drive and inspect the drone during reverse engineering.</sub>
+</p>
+
+<br />
+
+<p align="center">
+  <img src="images/drone.jpg" width="420" alt="HS175D opened on the bench with FC board and Raspberry Pi Pico" /><br />
+  <sub><b>Bench setup</b> — HS175D opened up with the flight controller board exposed alongside the Raspberry Pi Pico probe.</sub>
+</p>
+
+<br />
+
+<p align="center">
+  <img src="images/android-app-screenshot.jpg" width="600" alt="Custom Android MAUI control app showing live FPV video, artificial horizon, virtual sticks, Batt 4/4, Sats 19, and Arm toggle" /><br />
+  <sub><b>Custom Android control app (.NET MAUI)</b> — connected directly to <code>192.168.100.1</code> with live RTSP video, artificial horizon overlay, dual virtual sticks, battery/GPS telemetry (<code>Batt: 4/4</code>, <code>Sats: 19</code>), an <code>Arm</code> toggle, and gimbal controls.</sub>
 </p>
 
 ---
