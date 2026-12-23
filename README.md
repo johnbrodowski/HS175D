@@ -7,6 +7,29 @@ drone (a rebadged **SYMA X30 Pro**, firmware identity `SMX30PRO`). The end goal:
 **fly the aircraft with the stock 2.4 GHz RC transmitter switched off**, by driving
 the software- and debug-reachable control paths instead of the RF link.
 
+> **Why this project is unique.** To the best of our knowledge, this is the **first
+> publicly documented end-to-end reverse engineering of the Holy Stone HS175D / SYMA
+> X30 Pro** — covering the entire dual-link GPS/RTH/FPV stack in one place:
+> - **2.4 GHz BK2425 RF link** — full bind/pair handshake, frequency-hopping sequence,
+>   control frame map, checksum, and live ESP32 + nRF24L01+ transmitter replication
+>   (including Bluetooth Xbox controller support).
+> - **Wi-Fi (2.4 / 5 GHz AP) + FPV + control** — UDP/TCP control frames, keepalive,
+>   RTSP video stream, and band configuration.
+> - **Flight controller & board access** — MM32F103CBT6 SWD live SRAM read/write,
+>   UART, and I²C bus mapping.
+> - **Embedded Linux SoC** — Rockchip RV1109 Buildroot (kernel 4.19.111) root shell
+>   (`adb` / FTP) and full SPI NOR flash layout.
+> - **Onboard RV1109 NPU & AI bridge** — reconstructed missing runtime stack
+>   (`galcore_puma.ko` + OpenVX mini + `rknn_server`) running **YOLOv5s** directly on
+>   the drone's NPU in `/tmp`, plus a RAM-only live **AI vision & visual-servoing
+>   bridge** (`tools/npu_api_bridge/`).
+>
+> Prior public work covers only isolated pieces: SPI flash acquisition/static analysis
+> on HS175D/HS720/HS360S (More, Sudhakaran & Carvalho, Florida Tech), Wi-Fi/app-only
+> repos on other Holy Stone models (`HS720`, `h120d-protocol`), RF-only protocols for
+> older toy drones (`DIY-Multiprotocol-TX-Module`, `DeviationTX`, `nrf24_multipro`),
+> and camera-only RV1109 NPU integration (`OpenIPC/majestic`).
+
 This README is written as a **method guide**, not a manual for any one tool. Every
 result below was obtained with commodity equipment (a USB SWD probe, OpenOCD, `adb`,
 and a way to emit UDP/TCP packets). Where this repo happens to include a custom
